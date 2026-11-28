@@ -291,7 +291,8 @@ public sealed class EmoteEndpointTests
         Assert.True(root.GetProperty("stale").GetBoolean());
         Assert.Equal(fetchedAt, root.GetProperty("fetchedAt").GetString());
         Assert.Single(root.GetProperty("entries").EnumerateArray());
-        Assert.Equal(2, handler.Requests.Count);
+        // The first fetch, then the failed refresh: one request and three resilience retries.
+        Assert.Equal(1 + 4, handler.Requests.Count);
     }
 
     [Fact]
@@ -814,6 +815,7 @@ public sealed class EmoteEndpointTests
             overrides,
             configureTestServices: services =>
             {
+                services.WithoutRetryDelays();
                 services.AddHttpClient(EmoteHttpClients.Bttv)
                     .ConfigurePrimaryHttpMessageHandler(() => handler);
                 services.AddHttpClient(EmoteHttpClients.SevenTv)

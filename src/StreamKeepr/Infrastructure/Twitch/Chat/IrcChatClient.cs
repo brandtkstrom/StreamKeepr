@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using Microsoft.Extensions.Options;
 using StreamKeepr.Configuration;
+using StreamKeepr.Infrastructure.Http;
 using StreamKeepr.Infrastructure.Runtime;
 using StreamKeepr.Infrastructure.Storage;
 
@@ -101,7 +102,10 @@ public sealed class IrcChatClient(
                 }
                 catch (Exception ex)
                 {
-                    logger.LogWarning(ex, "Twitch IRC connection failed; reconnecting.");
+                    if (NetworkFailure.TryDescribe(ex, out string? reason))
+                        logger.LogWarning("Twitch IRC connection failed; reconnecting: {Reason}", reason);
+                    else
+                        logger.LogWarning(ex, "Twitch IRC connection failed; reconnecting.");
                 }
 
                 EmitDisconnected();

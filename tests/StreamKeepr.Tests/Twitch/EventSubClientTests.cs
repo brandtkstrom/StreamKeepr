@@ -1042,11 +1042,12 @@ public sealed class EventSubClientTests : IDisposable
         await _socketFactory.LastSocket.Subscribed.Task.WaitAsync(TimeSpan.FromSeconds(5));
 
         _socketFactory.LastSocket.Push(Reconnect("not a url"));
-        await _socketFactory.SocketTwo.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        // The socket is created before the client connects it, so wait for the connect.
+        FakeEventSubSocket fresh = await _socketFactory.SocketAsync(2)
+            .WaitAsync(TimeSpan.FromSeconds(5));
+        await fresh.Connected.Task.WaitAsync(TimeSpan.FromSeconds(5));
 
-        Assert.Equal(
-            new Uri("wss://eventsub.wss.twitch.tv/ws"),
-            _socketFactory.LastSocket!.ConnectedUri);
+        Assert.Equal(new Uri("wss://eventsub.wss.twitch.tv/ws"), fresh.ConnectedUri);
 
         stop.Cancel();
         await run.WaitAsync(TimeSpan.FromSeconds(5));
@@ -1472,7 +1473,9 @@ public sealed class EventSubClientTests : IDisposable
         using var stop = new CancellationTokenSource();
         Task run = client.RunAsync((_, _, _) => ValueTask.CompletedTask, stop.Token);
 
-        await sockets.Third.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        // The third backoff is computed only after the third socket closes, so wait for the
+        // recording itself rather than for the socket.
+        await jitter.ThirdRecorded.Task.WaitAsync(TimeSpan.FromSeconds(5));
         stop.Cancel();
         await run.WaitAsync(TimeSpan.FromSeconds(5));
 
@@ -1745,13 +1748,33 @@ public sealed class EventSubClientTests : IDisposable
         + "\"condition\":{\"broadcaster_user_id\":\"123\"},"
         + "\"transport\":{\"method\":\"websocket\",\"session_id\":\"" + sessionId + "\"}}";
 
+    /// <summary>Records each backoff base; the client calls it from its own thread.</summary>
     private sealed class RecordingJitter : IRetryJitter
     {
-        public List<TimeSpan> Bases { get; } = [];
+        private readonly Lock _gate = new();
+        private readonly List<TimeSpan> _bases = [];
+
+        public TaskCompletionSource ThirdRecorded { get; } =
+            new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public IReadOnlyList<TimeSpan> Bases
+        {
+            get
+            {
+                lock (_gate)
+                    return _bases.ToArray();
+            }
+        }
 
         public TimeSpan Apply(TimeSpan baseDelay)
         {
-            Bases.Add(baseDelay);
+            lock (_gate)
+            {
+                _bases.Add(baseDelay);
+                if (_bases.Count == 3)
+                    ThirdRecorded.TrySetResult();
+            }
+
             return TimeSpan.Zero;
         }
     }
@@ -1763,17 +1786,7 @@ public sealed class EventSubClientTests : IDisposable
 
     private sealed class ClosingSocketFactory : IEventSubSocketFactory
     {
-        public TaskCompletionSource Third { get; } =
-            new(TaskCreationOptions.RunContinuationsAsynchronously);
-
-        private int _created;
-
-        public IEventSubSocket Create()
-        {
-            if (Interlocked.Increment(ref _created) == 3)
-                Third.TrySetResult();
-            return new ClosingSocket();
-        }
+        public IEventSubSocket Create() => new ClosingSocket();
     }
 
     private sealed class ClosingSocket : IEventSubSocket

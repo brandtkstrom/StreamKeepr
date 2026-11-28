@@ -439,6 +439,7 @@ public sealed class BadgeEndpointTests
         var factory = new StreamKeeprAppFactory(
             configureTestServices: services =>
             {
+                services.WithoutRetryDelays();
                 services.AddHttpClient(TwitchHttpClients.Helix)
                     .ConfigurePrimaryHttpMessageHandler(() => handler);
                 services.AddHttpClient(TwitchHttpClients.Auth)

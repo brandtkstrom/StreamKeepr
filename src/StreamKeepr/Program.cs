@@ -17,6 +17,7 @@ using StreamKeepr.Configuration;
 using StreamKeepr.Hosting;
 using StreamKeepr.Infrastructure.Badges;
 using StreamKeepr.Infrastructure.Emotes;
+using StreamKeepr.Infrastructure.Http;
 using StreamKeepr.Infrastructure.Media;
 using StreamKeepr.Infrastructure.Records;
 using StreamKeepr.Infrastructure.Runtime;
@@ -356,20 +357,7 @@ try
            .AddCheck<LibraryLoadedHealthCheck>("library", tags: ["ready"])
            .AddCheck<RecordStoreHealthCheck>(RecordStoreHealthCheck.Name, tags: ["ready"]);
 
-    builder.Services.AddHttpClient(TwitchHttpClients.Auth, client =>
-                                       client.BaseAddress = new Uri("https://id.twitch.tv/"));
-
-    builder.Services.AddHttpClient(TwitchHttpClients.Helix, client =>
-                                       client.BaseAddress = new Uri("https://api.twitch.tv/"));
-
-    builder.Services.AddHttpClient(EmoteHttpClients.Bttv, client =>
-                                       client.BaseAddress = new Uri(EmoteHttpClients.BttvBaseAddress));
-
-    builder.Services.AddHttpClient(EmoteHttpClients.SevenTv, client =>
-                                       client.BaseAddress = new Uri(EmoteHttpClients.SevenTvBaseAddress));
-
-    builder.Services.AddHttpClient(EmoteHttpClients.Ffz, client =>
-                                       client.BaseAddress = new Uri(EmoteHttpClients.FfzBaseAddress));
+    builder.Services.AddOutboundHttpClients();
 
     builder.Services.AddSingleton<IAdminTokenStore, AdminTokenStore>();
 

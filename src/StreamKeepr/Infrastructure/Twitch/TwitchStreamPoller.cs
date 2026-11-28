@@ -5,6 +5,7 @@ using System.Net.Http.Json;
 using Microsoft.Extensions.Options;
 using StreamKeepr.Configuration;
 using StreamKeepr.Domain;
+using StreamKeepr.Infrastructure.Http;
 using StreamKeepr.Infrastructure.Runtime;
 using StreamKeepr.Infrastructure.Telemetry;
 
@@ -140,7 +141,7 @@ public sealed class TwitchStreamPoller(
             }
             catch (Exception ex)
             {
-                logger.LogWarning(ex, "Helix /streams batch failed.");
+                LogBatchFailure(ex);
                 live = null;
             }
 
@@ -220,7 +221,7 @@ public sealed class TwitchStreamPoller(
         }
         catch (TwitchApiException ex)
         {
-            logger.LogWarning(ex, "Helix /streams batch failed.");
+            LogBatchFailure(ex);
             return null;
         }
 
@@ -239,6 +240,17 @@ public sealed class TwitchStreamPoller(
                     stream.ThumbnailUrl,
                     stream.ViewerCount),
                 StringComparer.Ordinal);
+    }
+
+    /// <summary>
+    /// An expected network failure is one Warning line; anything else keeps its stack.
+    /// </summary>
+    private void LogBatchFailure(Exception ex)
+    {
+        if (NetworkFailure.TryDescribe(ex, out string? reason))
+            logger.LogWarning("Helix /streams batch failed: {Reason}", reason);
+        else
+            logger.LogWarning(ex, "Helix /streams batch failed.");
     }
 
     private async Task<T?> GetHelixAsync<T>(
@@ -267,9 +279,6 @@ public sealed class TwitchStreamPoller(
                     continue;
                 }
 
-                if (IsTransient(response.StatusCode) && attempt == 0)
-                    continue;
-
                 if (!response.IsSuccessStatusCode)
                 {
                     throw new TwitchApiException(
@@ -294,8 +303,5 @@ public sealed class TwitchStreamPoller(
 
         return null;
     }
-
-    private static bool IsTransient(HttpStatusCode status) =>
-        status == HttpStatusCode.TooManyRequests || (int)status >= 500;
 
 }
