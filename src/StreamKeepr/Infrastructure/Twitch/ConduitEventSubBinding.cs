@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Microsoft.Extensions.Options;
 using StreamKeepr.Configuration;
+using StreamKeepr.Infrastructure.Http;
 using StreamKeepr.Infrastructure.Storage;
 
 namespace StreamKeepr.Infrastructure.Twitch;
@@ -110,11 +111,24 @@ public sealed class ConduitEventSubBinding(
             {
                 await api.DeleteSubscriptionAsync(subscriptionId, ct);
             }
-            catch (Exception ex) when (ex is TwitchApiException or HttpRequestException)
+            catch (Exception ex) when (
+                ex is TwitchApiException or HttpRequestException
+                || NetworkFailure.TryDescribe(ex, out _))
             {
                 // A leftover costs budget but does not affect coverage; the next session retries.
-                logger.LogWarning(
-                    ex, "Could not delete EventSub subscription {SubscriptionId}.", subscriptionId);
+                // NetworkFailure also covers the resilience pipeline's open circuit and timeout.
+                if (NetworkFailure.TryDescribe(ex, out string? reason))
+                {
+                    logger.LogWarning(
+                        "Could not delete EventSub subscription {SubscriptionId}: {Reason}",
+                        subscriptionId,
+                        reason);
+                }
+                else
+                {
+                    logger.LogWarning(
+                        ex, "Could not delete EventSub subscription {SubscriptionId}.", subscriptionId);
+                }
             }
         }
 
