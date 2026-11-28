@@ -1,5 +1,6 @@
 using System.Data.Common;
 using Microsoft.Data.Sqlite;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 
 namespace StreamKeepr.Infrastructure.Records;
@@ -44,6 +45,40 @@ public static class RecordStoreConnection
         using DbCommand command = connection.CreateCommand();
         command.CommandText = Pragmas;
         command.ExecuteNonQuery();
+    }
+
+    /// <summary>
+    /// Copies every write-ahead-log frame into the database and empties the log, so page images
+    /// written before a deletion (which <c>secure_delete</c> cannot reach) are gone from disk.
+    /// Returns false when a reader still in a transaction kept the log from being emptied; the
+    /// old frames are then overwritten by later writes once SQLite restarts the log.
+    /// </summary>
+    public static bool CheckpointWriteAheadLog(DbConnection connection)
+    {
+        using DbCommand command = connection.CreateCommand();
+        command.CommandText = "PRAGMA wal_checkpoint(TRUNCATE);";
+        using DbDataReader result = command.ExecuteReader();
+
+        // One row: busy (0 or 1), frames in the log, frames checkpointed.
+        return result.Read() && result.GetInt32(0) == 0;
+    }
+
+    /// <summary>
+    /// <see cref="CheckpointWriteAheadLog(DbConnection)"/> on a connection of its own, for a
+    /// caller that has just committed a deletion (a chat purge, a recording delete).
+    /// </summary>
+    public static bool CheckpointWriteAheadLog(IDbContextFactory<RecordStoreDbContext> contexts)
+    {
+        using RecordStoreDbContext db = contexts.CreateDbContext();
+        db.Database.OpenConnection();
+        try
+        {
+            return CheckpointWriteAheadLog(db.Database.GetDbConnection());
+        }
+        finally
+        {
+            db.Database.CloseConnection();
+        }
     }
 
     public static async Task ApplyPragmasAsync(DbConnection connection, CancellationToken ct)
