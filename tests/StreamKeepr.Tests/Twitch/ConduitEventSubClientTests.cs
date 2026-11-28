@@ -157,6 +157,36 @@ public sealed class ConduitEventSubClientTests : IDisposable
     }
 
     [Fact]
+    public async Task An_open_circuit_on_a_subscription_delete_leaves_the_leftover_and_still_connects()
+    {
+        string conduit = _twitch.AddConduit();
+        _twitch.Add("stream.online", "999", conduit);
+        await _state.SaveAsync(new ConduitState(conduit, ClientId), CancellationToken.None);
+        // The resilience pipeline rejects the call without reaching Twitch.
+        _twitch.Override = request => request.Method == HttpMethod.Delete
+            ? throw new Polly.CircuitBreaker.BrokenCircuitException("The circuit is now open.")
+            : null;
+        using var logs = new ListLoggerProvider();
+        using ILoggerFactory loggerFactory = TestLogging.Factory(logs);
+
+        await using Running run = Start(
+            bindingLogger: loggerFactory.CreateLogger<ConduitEventSubBinding>());
+        await WelcomeAsync("session-1");
+        await WaitForPushAsync(PushState.Connected);
+
+        Assert.Equal(
+            ["stream.offline/123", "stream.online/123", "stream.online/999"],
+            _twitch.Subscriptions.Select(s => $"{s.Type}/{s.UserId}").Order());
+        CapturedLogEntry failure = Assert.Single(
+            logs.Entries,
+            entry => entry.Message.StartsWith(
+                "Could not delete EventSub subscription", StringComparison.Ordinal));
+        Assert.Equal(LogLevel.Warning, failure.Level);
+        Assert.Null(failure.Exception);
+        Assert.Contains("BrokenCircuitException", failure.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task Adding_a_channel_subscribes_it_and_keeps_existing_subscriptions()
     {
         await using Running run = Start();
@@ -586,7 +616,7 @@ public sealed class ConduitEventSubClientTests : IDisposable
         }
     }
 
-    private ConduitEventSubBinding CreateBinding() =>
+    private ConduitEventSubBinding CreateBinding(ILogger<ConduitEventSubBinding>? logger = null) =>
         new(
             new EventSubConduitApi(
                 new StubHttpClientFactory(_twitch), _tokens, _options, NullLogger<EventSubConduitApi>.Instance),
@@ -594,16 +624,17 @@ public sealed class ConduitEventSubClientTests : IDisposable
             _channels,
             _schedule,
             _options,
-            NullLogger<ConduitEventSubBinding>.Instance);
+            logger ?? NullLogger<ConduitEventSubBinding>.Instance);
 
     private Running Start(
         StreamObservationRoute? route = null,
         IRetryJitter? jitter = null,
-        ILogger<EventSubClient>? logger = null)
+        ILogger<EventSubClient>? logger = null,
+        ILogger<ConduitEventSubBinding>? bindingLogger = null)
     {
         var client = new EventSubClient(
             _sockets,
-            CreateBinding(),
+            CreateBinding(bindingLogger),
             _channels,
             _poller,
             _schedule,

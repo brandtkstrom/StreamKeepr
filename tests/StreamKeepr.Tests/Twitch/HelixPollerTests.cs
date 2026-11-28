@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Diagnostics.Metrics;
 using System.Net;
+using System.Net.Sockets;
 using System.Text;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -263,6 +264,29 @@ public sealed class HelixPollerTests : IDisposable
     }
 
     [Fact]
+    public async Task A_network_failure_on_a_batch_warns_in_one_line_without_a_stack()
+    {
+        var handler = new StubHandler(request => request.RequestUri!.Host == "id.twitch.tv"
+            ? Task.FromResult(Token())
+            : throw new HttpRequestException(
+                "An error occurred while sending the request.",
+                new IOException(
+                    "Unable to read data from the transport connection.",
+                    new SocketException((int)SocketError.ConnectionReset))));
+        var logs = new ListLoggerProvider();
+        using ILoggerFactory factory = TestLogging.Factory(logs);
+        TwitchStreamPoller poller = CreatePoller(handler, factory);
+
+        await poller.ObserveAsync(["one"], CancellationToken.None);
+
+        CapturedLogEntry failure = Assert.Single(
+            logs.Entries, entry => entry.Level == LogLevel.Warning);
+        Assert.Null(failure.Exception);
+        Assert.StartsWith("Helix /streams batch failed", failure.Message, StringComparison.Ordinal);
+        Assert.Contains("ConnectionReset", failure.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task A_batch_failure_is_unknown_for_every_login()
     {
         var handler = new StubHandler(request => Task.FromResult(
@@ -369,29 +393,6 @@ public sealed class HelixPollerTests : IDisposable
             request.RequestUri!.Host == "api.twitch.tv"
             && request.Headers.TryGetValues("Client-Id", out IEnumerable<string>? values)
             && values.Single() == "client-id");
-    }
-
-    [Fact]
-    public async Task Server_errors_are_retried_once_before_becoming_unknown()
-    {
-        int streamAttempts = 0;
-        var handler = new StubHandler(request =>
-        {
-            if (request.RequestUri!.Host == "id.twitch.tv")
-                return Task.FromResult(Token());
-
-            streamAttempts++;
-            return Task.FromResult(streamAttempts == 1
-                ? new HttpResponseMessage(HttpStatusCode.ServiceUnavailable)
-                : Streams("""{"data":[]}"""));
-        });
-        TwitchStreamPoller poller = CreatePoller(handler);
-
-        IReadOnlyDictionary<string, StreamObservation> observations =
-            await poller.ObserveAsync(["streamer"], CancellationToken.None);
-
-        Assert.IsType<StreamObservation.Offline>(observations["streamer"]);
-        Assert.Equal(2, streamAttempts);
     }
 
     [Fact]

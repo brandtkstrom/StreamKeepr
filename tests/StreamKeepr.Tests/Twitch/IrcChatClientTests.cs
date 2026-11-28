@@ -1,4 +1,6 @@
 using System.Collections.Concurrent;
+using System.Net.Sockets;
+using System.Net.WebSockets;
 using System.Text;
 using System.Threading.Channels;
 using Microsoft.Extensions.Logging;
@@ -86,6 +88,45 @@ public sealed class IrcChatClientTests : IAsyncLifetime
         Assert.Equal("chan", disconnected.Channel);
         Assert.Equal("chan", rejoined.Channel);
         Assert.Contains("JOIN #chan", second.Sent);
+    }
+
+    [Fact]
+    public async Task A_dropped_connection_logs_one_warning_line_without_a_stack()
+    {
+        await StartAsync(new ChatOptions { Enabled = true }, "chan");
+        FakeSocket first = await _sockets.WaitForAsync(1);
+        first.Enqueue(Welcome);
+        await NextAsync<ChatSourceEvent.Joined>();
+
+        first.Fail(new WebSocketException(
+            "The remote party closed the WebSocket connection.",
+            new SocketException((int)SocketError.ConnectionReset)));
+        await NextAsync<ChatSourceEvent.Disconnected>();
+
+        CapturedLogEntry failure = Assert.Single(
+            _logs.Entries,
+            entry => entry.Level == LogLevel.Warning
+                && entry.Message.StartsWith("Twitch IRC connection failed", StringComparison.Ordinal));
+        Assert.Null(failure.Exception);
+        Assert.Contains("ConnectionReset", failure.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task An_unexpected_connection_failure_still_logs_its_stack()
+    {
+        await StartAsync(new ChatOptions { Enabled = true }, "chan");
+        FakeSocket first = await _sockets.WaitForAsync(1);
+        first.Enqueue(Welcome);
+        await NextAsync<ChatSourceEvent.Joined>();
+
+        first.Fail(new InvalidOperationException("bug"));
+        await NextAsync<ChatSourceEvent.Disconnected>();
+
+        CapturedLogEntry failure = Assert.Single(
+            _logs.Entries,
+            entry => entry.Level == LogLevel.Warning
+                && entry.Message.StartsWith("Twitch IRC connection failed", StringComparison.Ordinal));
+        Assert.IsType<InvalidOperationException>(failure.Exception);
     }
 
     [Fact]
@@ -240,6 +281,9 @@ public sealed class IrcChatClientTests : IAsyncLifetime
         public IReadOnlyList<string> Sent => _sent.ToArray();
 
         public void Enqueue(string line) => _incoming.Writer.TryWrite(line);
+
+        /// <summary>Makes the pending and every later receive throw <paramref name="error"/>.</summary>
+        public void Fail(Exception error) => _incoming.Writer.TryComplete(error);
 
         public Task ConnectAsync(Uri uri, CancellationToken ct) => Task.CompletedTask;
 
