@@ -61,7 +61,7 @@ public sealed class AdminTokenStoreRegistrationTests
         }
 
         string appData = AppDataPaths.AppDataDirectory(root.Path);
-        Assert.False(File.Exists(Path.Combine(appData, AppDataPaths.AdminTokensFileName)));
-        Assert.False(File.Exists(Path.Combine(appData, AppDataPaths.EventSubConduitFileName)));
+        Assert.False(File.Exists(Path.Combine(appData, LegacyAppDataFiles.AdminTokens)));
+        Assert.False(File.Exists(Path.Combine(appData, LegacyAppDataFiles.EventSubConduit)));
     }
 }

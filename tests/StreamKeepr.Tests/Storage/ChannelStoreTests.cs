@@ -117,7 +117,7 @@ public sealed class ChannelStoreTests : IDisposable
     public async Task A_legacy_channels_file_is_neither_read_nor_written()
     {
         Directory.CreateDirectory(AppDataPaths.AppDataDirectory(_records.RecordingsRoot));
-        string legacy = AppDataPaths.ChannelsFile(_records.RecordingsRoot);
+        string legacy = Path.Combine(AppDataPaths.AppDataDirectory(_records.RecordingsRoot), LegacyAppDataFiles.Channels);
         await File.WriteAllTextAsync(legacy, "[{\"login\":\"legacy\"}]");
 
         ChannelStore store = await _records.LoadChannelStoreAsync("seeded");

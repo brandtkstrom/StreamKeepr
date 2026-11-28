@@ -26,12 +26,6 @@ public sealed class ChatOptions
 
     [Range(0, 60)] public int LeadInSeconds { get; set; } = 12;
 
-    /// <summary>
-    /// Unused since chat moved into the record store (#317); still bound so existing settings
-    /// keep validating until #323 removes the legacy keys.
-    /// </summary>
-    [Range(1, 60)] public int BucketMinutes { get; set; } = 10;
-
     [Range(1, 100)] public int MaxChannels { get; set; } = 100;
 
     [Range(100, 5000)] public int JoinIntervalMs { get; set; } = 600;

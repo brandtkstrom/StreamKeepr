@@ -64,7 +64,7 @@ public sealed class AdminTokenStoreTests
     {
         using var harness = new Harness(_ => throw UnexpectedRequest());
         string appData = AppDataPaths.AppDataDirectory(harness.Records.RecordingsRoot);
-        string legacy = Path.Combine(appData, AppDataPaths.AdminTokensFileName);
+        string legacy = Path.Combine(appData, LegacyAppDataFiles.AdminTokens);
         Directory.CreateDirectory(appData);
         byte[] legacyPayload = harness.DataProtection.Provider
             .CreateProtector("StreamKeepr.AdminTokens")

@@ -87,10 +87,6 @@ internal static class OwnerOnlyFileSystem
         WriteProbe(directory, ownerOnly: false);
     }
 
-    /// <summary>
-    /// Writes a private file through a sibling temp file and renames it into
-    /// place, so readers never observe a partial payload.
-    /// </summary>
     /// <summary>Creates an empty file readable and writable only by its owner; fails if it exists.</summary>
     public static void CreateOwnerOnlyFile(string filePath)
     {
@@ -111,42 +107,6 @@ internal static class OwnerOnlyFileSystem
     {
         if (!OperatingSystem.IsWindows())
             File.SetUnixFileMode(filePath, OwnerOnlyFileMode);
-    }
-
-    public static void WriteAtomically(string filePath, ReadOnlySpan<byte> contents)
-    {
-        var directory = Path.GetDirectoryName(filePath)
-            ?? throw new ArgumentException("A file path with a directory is required.", nameof(filePath));
-        var tempPath = Path.Combine(directory, $".{Path.GetFileName(filePath)}.{Guid.NewGuid():N}.tmp");
-
-        try
-        {
-            var options = new FileStreamOptions
-            {
-                Mode = FileMode.CreateNew,
-                Access = FileAccess.Write,
-                Share = FileShare.None,
-            };
-            if (!OperatingSystem.IsWindows())
-                options.UnixCreateMode = OwnerOnlyFileMode;
-
-            using (var stream = new FileStream(tempPath, options))
-            {
-                stream.Write(contents);
-                stream.Flush(flushToDisk: true);
-            }
-
-            // Publish only after the mode is 0600 so the token is never briefly readable.
-            if (!OperatingSystem.IsWindows())
-                File.SetUnixFileMode(tempPath, OwnerOnlyFileMode);
-
-            File.Move(tempPath, filePath, overwrite: true);
-        }
-        finally
-        {
-            if (File.Exists(tempPath))
-                File.Delete(tempPath);
-        }
     }
 
     /// <summary>
