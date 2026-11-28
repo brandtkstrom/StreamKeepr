@@ -253,7 +253,9 @@ public sealed class RecordingAdminTests
         {
             seeded.ResumePositions.Add(new ResumePositionRow
             {
-                SessionId = summary.Id, PositionSeconds = 12, UpdatedAt = context.Clock.GetUtcNow(),
+                SessionId = summary.Id,
+                PositionSeconds = 12,
+                UpdatedAt = context.Clock.GetUtcNow(),
             });
             await seeded.SaveChangesAsync(Ct);
         }
