@@ -1042,11 +1042,12 @@ public sealed class EventSubClientTests : IDisposable
         await _socketFactory.LastSocket.Subscribed.Task.WaitAsync(TimeSpan.FromSeconds(5));
 
         _socketFactory.LastSocket.Push(Reconnect("not a url"));
-        await _socketFactory.SocketTwo.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        // The socket is created before the client connects it, so wait for the connect.
+        FakeEventSubSocket fresh = await _socketFactory.SocketAsync(2)
+            .WaitAsync(TimeSpan.FromSeconds(5));
+        await fresh.Connected.Task.WaitAsync(TimeSpan.FromSeconds(5));
 
-        Assert.Equal(
-            new Uri("wss://eventsub.wss.twitch.tv/ws"),
-            _socketFactory.LastSocket!.ConnectedUri);
+        Assert.Equal(new Uri("wss://eventsub.wss.twitch.tv/ws"), fresh.ConnectedUri);
 
         stop.Cancel();
         await run.WaitAsync(TimeSpan.FromSeconds(5));
