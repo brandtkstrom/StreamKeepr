@@ -96,7 +96,7 @@ public sealed class ConduitStateStoreTests : IDisposable
     public async Task A_legacy_state_file_is_neither_read_nor_written()
     {
         string appData = AppDataPaths.AppDataDirectory(_records.RecordingsRoot);
-        string legacy = Path.Combine(appData, AppDataPaths.EventSubConduitFileName);
+        string legacy = Path.Combine(appData, LegacyAppDataFiles.EventSubConduit);
         Directory.CreateDirectory(appData);
         await File.WriteAllTextAsync(legacy, "{\"conduit_id\":\"legacy\",\"client_id\":\"client-1\"}");
 

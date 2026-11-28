@@ -10,18 +10,6 @@ public static class AppDataPaths
     public const string AppDataDirectoryName = ".streamkeepr";
     public const string KeysDirectoryName = "keys";
     public const string LogsDirectoryName = "logs";
-
-    /// <summary>Legacy admin-token file; the record store replaced it (ADR-0014). Never read or written.</summary>
-    public const string AdminTokensFileName = "admin-tokens.json";
-
-    /// <summary>Legacy conduit-state file; the record store replaced it (ADR-0014). Never read or written.</summary>
-    public const string EventSubConduitFileName = "eventsub-conduit.json";
-
-    /// <summary>Legacy channel-list file; the record store replaced it (ADR-0014). Never read or written.</summary>
-    public const string ChannelsFileName = "channels.json";
-
-    /// <summary>Legacy resume-position file; the record store replaced it (ADR-0014). Never read or written.</summary>
-    public const string ProgressFileName = "progress.json";
     public const string ExportsDirectoryName = "exports";
     public const string ThumbnailsDirectoryName = "thumbnails";
 
@@ -44,9 +32,6 @@ public static class AppDataPaths
     /// <summary>Compact-JSON app logs; private app data, never media.</summary>
     public static string LogsDirectory(string recordingsRoot) =>
         Path.Combine(AppDataDirectory(recordingsRoot), LogsDirectoryName);
-
-    public static string ChannelsFile(string recordingsRoot) =>
-        Path.Combine(AppDataDirectory(recordingsRoot), ChannelsFileName);
 
     public static string ExportsDirectory(string recordingsRoot) =>
         Path.Combine(AppDataDirectory(recordingsRoot), ExportsDirectoryName);
