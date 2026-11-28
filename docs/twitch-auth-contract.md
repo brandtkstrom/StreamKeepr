@@ -50,7 +50,7 @@ public sealed class TwitchTokenProvider(
 - `started_at` is the session start; titles and games come from `/streams`.
 - `GetChannelInfoAsync` uses `/helix/channels` for current title/game after an EventSub notification.
 - `GetUserAsync(login)` uses `/helix/users?login=` and returns `UserId`, display name, and avatar. The supervisor calls it when a channel is added or seeded; a UI add fails if the login is unknown; a seeded failure logs and stays polling-only.
-- 401: invalidate the app token and retry once. 429/5xx: standard resilience handles retries; exhausted requests become `Unknown`.
+- 401: invalidate the app token and retry once. Transport failures, timeouts, 408, 429 and 5xx: the shared standard resilience pipeline on the Helix and emote clients retries GETs up to three times with jittered exponential backoff and never retries POST/PATCH/DELETE; exhausted requests and an open circuit become `Unknown`. 401/403, and a 429 on POST/PATCH/DELETE (a Twitch limit, not an outage), never count toward the circuit. The Auth client has no pipeline. Expected network failures log one `Warning` line without a stack.
 - `IsNumericId` accepts only digits, length 1–20.
 
 ## 4. Poll schedule and push coverage
@@ -204,7 +204,7 @@ The token store and key persistence are backend prerequisites; sign-in depends o
 |---|---|
 | Twitch auth down | Poller observations become `Unknown`; no finalize; retry next tick. |
 | Helix 401 | Invalidate app token, retry once, then `Unknown`. |
-| Helix 429/5xx | Resilience retries; exhausted requests become `Unknown`. |
+| Helix 429/5xx, reset connection, route change | Resilience retries; exhausted requests or an open circuit become `Unknown`. |
 | No admin token | WebSocket mode: EventSub waits; polling covers the app. Conduit mode: no effect. |
 | Subscription refused | Channel stays uncovered; coverage false; poll every 30 s. |
 | Partial coverage | Same as refused: global push false. |
