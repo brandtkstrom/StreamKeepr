@@ -13,6 +13,8 @@ namespace StreamKeepr.Infrastructure.Records;
 /// <see cref="RecordStoreException"/> naming the path and the reason; the database is never
 /// reset, and nothing is written to it until the checks and the backup have succeeded. The file
 /// and its backups are owner-only: they will hold the admin token's ciphertext (#319).
+/// Because hosted services stop in reverse order, it also stops after every store writer has
+/// flushed, and folds the write-ahead log back into the database file then.
 /// </summary>
 public sealed class RecordStoreStartup(
     IOptions<StorageOptions> storage,
@@ -27,6 +29,9 @@ public sealed class RecordStoreStartup(
     private const string BackupPrefix = "streamkeepr-";
     private const string MigrationsHistoryTable = "__EFMigrationsHistory";
 
+    private readonly object _stopGate = new();
+    private Task? _checkpoint;
+
     /// <summary>
     /// App-data sidecars the record store replaced. They are never read, written, or imported;
     /// startup only says that they were found (ADR-0014).
@@ -38,6 +43,10 @@ public sealed class RecordStoreStartup(
         "admin-tokens.json",
         "eventsub-conduit.json",
     ];
+
+    /// <summary>The file store's per-session manifest and chat folder, likewise never read.</summary>
+    private const string LegacySessionManifest = "session.json";
+    private const string LegacyChatDirectory = "chat";
 
     public async Task StartAsync(CancellationToken cancellationToken)
     {
@@ -63,7 +72,51 @@ public sealed class RecordStoreStartup(
         LogIgnoredLegacyFiles();
     }
 
-    public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+    /// <summary>
+    /// Runs after the session, chat and progress writers have stopped and flushed: copies the
+    /// write-ahead log into the database and empties it, so a clean stop leaves one
+    /// self-contained file. A reader still mid-transaction keeps the log, which SQLite replays
+    /// on the next open, so that only logs. A start that failed has nothing to checkpoint.
+    /// A host can stop its services twice (a test host's dispose and its run loop both do);
+    /// every call awaits the one checkpoint, so none returns while it is still running.
+    /// </summary>
+    public Task StopAsync(CancellationToken cancellationToken)
+    {
+        if (!state.Prepared)
+            return Task.CompletedTask;
+
+        lock (_stopGate)
+            return _checkpoint ??= CheckpointAsync(cancellationToken);
+    }
+
+    /// <summary>
+    /// Opens its own connection, like the startup checks, so it needs nothing from the host's
+    /// services while they shut down.
+    /// </summary>
+    private async Task CheckpointAsync(CancellationToken ct)
+    {
+        string path = Path.GetFullPath(storage.Value.DatabasePath);
+        try
+        {
+            await using var connection = new SqliteConnection(
+                RecordStoreConnection.ConnectionString(path, SqliteOpenMode.ReadWrite));
+            await connection.OpenAsync(ct);
+            await RecordStoreConnection.ApplyPragmasAsync(connection, ct);
+            if (!RecordStoreConnection.CheckpointWriteAheadLog(connection))
+            {
+                logger.LogWarning(
+                    "A reader kept the record store's write-ahead log at {Path} from being emptied at shutdown; SQLite replays it on the next start.",
+                    path);
+            }
+        }
+        catch (Exception ex) when (ex is SqliteException or OperationCanceledException)
+        {
+            // Also when the host's shutdown timeout cancels it: stopping must still succeed.
+            logger.LogWarning(ex,
+                "The record store's write-ahead log at {Path} could not be checkpointed at shutdown; SQLite replays it on the next start.",
+                path);
+        }
+    }
 
     private string[] KnownMigrations()
     {
@@ -156,7 +209,7 @@ public sealed class RecordStoreStartup(
     /// <summary>A consistent copy via VACUUM INTO, then only the newest <see cref="BackupsKept"/> stay.</summary>
     private async Task BackUpAsync(string path, string targetMigration, CancellationToken ct)
     {
-        string directory = Path.Combine(Path.GetDirectoryName(path)!, BackupDirectoryName);
+        string directory = Path.Combine(storage.Value.DatabaseDirectory, BackupDirectoryName);
         string stamp = clock.GetUtcNow().UtcDateTime.ToString("yyyyMMdd'T'HHmmssfff'Z'", CultureInfo.InvariantCulture);
         string backup = Path.Combine(directory, $"{BackupPrefix}{stamp}-pre-{targetMigration}.db");
 
@@ -253,21 +306,84 @@ public sealed class RecordStoreStartup(
             pending);
     }
 
+    /// <summary>
+    /// One warning when the file store left anything behind: the app-data sidecars, and session
+    /// folders that still hold a <c>session.json</c> manifest or a <c>chat/</c> log. Their media
+    /// stays where it is; the record store never reads any of it.
+    /// </summary>
     private void LogIgnoredLegacyFiles()
     {
-        string appData = AppDataPaths.AppDataDirectory(storage.Value.RecordingsRoot);
-        string[] found =
+        string root = storage.Value.RecordingsRoot;
+        string appData = AppDataPaths.AppDataDirectory(root);
+        string[] files =
         [
             .. LegacyFileNames.Where(name => File.Exists(Path.Combine(appData, name))),
         ];
+        int sessionFolders = CountLegacySessionFolders(root);
 
-        if (found.Length > 0)
+        var found = new List<string>(2);
+        if (files.Length > 0)
+            found.Add($"{string.Join(", ", files)} under {appData}");
+        if (sessionFolders > 0)
+        {
+            found.Add(sessionFolders == 1
+                ? $"1 session folder with a session.json or chat/ under {root}"
+                : $"{sessionFolders} session folders with a session.json or chat/ under {root}");
+        }
+
+        if (found.Count > 0)
         {
             logger.LogWarning(
-                "Found legacy files under {Directory} ({Files}); they are ignored and never imported (ADR-0014).",
-                appData,
-                string.Join(", ", found));
+                "Found legacy records ({Leftovers}); they are ignored and never imported (ADR-0014).",
+                string.Join("; ", found));
         }
+    }
+
+    /// <summary>
+    /// Session folders (<c>channel/session</c>) with a legacy manifest or chat folder. Dot
+    /// folders are app data, never channels. A folder that cannot be listed is skipped with a
+    /// warning and the rest are still counted: this only feeds a diagnostic, so it never stops
+    /// startup.
+    /// </summary>
+    private int CountLegacySessionFolders(string root)
+    {
+        string[] channels;
+        try
+        {
+            if (!Directory.Exists(root))
+                return 0;
+            channels = Directory.GetDirectories(root);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            logger.LogWarning(ex, "Could not scan {Directory} for legacy session folders.", root);
+            return 0;
+        }
+
+        int count = 0;
+        foreach (string channel in channels)
+        {
+            if (Path.GetFileName(channel).StartsWith('.'))
+                continue;
+
+            try
+            {
+                foreach (string session in Directory.EnumerateDirectories(channel))
+                {
+                    if (File.Exists(Path.Combine(session, LegacySessionManifest))
+                        || Directory.Exists(Path.Combine(session, LegacyChatDirectory)))
+                    {
+                        count++;
+                    }
+                }
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                logger.LogWarning(ex, "Could not scan {Directory} for legacy session folders.", channel);
+            }
+        }
+
+        return count;
     }
 
     private static RecordStoreException Failure(string path, string reason, Exception? inner = null) =>

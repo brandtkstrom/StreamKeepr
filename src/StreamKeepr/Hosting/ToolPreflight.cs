@@ -55,7 +55,7 @@ public sealed class ToolPreflight(
     /// <summary>The record store's directory must be writable and keep its own free-space floor.</summary>
     private void EnsureDatabaseVolume(StorageOptions storage)
     {
-        string directory = Path.GetDirectoryName(Path.GetFullPath(storage.DatabasePath))!;
+        string directory = storage.DatabaseDirectory;
         try
         {
             OwnerOnlyFileSystem.EnsureWritableDirectory(directory);

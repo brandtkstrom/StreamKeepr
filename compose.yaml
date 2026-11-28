@@ -35,8 +35,9 @@ services:
       # - Recorder__TwitchUserOAuthToken
     volumes:
       - recordings:/recordings
-      # The record store (channels and, as they move over, sessions and chat).
-      # Back up both volumes together.
+      # The record store: channels, sessions, chat, resume positions and sign-in
+      # state. Back up both volumes together, with the app stopped. Keep /data on
+      # a local filesystem (not NFS/SMB), used by this one container.
       - data:/data
     logging:
       driver: json-file
