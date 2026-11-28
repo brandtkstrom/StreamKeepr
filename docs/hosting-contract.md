@@ -109,7 +109,7 @@ Runs only `DvrHealthCheck`, tagged `live`.
 Runs all checks: DVR, disk, a `LibraryLoadedHealthCheck` that requires `RecordingLibrary.IsLoaded`, and a `RecordStoreHealthCheck` that requires the record store to open with no pending migrations. `/health/live` never depends on the record store.
 
 - False until startup recovery has scanned the disk. Recovery runs after the server starts listening (runtime contract §7), so `/health/live` and the UI answer during the scan.
-- Disk: unhealthy below `MinFreeGb`, degraded below twice that.
+- Disk: covers both volumes. The recordings volume is judged against `MinFreeGb` and the database volume against `DatabaseMinFreeGb`; either below its minimum is unhealthy (no new part starts), either below twice its minimum is degraded. The description names each volume's free space.
 - Readiness is for monitoring and orchestration; Docker’s image healthcheck uses `/health/live`.
 
 Docker healthcheck: `/health/live`, interval 30 s, timeout 5 s, start period 60 s, retries 3. Docker does not restart unhealthy containers by default; the check is informational.
@@ -160,7 +160,7 @@ Pinned versions: .NET SDK `11.0.100`, ASP.NET runtime `11.0.0`, Streamlink `8.6.
 - Port `8080:8080` (plain HTTP). **HTTPS is an external reverse-proxy requirement** (E-15); without it, sign-in works only from `localhost`.
 - Environment: `ASPNETCORE_ENVIRONMENT=Production`, `TZ`, optional `Twitch__Channels__0` seed, optional `Telemetry__Enabled` and `OTEL_EXPORTER_OTLP_ENDPOINT` (both default to disabled/empty).
 - Secrets: `Twitch__ClientId`, `Twitch__ClientSecret`; optional `Recorder__TwitchUserOAuthToken`. Mounted as `/run/secrets` and loaded by `AddKeyPerFile`.
-- Volumes: `recordings:/recordings` (media) and `data:/data` (the record store, ADR-0014); a bind mount of either requires `chown -R 1654:1654`. Back up both together.
+- Volumes: `recordings:/recordings` (media) and `data:/data` (the record store, ADR-0014); a bind mount of either requires `chown -R 1654:1654`. Back up both together, with the app stopped; one without the other is incomplete. `/data` must be a local filesystem used by one app process: SQLite's write-ahead log needs shared-memory locking that network filesystems (NFS, SMB) do not provide, and two containers on one database are not supported.
 - Logging: `json-file`, `max-size: 10m`, `max-file: 5`. The app writes through Serilog's console sink, configured by the `Serilog` section; outside Testing and Mock it also writes the same events as compact JSON to `<recordings>/.streamkeepr/logs/`, rolling daily with a 50 MB per-file cap and seven retained files. `Serilog__MinimumLevel__…` environment variables change levels on restart; `Serilog__File__Enabled=false` disables the JSON files and `Serilog__File__Path` relocates them. An unwritable log directory fails startup like an unwritable recordings root.
 - The image healthcheck is inherited; no Compose override.
 
@@ -200,7 +200,7 @@ Pinned versions: .NET SDK `11.0.100`, ASP.NET runtime `11.0.0`, Streamlink `8.6.
 | Delete/live-request race | 404/410 immediately; the library entry is removed first; the refresher prunes later |
 | Stuck poller | `/health/live` unhealthy after the push-aware budget |
 | Stuck channel loop or stalled media | `/health/live` unhealthy |
-| Disk below `MinFreeGb` | `/health/ready` unhealthy; recording stops |
+| Recordings volume below `MinFreeGb`, or database volume below `DatabaseMinFreeGb` | `/health/ready` unhealthy; no new part starts |
 | Library still recovering | `/health/ready` false; the UI shows skeletons |
 | Missing ffmpeg/ffprobe/streamlink | Startup fails with a clear message |
 | Unwritable recordings/keys | Startup fails with UID 1654 guidance |

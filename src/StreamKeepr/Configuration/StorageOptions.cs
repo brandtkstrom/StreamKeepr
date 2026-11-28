@@ -19,6 +19,9 @@ public sealed class StorageOptions
     /// </summary>
     [Required] public string DatabasePath { get; set => field = value?.Trim() ?? ""; } = "/data/" + DatabaseFileName;
 
+    /// <summary>The directory that holds <see cref="DatabasePath"/>, its WAL files and its backups.</summary>
+    public string DatabaseDirectory => Path.GetDirectoryName(Path.GetFullPath(DatabasePath))!;
+
     /// <summary>Startup preflight fails when the database volume has less free space than this.</summary>
     [Range(1, 1000)] public int DatabaseMinFreeGb { get; set; } = 1;
 }

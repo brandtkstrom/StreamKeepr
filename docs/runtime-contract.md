@@ -10,7 +10,7 @@ Binding: yes. Where this contract differs from the plan, this contract wins.
 |---|---|---|
 | `DvrSupervisor` | Singleton `BackgroundService` + `IChannelControl` | Startup recovery, channel loops, poller/EventSub supervision, channel add/remove/stop/resume |
 | `ChannelCoordinator` | One per watched channel | Its event queue, reducer state, active job, command execution |
-| `RecordStoreStartup` | Singleton hosted service, right after preflight | Opening, `quick_check`, pre-migration backup, and migration of the record store before any store loads (ADR-0014) |
+| `RecordStoreStartup` | Singleton hosted service, right after preflight | Opening, `quick_check`, pre-migration backup, and migration of the record store before any store loads (ADR-0014). One warning at startup when legacy app-data files, or session folders with a `session.json` or `chat/`, are found; nothing in them is read. Because hosted services stop in reverse order, it stops after every store writer has flushed and then checkpoints the write-ahead log (`wal_checkpoint(TRUNCATE)`); a reader that blocks it only logs. |
 | `ChannelStore` | Singleton | The record store's `Channels` table, the watched-channel snapshot, pause flag, profile fields |
 | `SessionStore` | Singleton | Session records (`Sessions`, `SessionMetadataChanges`), `index.m3u8`, thumbnails, session locks |
 | `RecordingLibrary` | Singleton | In-memory recording summaries and `Changed` |

@@ -69,7 +69,7 @@ The rest of the settings are commented out under `environment:` in `compose.yaml
 | `Auth__AllowedTwitchLogins__0` | Whenever other people can reach the app. Without it, any Twitch account that signs in is an admin, and startup logs a warning. Add `__1`, `__2` and so on for more logins. |
 | `Twitch__Channels__0` | To watch a first channel on a fresh deployment. After that, add and remove channels in **Settings**. |
 | `Storage__MinFreeGb` | To change when recording stops for low disk space (default 10 GB). |
-| `Storage__DatabaseMinFreeGb` | To change the free space the data volume needs for startup (default 1 GB). |
+| `Storage__DatabaseMinFreeGb` | To change the free space the data volume needs for startup and for each new recording part (default 1 GB). |
 | `Recorder__Quality` | To record something other than Streamlink's `best`. |
 | `Twitch__EventSubTransport` | To try `Conduit` push: it uses the app credentials, keeps working without an admin signed in, and covers far more than five channels. The default `WebSocket` needs a signed-in admin. Setting it back to `WebSocket` deletes the conduit on the next start. |
 | `Hosting__ForwardedHeaders__…` | When the app runs behind an HTTPS reverse proxy. See the next section. |
@@ -113,9 +113,11 @@ Compose stops the old container gracefully. Active recordings finalize, and the 
 ## Stopping and data
 
 - `docker compose stop` stops the service, and active recordings finalize within the 50 s grace period.
-- `docker compose down` removes the container but keeps both volumes: `recordings` holds the recordings, and `data` holds the record store (the channel list, the encrypted admin sign-in token, the EventSub conduit, and more as it moves over) and the sign-in keys under `/data/keys`.
+- `docker compose down` removes the container but keeps both volumes: `recordings` holds the recordings, and `data` holds the record store (the channel list, recordings' details, chat, resume positions, the encrypted admin sign-in token, and the EventSub conduit) and the sign-in keys under `/data/keys`.
 - **`docker compose down --volumes` deletes every recording and the record store.** Only use it to start over.
 - Before an upgrade changes the record store, the app writes a backup to `/data/backups` and keeps the three newest. A damaged or newer-than-the-app database stops startup with an error naming the file; the app never resets it.
+- Upgrading from a version that kept its records as JSON files beside the recordings (before the record store) starts clean: the library is empty until new recordings are made, the channel list comes from `Twitch__Channels__0`, and the admin signs in again. Old recordings stay on the `recordings` volume untouched, to manage by hand; the startup log says once that the old files were found and ignored.
+- Keep `/data` on a local disk used by this one container. Network shares (NFS, SMB) and two containers on the same `data` volume are not supported.
 
 To back up, copy both volumes' contents while the app is stopped; one without the other is incomplete. `docker volume inspect stream-keepr_recordings` (or `stream-keepr_data`) shows where a volume lives on the host. To keep recordings in an ordinary folder instead, use the bind mount described in `compose.yaml`.
 

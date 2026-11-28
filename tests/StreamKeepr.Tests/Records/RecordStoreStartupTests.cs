@@ -5,6 +5,7 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Time.Testing;
 using StreamKeepr.Hosting;
 using StreamKeepr.Infrastructure.Records;
+using StreamKeepr.Infrastructure.Storage;
 using StreamKeepr.Tests.Hosting;
 
 namespace StreamKeepr.Tests.Records;
@@ -120,6 +121,96 @@ public sealed class RecordStoreStartupTests : IDisposable
         Assert.Contains("backup", error.Message, StringComparison.OrdinalIgnoreCase);
         Assert.Equal(before, Hash(_store.DatabasePath));
         Assert.Equal(["Marker"], await TablesAsync(_store.DatabasePath));
+    }
+
+    [Fact]
+    public async Task A_failed_migration_stops_startup_and_keeps_the_pre_migration_backup()
+    {
+        // A table the initial migration creates already exists, so the migration fails.
+        await using (SqliteConnection connection = await OpenAsync(_store.DatabasePath))
+            await ExecuteAsync(connection, "CREATE TABLE Channels (Value TEXT); INSERT INTO Channels VALUES ('before');");
+
+        var state = new RecordStoreState();
+        RecordStoreException error = await Assert.ThrowsAsync<RecordStoreException>(
+            () => _store.CreateStartup(state).StartAsync(CancellationToken.None));
+
+        Assert.Contains(_store.DatabasePath, error.Message, StringComparison.Ordinal);
+        Assert.Contains("could not be migrated", error.Message, StringComparison.Ordinal);
+        Assert.Contains(LatestMigration(), error.Message, StringComparison.Ordinal);
+        Assert.False(state.Prepared);
+
+        string backup = Assert.Single(Directory.GetFiles(_store.BackupDirectory));
+        Assert.Equal(["Channels"], await TablesAsync(backup));
+        Assert.DoesNotContain("Sessions", await TablesAsync(_store.DatabasePath));
+        await using RecordStoreDbContext db = await _store.Contexts.CreateDbContextAsync();
+        Assert.Empty(await db.Database.GetAppliedMigrationsAsync());
+    }
+
+    [Fact]
+    public async Task Stopping_checkpoints_the_write_ahead_log_into_the_database()
+    {
+        var state = new RecordStoreState();
+        RecordStoreStartup startup = _store.CreateStartup(state);
+        await startup.StartAsync(CancellationToken.None);
+
+        // An idle open connection (a reader between queries) stops SQLite from folding the log
+        // back when the writer closes, as a request still in flight at shutdown would.
+        await using SqliteConnection idle = await OpenAsync(_store.DatabasePath);
+        await ExecuteAsync(idle, "SELECT count(*) FROM sqlite_master;");
+        ChannelStore channels = _store.CreateChannelStore(state, "alpha");
+        await channels.LoadAsync(CancellationToken.None);
+        string wal = _store.DatabasePath + "-wal";
+        Assert.True(new FileInfo(wal).Length > 0, "the seed write should sit in the write-ahead log");
+
+        await startup.StopAsync(CancellationToken.None);
+
+        Assert.Equal(0, new FileInfo(wal).Length);
+        await idle.CloseAsync();
+        Assert.Contains("alpha", RecordStoreFiles.Text(_store.DatabasePath), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_shutdown_timeout_cancelling_the_checkpoint_logs_instead_of_failing_every_stop()
+    {
+        var state = new RecordStoreState();
+        RecordStoreStartup startup = _store.CreateStartup(state);
+        await startup.StartAsync(CancellationToken.None);
+
+        await startup.StopAsync(new CancellationToken(canceled: true));
+        await startup.StopAsync(CancellationToken.None);
+
+        CapturedLogEntry line = Assert.Single(
+            _store.Logs.Entries,
+            entry => entry.Message.Contains("could not be checkpointed", StringComparison.Ordinal));
+        Assert.IsAssignableFrom<OperationCanceledException>(line.Exception);
+    }
+
+    [Fact]
+    public async Task Stopping_with_a_reader_mid_transaction_logs_instead_of_failing()
+    {
+        var state = new RecordStoreState();
+        RecordStoreStartup startup = _store.CreateStartup(state);
+        await startup.StartAsync(CancellationToken.None);
+        ChannelStore channels = _store.CreateChannelStore(state, "alpha");
+        await channels.LoadAsync(CancellationToken.None);
+
+        await using SqliteConnection reader = await OpenAsync(_store.DatabasePath);
+        await using SqliteTransaction transaction = reader.BeginTransaction(deferred: true);
+        await using (SqliteCommand read = reader.CreateCommand())
+        {
+            read.Transaction = transaction;
+            read.CommandText = "SELECT count(*) FROM Channels;";
+            await read.ExecuteScalarAsync();
+        }
+
+        await channels.AddAsync("bravo", CancellationToken.None);
+
+        await startup.StopAsync(CancellationToken.None);
+
+        CapturedLogEntry line = Assert.Single(
+            _store.Logs.Entries,
+            entry => entry.Message.Contains("write-ahead log", StringComparison.Ordinal));
+        Assert.Equal(LogLevel.Warning, line.Level);
     }
 
     [Fact]
@@ -261,6 +352,49 @@ public sealed class RecordStoreStartupTests : IDisposable
         Assert.Contains(LegacyAppDataFiles.EventSubConduit, line.Message, StringComparison.Ordinal);
         Assert.Equal("ciphertext", await File.ReadAllTextAsync(token));
         Assert.Equal("{}", await File.ReadAllTextAsync(conduit));
+    }
+
+    [Fact]
+    public async Task Legacy_session_folders_are_counted_in_the_one_ignored_line_and_left_untouched()
+    {
+        string manifest = Path.Combine(_store.RecordingsRoot, "legacychan", "20250101T000000Z_1", "session.json");
+        string chat = Path.Combine(_store.RecordingsRoot, "otherchan", "20250102T000000Z_2", "chat", "20250102T00.jsonl");
+        string media = Path.Combine(_store.RecordingsRoot, "newchan", "20261101T000000Z_3", "p001.m3u8");
+        foreach (string file in new[] { manifest, chat, media })
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+            await File.WriteAllTextAsync(file, "legacy");
+        }
+
+        string appData = AppDataPaths.AppDataDirectory(_store.RecordingsRoot);
+        Directory.CreateDirectory(appData);
+        await File.WriteAllTextAsync(Path.Combine(appData, LegacyAppDataFiles.Channels), "[]");
+
+        await _store.StartAsync();
+
+        CapturedLogEntry line = Assert.Single(
+            _store.Logs.Entries,
+            entry => entry.Message.Contains("ignored", StringComparison.Ordinal));
+        Assert.Equal(LogLevel.Warning, line.Level);
+        Assert.Contains(LegacyAppDataFiles.Channels, line.Message, StringComparison.Ordinal);
+        Assert.Contains("2 session folders with a session.json or chat/", line.Message, StringComparison.Ordinal);
+        foreach (string file in new[] { manifest, chat, media })
+            Assert.Equal("legacy", await File.ReadAllTextAsync(file));
+    }
+
+    [Fact]
+    public async Task Legacy_session_folders_alone_still_produce_the_ignored_line()
+    {
+        string manifest = Path.Combine(_store.RecordingsRoot, "legacychan", "20250101T000000Z_1", "session.json");
+        Directory.CreateDirectory(Path.GetDirectoryName(manifest)!);
+        await File.WriteAllTextAsync(manifest, "{}");
+
+        await _store.StartAsync();
+
+        CapturedLogEntry line = Assert.Single(
+            _store.Logs.Entries,
+            entry => entry.Message.Contains("ignored", StringComparison.Ordinal));
+        Assert.Contains("1 session folder with a session.json or chat/", line.Message, StringComparison.Ordinal);
     }
 
     private string LatestMigration()

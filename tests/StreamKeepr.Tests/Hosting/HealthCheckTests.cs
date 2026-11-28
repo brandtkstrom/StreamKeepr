@@ -200,11 +200,11 @@ public sealed class HealthCheckTests : IDisposable
         const long gib = DiskGuard.BytesPerGib;
 
         var unhealthy = new DiskSpaceHealthCheck(
-            new DiskGuard(storage, new FixedDiskSpace(4 * gib, 10 * gib)), storage);
+            new DiskGuard(storage, new FixedDiskSpace(4 * gib, 10 * gib)));
         var degraded = new DiskSpaceHealthCheck(
-            new DiskGuard(storage, new FixedDiskSpace(6 * gib, 10 * gib)), storage);
+            new DiskGuard(storage, new FixedDiskSpace(6 * gib, 10 * gib)));
         var healthy = new DiskSpaceHealthCheck(
-            new DiskGuard(storage, new FixedDiskSpace(10 * gib, 20 * gib)), storage);
+            new DiskGuard(storage, new FixedDiskSpace(10 * gib, 20 * gib)));
 
         Assert.Equal(HealthStatus.Unhealthy, (await unhealthy.CheckHealthAsync(
             new HealthCheckContext())).Status);
@@ -214,13 +214,71 @@ public sealed class HealthCheckTests : IDisposable
             new HealthCheckContext())).Status);
 
         var boundary = new DiskSpaceHealthCheck(
-            new DiskGuard(storage, new FixedDiskSpace(5 * gib, 10 * gib)), storage);
+            new DiskGuard(storage, new FixedDiskSpace(5 * gib, 10 * gib)));
         Assert.Equal(HealthStatus.Degraded, (await boundary.CheckHealthAsync(
             new HealthCheckContext())).Status);
         var exactlyDouble = new DiskSpaceHealthCheck(
-            new DiskGuard(storage, new FixedDiskSpace(10 * gib, 20 * gib)), storage);
+            new DiskGuard(storage, new FixedDiskSpace(10 * gib, 20 * gib)));
         Assert.Equal(HealthStatus.Healthy, (await exactlyDouble.CheckHealthAsync(
             new HealthCheckContext())).Status);
+    }
+
+    [Fact]
+    public async Task Disk_check_judges_the_database_volume_against_its_own_minimum()
+    {
+        const long gib = DiskGuard.BytesPerGib;
+        string data = Path.Combine(_root, "data");
+        var storage = Options.Create(new StorageOptions
+        {
+            RecordingsRoot = Path.Combine(_root, "recordings"),
+            MinFreeGb = 5,
+            DatabasePath = Path.Combine(data, StorageOptions.DatabaseFileName),
+            DatabaseMinFreeGb = 2,
+        });
+
+        async Task<HealthCheckResult> CheckAsync(long databaseFree)
+        {
+            var disk = new VolumeDiskSpace()
+                .Volume(storage.Value.RecordingsRoot, 50 * gib, 100 * gib)
+                .Volume(data, databaseFree, 10 * gib);
+            return await new DiskSpaceHealthCheck(new DiskGuard(storage, disk))
+                .CheckHealthAsync(new HealthCheckContext());
+        }
+
+        HealthCheckResult full = await CheckAsync(2 * gib - 1);
+        Assert.Equal(HealthStatus.Unhealthy, full.Status);
+        Assert.Contains("data volume below 2 GB", full.Description, StringComparison.Ordinal);
+        Assert.Contains("2 GB", full.Description, StringComparison.Ordinal);
+
+        HealthCheckResult low = await CheckAsync(4 * gib - 1);
+        Assert.Equal(HealthStatus.Degraded, low.Status);
+        Assert.Contains("for the data volume", low.Description, StringComparison.Ordinal);
+
+        Assert.Equal(HealthStatus.Healthy, (await CheckAsync(4 * gib)).Status);
+    }
+
+    [Fact]
+    public async Task Disk_check_reports_both_volumes_when_healthy()
+    {
+        const long gib = DiskGuard.BytesPerGib;
+        string data = Path.Combine(_root, "data");
+        var storage = Options.Create(new StorageOptions
+        {
+            RecordingsRoot = Path.Combine(_root, "recordings"),
+            MinFreeGb = 5,
+            DatabasePath = Path.Combine(data, StorageOptions.DatabaseFileName),
+            DatabaseMinFreeGb = 1,
+        });
+        var disk = new VolumeDiskSpace()
+            .Volume(storage.Value.RecordingsRoot, 50 * gib, 100 * gib)
+            .Volume(data, 7 * gib, 10 * gib);
+
+        HealthCheckResult result = await new DiskSpaceHealthCheck(new DiskGuard(storage, disk))
+            .CheckHealthAsync(new HealthCheckContext());
+
+        Assert.Equal(HealthStatus.Healthy, result.Status);
+        Assert.Contains("50 GB", result.Description, StringComparison.Ordinal);
+        Assert.Contains("7 GB", result.Description, StringComparison.Ordinal);
     }
 
     [Fact]

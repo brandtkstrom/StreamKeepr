@@ -2,9 +2,10 @@
 # Builds and exercises the Compose deployment against the hosting contract.
 #
 # Production phase: contract, health, non-root UID, the recordings and data
-# volumes, the record store, secrets, logging, clean stop, and restart. Mock
-# phase: a real growing recording through the committed fake Streamlink,
-# stop-mid-recording finalization, cookie continuity, a seeded deep link, and a
+# volumes, the owner-only record store, secrets, logging, clean stop with a
+# checkpointed write-ahead log, and restart. Mock phase: a real growing
+# recording through the committed fake Streamlink, stop-mid-recording
+# finalization, cookie continuity, a seeded deep link, and a
 # per-process record store that a clean stop deletes.
 #
 # Everything is isolated: a temporary secrets directory, a unique project,
@@ -256,7 +257,10 @@ docker exec "$container" test -s /data/streamkeepr.db \
 docker exec "$container" sh -c 'test -z "$(find /recordings -name "*.db" -print -quit)"' \
     || fail "a database file was written to the recordings volume"
 database_inode="$(docker exec "$container" stat -c '%i' /data/streamkeepr.db)"
-echo "Record store created on the data volume"
+database_mode="$(docker exec "$container" stat -c '%u %a' /data/streamkeepr.db)"
+[ "$database_mode" = "1654 600" ] \
+    || fail "the record store is '$database_mode' (UID and mode), expected '1654 600'"
+echo "Record store created on the data volume, owner-only for UID 1654"
 
 keys_before="$(docker exec "$container" sh -c 'cd /data/keys && ls -1 | sort')"
 [ -n "$keys_before" ] || fail "Data Protection keys were not created on the data volume"
@@ -274,6 +278,13 @@ exit_code="$(docker inspect --format '{{.State.ExitCode}}' "$container")"
 [ "$exit_code" = "0" ] || fail "container did not stop cleanly (exit $exit_code)"
 [ "$stopped_after" -le 55 ] || fail "container took ${stopped_after}s to stop"
 echo "Stopped cleanly in ${stopped_after}s (exit 0)"
+
+# A clean stop checkpoints the write-ahead log, so the database file alone holds
+# every record. Read the stopped data volume from a one-shot container.
+docker run --rm --volume "$data_volume:/data" --entrypoint sh "$image" \
+    -c 'test -s /data/streamkeepr.db && test ! -s /data/streamkeepr.db-wal' \
+    || fail "a clean stop left records in the write-ahead log"
+echo "The write-ahead log was checkpointed at shutdown"
 
 echo "Restarting the production service"
 "${compose[@]}" start

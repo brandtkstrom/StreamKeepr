@@ -72,7 +72,8 @@ The cap and the purge (ADR-0009 on these rows):
 ## 3. Atomic writes
 
 - Session records are written in SQLite transactions (one per operation). The stitched index and thumbnail are written to `<name>.tmp` in the same directory, then renamed over the target with `File.Move(temp, target, overwrite: true)`.
-- Atomicity relies on a local filesystem: the Docker POSIX volume in production, a local NTFS volume for Windows development. Network filesystems are not supported.
+- Atomicity relies on a local filesystem: the Docker POSIX volume in production, a local NTFS volume for Windows development. Network filesystems are not supported, for the recordings or the record store.
+- The record store has one writer process. Every store opens its own short-lived connection; SQLite serializes writers behind `busy_timeout` (5 s), and Microsoft.Data.Sqlite keeps retrying a busy database until its command timeout (30 s) before the call fails as a store failure, so a long lock wait shows up as a slow call rather than an error. `RecordStoreConcurrencyTests` runs session writes, finalize, delete, chat writes and chat reads together and requires every call to finish inside the 5 s busy timeout.
 - Readers open with read/write/delete sharing, and a replace that loses a brief race with another handle on Windows is retried a bounded number of times before it fails. A concurrent lock-free read therefore never blocks or corrupts a write.
 - Part playlists are written by FFmpeg, not the store: it writes `pNNN.m3u8.tmp` and renames it over `pNNN.m3u8`. Live readers enumerate only `pNNN.m3u8`, never `*.tmp`, and close each handle promptly, so a reader sees the old complete file or the new complete file and never a partial final file.
 - A failed rename leaves the previous complete file and a `.tmp`; recovery deletes stale `.tmp` files.
@@ -248,8 +249,8 @@ public sealed record RecordingSummary(
 
 ## 9. Disk guard and retention
 
-- `DiskGuard.FreeBytes` reads `DriveInfo.AvailableFreeSpace` for `RecordingsRoot`; the root must exist (the host creates it).
-- `HasRoomToRecord()` is `FreeBytes >= MinFreeGb * 1 GiB`.
+- `DiskGuard.FreeBytes` reads `DriveInfo.AvailableFreeSpace` for `RecordingsRoot`; the root must exist (the host creates it). `DatabaseFreeBytes` reads it for the directory that holds `DatabasePath`.
+- `HasRoomToRecord()` is `FreeBytes >= MinFreeGb * 1 GiB` and `DatabaseFreeBytes >= DatabaseMinFreeGb * 1 GiB`: a part's session, chat and viewer rows need the database volume as much as its media needs the recordings volume. The storage meter and its threshold log still describe the recordings volume only.
 - The coordinator checks it before every part; a full disk ends the part, then the normal retry/cooldown path applies.
 - **Retention is a non-goal** (`ADR-0004`). The spec omits `RetentionDays`/`MaxTotalGb` and any hourly service. Recordings are kept until manually deleted through the recording admin.
 
