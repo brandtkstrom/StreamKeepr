@@ -202,7 +202,7 @@ public sealed class RecordStoreStartupTests : IDisposable
     public async Task Legacy_channel_list_is_ignored_with_exactly_one_log_line()
     {
         Directory.CreateDirectory(AppDataPaths.AppDataDirectory(_store.RecordingsRoot));
-        string legacy = AppDataPaths.ChannelsFile(_store.RecordingsRoot);
+        string legacy = Path.Combine(AppDataPaths.AppDataDirectory(_store.RecordingsRoot), LegacyAppDataFiles.Channels);
         await File.WriteAllTextAsync(legacy, "[{\"login\":\"legacy\"}]");
 
         await _store.StartAsync();
@@ -211,7 +211,7 @@ public sealed class RecordStoreStartupTests : IDisposable
             _store.Logs.Entries,
             entry => entry.Message.Contains("ignored", StringComparison.Ordinal));
         Assert.Equal(LogLevel.Warning, line.Level);
-        Assert.Contains("channels.json", line.Message, StringComparison.Ordinal);
+        Assert.Contains(LegacyAppDataFiles.Channels, line.Message, StringComparison.Ordinal);
         Assert.Equal("[{\"login\":\"legacy\"}]", await File.ReadAllTextAsync(legacy));
     }
 
@@ -220,7 +220,7 @@ public sealed class RecordStoreStartupTests : IDisposable
     {
         string appData = AppDataPaths.AppDataDirectory(_store.RecordingsRoot);
         Directory.CreateDirectory(appData);
-        string legacy = Path.Combine(appData, AppDataPaths.ProgressFileName);
+        string legacy = Path.Combine(appData, LegacyAppDataFiles.Progress);
         await File.WriteAllTextAsync(legacy, """{"r1":42}""");
 
         await _store.StartAsync();
@@ -228,7 +228,7 @@ public sealed class RecordStoreStartupTests : IDisposable
         CapturedLogEntry line = Assert.Single(
             _store.Logs.Entries,
             entry => entry.Message.Contains("ignored", StringComparison.Ordinal));
-        Assert.Contains("progress.json", line.Message, StringComparison.Ordinal);
+        Assert.Contains(LegacyAppDataFiles.Progress, line.Message, StringComparison.Ordinal);
         Assert.Equal("""{"r1":42}""", await File.ReadAllTextAsync(legacy));
     }
 
@@ -247,8 +247,8 @@ public sealed class RecordStoreStartupTests : IDisposable
     {
         string appData = AppDataPaths.AppDataDirectory(_store.RecordingsRoot);
         Directory.CreateDirectory(appData);
-        string token = Path.Combine(appData, AppDataPaths.AdminTokensFileName);
-        string conduit = Path.Combine(appData, AppDataPaths.EventSubConduitFileName);
+        string token = Path.Combine(appData, LegacyAppDataFiles.AdminTokens);
+        string conduit = Path.Combine(appData, LegacyAppDataFiles.EventSubConduit);
         await File.WriteAllTextAsync(token, "ciphertext");
         await File.WriteAllTextAsync(conduit, "{}");
 
@@ -257,8 +257,8 @@ public sealed class RecordStoreStartupTests : IDisposable
         CapturedLogEntry line = Assert.Single(
             _store.Logs.Entries,
             entry => entry.Message.Contains("ignored", StringComparison.Ordinal));
-        Assert.Contains("admin-tokens.json", line.Message, StringComparison.Ordinal);
-        Assert.Contains("eventsub-conduit.json", line.Message, StringComparison.Ordinal);
+        Assert.Contains(LegacyAppDataFiles.AdminTokens, line.Message, StringComparison.Ordinal);
+        Assert.Contains(LegacyAppDataFiles.EventSubConduit, line.Message, StringComparison.Ordinal);
         Assert.Equal("ciphertext", await File.ReadAllTextAsync(token));
         Assert.Equal("{}", await File.ReadAllTextAsync(conduit));
     }

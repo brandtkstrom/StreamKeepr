@@ -28,15 +28,15 @@ public sealed class RecordStoreStartup(
     private const string MigrationsHistoryTable = "__EFMigrationsHistory";
 
     /// <summary>
-    /// Sidecars the record store replaces. They are never read or imported; startup only says
-    /// that they were found. Later tickets add theirs as they move onto the store.
+    /// App-data sidecars the record store replaced. They are never read, written, or imported;
+    /// startup only says that they were found (ADR-0014).
     /// </summary>
     private static readonly string[] LegacyFileNames =
     [
-        AppDataPaths.ChannelsFileName,
-        AppDataPaths.ProgressFileName,
-        AppDataPaths.AdminTokensFileName,
-        AppDataPaths.EventSubConduitFileName,
+        "channels.json",
+        "progress.json",
+        "admin-tokens.json",
+        "eventsub-conduit.json",
     ];
 
     public async Task StartAsync(CancellationToken cancellationToken)

@@ -404,8 +404,9 @@ public sealed class ExportServiceTests : IAsyncLifetime
 
         await StartServiceAsync(clock);
 
-        await WaitUntilAsync(() => !File.Exists(stale));
-        Assert.False(File.Exists(staleTemp));
+        // The sweep deletes one file at a time in directory-listing order, which the filesystem
+        // decides; wait for both stale files rather than assuming which goes first.
+        await WaitUntilAsync(() => !File.Exists(stale) && !File.Exists(staleTemp));
         Assert.True(File.Exists(fresh));
 
         clock.Advance(ExportService.MaxExportAge + ExportService.CleanupInterval);

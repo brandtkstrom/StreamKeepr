@@ -40,7 +40,6 @@ Chat capture is isolated from the DVR path: a source or store failure is logged 
 | `Emotes:Animated` | `false` | Loads each enabled provider's animated asset instead of its static first frame. Off keeps the static rendering that ADR 0011 chose; BetterTTV animated assets are far larger than its static ones. |
 | `TwitchUserOAuthToken`, `TwitchLogin` | unset | Optional dedicated `chat:read` identity (`docs/twitch-auth-contract.md`); a rejected token falls back to anonymous. |
 | `LeadInSeconds` | `12` | How much earlier the content at a part start aired than its first PDT. |
-| `BucketMinutes` | `10` | Unused since chat moved into the record store; still validated (1–60) until the legacy keys are removed. |
 | `MaxChannels` | `100` | Joined-channel cap; joins beyond it are refused and logged. |
 | `JoinIntervalMs` | `600` | Spacing between `JOIN`s (Twitch allows 20 per 10 s). |
 | `ConnectTimeoutSeconds`, `RegistrationTimeoutSeconds` | `10`, `15` | WebSocket connect and IRC registration limits. |

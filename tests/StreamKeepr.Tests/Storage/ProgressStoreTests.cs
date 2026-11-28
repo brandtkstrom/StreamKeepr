@@ -307,7 +307,7 @@ public sealed class ProgressStoreTests : IDisposable
     public async Task A_legacy_progress_file_is_neither_read_nor_written()
     {
         string legacy = Path.Combine(
-            AppDataPaths.AppDataDirectory(_records.RecordingsRoot), AppDataPaths.ProgressFileName);
+            AppDataPaths.AppDataDirectory(_records.RecordingsRoot), LegacyAppDataFiles.Progress);
         Directory.CreateDirectory(Path.GetDirectoryName(legacy)!);
         await File.WriteAllTextAsync(legacy, """{"r1":77}""", Ct);
         Add(Finished("r1", durationSeconds: 600));
@@ -322,7 +322,7 @@ public sealed class ProgressStoreTests : IDisposable
 
         Assert.Equal("""{"r1":77}""", await File.ReadAllTextAsync(legacy, Ct));
         Assert.Equal(
-            [AppDataPaths.ProgressFileName],
+            [LegacyAppDataFiles.Progress],
             Directory.GetFiles(Path.GetDirectoryName(legacy)!).Select(Path.GetFileName));
     }
 
