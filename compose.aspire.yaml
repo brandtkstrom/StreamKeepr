@@ -13,7 +13,8 @@
 #
 # The dashboard is a viewer for recent telemetry, not a long-term store; the Grafana
 # overlay (compose.observability.yaml) is that. Passing both files without the combo
-# overlay (#368) sends the app's telemetry to whichever file comes last.
+# overlay (#368) sends the app's telemetry to whichever file comes last, and with
+# compose.observability.yaml last the app also sends the dashboard key to the collector.
 #
 # The UI binds to 127.0.0.1 unless ASPIRE_DASHBOARD_BIND says otherwise; the OTLP
 # ports (18889 gRPC, 18890 HTTP) are reachable only on the Compose network. Setup,
@@ -104,9 +105,11 @@ secrets:
   # these files to 1654:1654 and keep mode 400 or 600, like the Twitch secrets.
   aspire_dashboard_browser_token:
     file: ${STREAMKEEP_SECRETS_DIR:-./secrets}/aspire_dashboard_browser_token.txt
-  # The OTLP API key, alone on one line. The collector fan-out overlay (#368) reuses it.
+  # The OTLP API key, alone on one line: the source of truth. The collector fan-out
+  # overlay (#368) reuses it.
   aspire_dashboard_otlp_api_key:
     file: ${STREAMKEEP_SECRETS_DIR:-./secrets}/aspire_dashboard_otlp_api_key.txt
-  # The same key as the app sends it: "x-otlp-api-key=<key>". Keep the two in step.
+  # Derived from aspire_dashboard_otlp_api_key: "x-otlp-api-key=<that key>", the form
+  # the app sends. Rewrite it whenever the key changes (observability/README.md, step 1).
   aspire_dashboard_otlp_headers:
     file: ${STREAMKEEP_SECRETS_DIR:-./secrets}/aspire_dashboard_otlp_headers.txt

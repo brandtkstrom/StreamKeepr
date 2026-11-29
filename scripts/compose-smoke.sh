@@ -207,6 +207,8 @@ expected_env = {
     "Dashboard__Otlp__AuthMode": "ApiKey",
     "ASPIRE_DASHBOARD_FILE_CONFIG_DIRECTORY": "/run/secrets",
     "ASPIRE_DASHBOARD_PERSISTENCE_MODE": "Resume",
+    # The startup banner prints the login URL with the token in it.
+    "Logging__LogLevel__Aspire.Dashboard.DashboardWebApplication": "Warning",
 }
 for name, value in expected_env.items():
     check(env.get(name) == value, f"dashboard {name} must be {value}, got {env.get(name)!r}")

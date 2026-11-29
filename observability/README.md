@@ -172,12 +172,15 @@ long-term, alerting-capable store. The binding rules are in
 background is in [`docs/research/dotnet-aspire.md`](../docs/research/dotnet-aspire.md).
 
 Pass one overlay or the other. Passing both files sends the app's telemetry to whichever comes
-last; fanning out from the collector to the dashboard is #368.
+last, and with `compose.observability.yaml` last the app still sends the dashboard's OTLP key,
+now to the collector. Fanning out from the collector to the dashboard is #368.
 
 ### Start
 
-1. Create the three secret files next to the Twitch secrets. The OTLP key goes in two files: on
-   its own for the dashboard, and as the header the app sends. Write both from one value:
+1. Create the three secret files next to the Twitch secrets. The OTLP key goes in two files:
+   `aspire_dashboard_otlp_api_key.txt` holds the key itself and is the source of truth;
+   `aspire_dashboard_otlp_headers.txt` is the header the app sends, derived from it. The
+   dashboard image has no shell to derive it at startup, so write both from one value:
 
    ```bash
    openssl rand -hex 32 > secrets/aspire_dashboard_browser_token.txt
