@@ -201,6 +201,34 @@ dotnet run --project src/StreamKeepr
 
 Then open <http://localhost:5080>. Local runs use the `Development` profile, which logs at `Debug`.
 
+### Running under the Aspire AppHost (dev only)
+
+`dev/apphost.cs` is a single-file [Aspire](https://aspire.dev/) AppHost that runs the app and opens the Aspire dashboard with its resources, health, console-log and restart pages. It is for local development only and is never a production runtime; production runs from `compose.yaml`. It is not part of `StreamKeepr.sln`, and CI does not build it.
+
+Extra requirements:
+
+- the Aspire 17 CLI bundle (`aspire --version` shows `17.x`; see [Aspire's install guide](https://aspire.dev/get-started/install-cli/));
+- a .NET 10 or later SDK, which the .NET 11 SDK above already covers.
+
+```bash
+cd dev
+aspire run
+```
+
+The CLI prints the dashboard link. The `streamkeepr` resource turns healthy once `/health/ready` answers.
+
+The setting `AppHost:Environment` picks the app environment (case-sensitive):
+
+- `Mock` (default): the [Mock profile](#mock-profile-no-twitch-credentials) on <http://localhost:5187>, with its usual requirements. Mock always turns telemetry off, so the dashboard shows the resource, health and console logs but no traces, metrics or structured logs.
+- `Development`: the `http` profile on <http://localhost:5080>, using the user secrets above. The AppHost holds no Twitch credentials or other secrets. Telemetry is on, so the dashboard also shows traces, metrics and structured logs under the service name `streamkeepr`.
+
+```bash
+aspire run -- --AppHost:Environment=Development
+# or, in bash or zsh: AppHost__Environment=Development aspire run
+```
+
+Any other value stops the AppHost at startup with an error. Development uses port 5080 and the same record store as a plain `dotnet run`, so stop any other local instance first.
+
 ## Optional features
 
 ### Chat capture

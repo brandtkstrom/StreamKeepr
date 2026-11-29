@@ -167,7 +167,7 @@ Any of routes 2 and 3 is the "runtime contract change" issue #235 mentions: `doc
 - **Phase 1:** none. Only Compose environment: `Telemetry__Enabled=true`, `OTEL_EXPORTER_OTLP_ENDPOINT=http://aspire-dashboard:18889`, `OTEL_EXPORTER_OTLP_PROTOCOL=grpc`, and the headers secret. A new overlay file, its README section, and a hosting-contract paragraph next to the existing `compose.observability.yaml` one.
 - **Phase 2a:** none in the app; one exporter and four pipeline edits in `observability/otel-collector.yaml`, and a decision about how the two overlays combine (the dashboard overlay must not also redirect the app away from the collector).
 - **Phase 2b:** one sink or provider, a dependency approval, and edits to the hosting contract and `observability/README.md` (and probably removing the file-tail path for logs if OTLP replaces it).
-- **Phase 3:** none in the app; a dev-only `apphost.cs` outside `src/StreamKeepr`, requiring the Aspire 17 CLI and .NET 10+ SDK. **UNKNOWN**: whether `OTEL_SERVICE_NAME` injected by the AppHost overrides the app's `AddService("streamkeepr")`, which would rename the service in dev. Verify by running it once.
+- **Phase 3:** none in the app; a dev-only `apphost.cs` outside `src/StreamKeepr`, requiring the Aspire 17 CLI and .NET 10+ SDK. **Verified 2026-11-29 (#369)**: it does not. The AppHost injects `OTEL_SERVICE_NAME=<resource name>`; with `OTEL_SERVICE_NAME=impostor` and `OTEL_RESOURCE_ATTRIBUTES=probe=seen` in the environment, the host's tracer and meter providers reported `service.name=streamkeepr` while `probe=seen` was present, so the environment detectors ran and the explicit `AddService("streamkeepr")` still won. Logs withhold both variables from the Serilog sink (`OtlpLogExportTests`). `dev/apphost.cs` also names its resource `streamkeepr`, so the injected value matches anyway. The `Mock` environment forces `Telemetry:Enabled=false`, so a Mock run under the AppHost exports no telemetry.
 
 ## 10. Corrections to issue #235
 
@@ -193,7 +193,7 @@ Any of routes 2 and 3 is the "runtime contract change" issue #235 mentions: `doc
 2. OTLP log export from the app (#197, 2b): `Serilog.Sinks.OpenTelemetry` (new gRPC/Protobuf dependencies, no `net11.0` asset) or the OpenTelemetry provider with `writeToProviders` (reverses a logging decision)? Both change the hosting contract.
 3. Persistence: `None` (simplest, lost on restart) or `Resume` on a volume (survives restarts; needs disk monitoring because the database never shrinks)?
 4. UI access: loopback plus SSH tunnel, or reverse proxy?
-5. Is a dev-only `apphost.cs` (phase 3) worth adding the Aspire CLI to the dev toolchain?
+5. Is a dev-only `apphost.cs` (phase 3) worth adding the Aspire CLI to the dev toolchain? Decided yes in triage on 2026-11-29; added in #369 as `dev/apphost.cs`.
 6. Verify in a prototype: 17.0.0 idle memory; the Overview summary without a resource service; the telemetry API default; the key-per-file headers secret; how the dashboard shows message-template log bodies from the collector.
 
 ## 12. Sources
