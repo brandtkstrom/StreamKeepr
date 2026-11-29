@@ -619,6 +619,7 @@ public sealed class LibraryDrawerTests
         context.Services.AddSingleton<TimeProvider>(new FakeTimeProvider(Now));
         context.Services.AddSingleton<ILibraryView>(view);
         context.Services.AddScoped<UiPreferences>();
+        context.Services.AddScoped<ViewerPanelState>();
         // MainLayout hosts the MudBlazor shell, whose links come from configuration.
         context.Services.AddStreamKeeprMudServices();
         context.Services.AddSingleton<MudBlazor.IBrowserViewportService>(new TestBrowserViewport());

@@ -192,3 +192,46 @@ describe("RecordingDetails.razor.js title observer", () => {
     }
   });
 });
+
+describe("RecordingDetails.razor.js revealViewers", () => {
+  afterEach(() => {
+    document.body.replaceChildren();
+    vi.restoreAllMocks();
+  });
+
+  it("scrolls the panel into view and focuses its header", () => {
+    document.body.innerHTML = `
+      <section data-viewers-panel>
+        <button data-collapsible-toggle>Viewers</button>
+      </section>`;
+    const panel = document.querySelector("[data-viewers-panel]");
+    const header = document.querySelector("[data-collapsible-toggle]");
+    const scroll = vi.fn();
+    panel.scrollIntoView = scroll;
+    const focus = vi.spyOn(header, "focus");
+
+    details.revealViewers();
+
+    expect(scroll).toHaveBeenCalledWith({ block: "nearest" });
+    expect(focus).toHaveBeenCalledWith({ preventScroll: true });
+  });
+
+  it("does nothing when the panel is missing or hidden", () => {
+    details.revealViewers();
+
+    document.body.innerHTML = `
+      <section data-viewers-panel hidden>
+        <button data-collapsible-toggle>Viewers</button>
+      </section>`;
+    const panel = document.querySelector("[data-viewers-panel]");
+    const header = document.querySelector("[data-collapsible-toggle]");
+    const scroll = vi.fn();
+    panel.scrollIntoView = scroll;
+    const focus = vi.spyOn(header, "focus");
+
+    details.revealViewers();
+
+    expect(scroll).not.toHaveBeenCalled();
+    expect(focus).not.toHaveBeenCalled();
+  });
+});

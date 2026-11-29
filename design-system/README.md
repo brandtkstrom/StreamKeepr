@@ -12,8 +12,8 @@ The shell is MudBlazor's **Layout 2 wireframe** (Getting Started › Wireframes:
 
 | Width (MudBlazor breakpoint) | Top bar | Navigation | Watching a recording |
 |---|---|---|---|
-| **Md and up** (≥ 960px): laptop, desktop | `MudAppBar`, 64px: labeled library toggle, wordmark, recording tally, search shortcut, settings, account avatar | `MudDrawer Variant="Mini" ClipMode="Always"`: the 72px rail, or the 320px library when opened; the library carries the search, sort and filters | One content column: the player, the title block with its live chip and More actions menu at the top right, Chapters (when there are any) and Viewers (when there are samples); Statistics is an overlay inside the player. The open chat is a 400px drawer docked to the right edge under the app bar, and the content reserves its width. |
-| **Sm** (600–959px): tablet, small window | `MudAppBar Dense`, 48px: wordmark, search shortcut, account | Bottom app bar (`BottomNav`); the library is a temporary drawer | Player edge to edge, then the title block, then `MudTabs`: Chat · Chapters · Stats (Chapters only when there are any) |
+| **Md and up** (≥ 960px): laptop, desktop | `MudAppBar`, 64px: labeled library toggle, wordmark, recording tally, search shortcut, settings, account avatar | `MudDrawer Variant="Mini" ClipMode="Always"`: the 72px rail, or the 320px library when opened; the library carries the search, sort and filters | One content column: the player, the title block with its viewer chip and More actions menu at the top right, Chapters (when there are any) and Viewers (when there are samples, closed by default); the live/reconnecting status sits with the channel byline; Statistics is an overlay inside the player. The open chat is a 400px drawer docked to the right edge under the app bar, and the content reserves its width. |
+| **Sm** (600–959px): tablet, small window | `MudAppBar Dense`, 48px: wordmark, search shortcut, account | Bottom app bar (`BottomNav`); the library is a temporary drawer | Player edge to edge, then the title block (with the live status beside the channel byline), then `MudTabs`: Chat · Chapters · Stats (Chapters only when there are any); the viewer chip is desktop-only |
 | **Xs** (< 600px): phone portrait | Dense, 48px: wordmark, search shortcut, account; a back arrow on the watch page | Bottom app bar; temporary drawer | As Sm, with the player sticky under the top bar while the tabs scroll |
 | Phone landscape (height < 500px) | Hidden | Hidden | The player fills the screen, with controls overlaid |
 
@@ -23,7 +23,7 @@ The shell is MudBlazor's **Layout 2 wireframe** (Getting Started › Wireframes:
 - Opening a recording on desktop collapses the drawer to the rail. Home opens it fully again. Both choices are remembered per viewer.
 - **Theater mode** (desktop only) makes the player span the view to the open chat drawer's divider: no drawer, no gutters, no gap before the drawer. Its height is capped at the viewport minus the app bar. The title block, Chapters and stats below it keep 16px side padding, and the chat drawer keeps its docked geometry. Fullscreen takes over theater mode's job on phones.
 - Nothing ever sits above the player, and nothing sits to the right of the open chat: it is a 400px drawer docked to the right edge under the app bar, from its bottom to the viewport's bottom. Closed, it leaves no width, strip or gap.
-- The recording's title, meta and actions sit directly under the player on the page, not in a panel; the live chip and a More actions menu sit beside the title, with Copy, Export, Stop and Delete in that menu (`RecordingDetails`). The chapters are their own panel, `Chapters`, shown only when the recording has chapters.
+- The recording's title, meta and actions sit directly under the player on the page, not in a panel; the viewer chip (the estimated count at the playhead) and a More actions menu sit beside the title, with Copy, Export, Stop and Delete in that menu (`RecordingDetails`). The live/reconnecting status sits at the right of the channel byline. The chapters are their own panel, `Chapters`, shown only when the recording has chapters.
 
 ### The rest
 
@@ -69,7 +69,7 @@ The shell is MudBlazor's **Layout 2 wireframe** (Getting Started › Wireframes:
   - `subtitle2` (14px, Medium) for library row titles (two lines, then ellipsis) and chapter titles;
   - `body2` (14px) as the default UI text, `body1` (16px) for dialog copy, and `caption` (12px) for dates, durations and logins;
   - `overline` (12px, uppercase, wide tracking) for status chips and stat labels only.
-- There is no monospace face. Numbers that update or line up (`timecode`, `stat-value`, `stat-hero`, the tally and the library counts) are Roboto with `font-variant-numeric: tabular-nums`, so the digits keep a fixed width and never jitter.
+- There is no monospace face. Numbers that update or line up (`timecode`, `stat-value`, `stat-hero`, the tally, the library counts and the title-row viewer count/time) are Roboto with `font-variant-numeric: tabular-nums`, so the digits keep a fixed width and never jitter.
 - The app bar's recording tally uses `label` (caption size at Medium) and sentence case: "2 channels recording", never "REC 2".
 - Two additions sit outside MudBlazor's `Typo` enum, built from its metrics: `label` (caption size at Medium, for day headers and filter chips) and `wordmark` (h6 size at Bold).
 - Weight carries hierarchy the MudBlazor way: Light 300 only in the unused display sizes, Regular 400 for text and most headings, Medium 500 for h6, subtitle2, buttons and labels, and Bold 700 only in the wordmark.
@@ -101,7 +101,7 @@ The shell is MudBlazor's **Layout 2 wireframe** (Getting Started › Wireframes:
 ## Iconography
 
 - In the app, use MudBlazor's built-in **Material Rounded** SVG set (`Icons.Material.Rounded.*`). It adds no font file and no network request, and the icons inherit `currentColor`. This replaces the Material Symbols webfont.
-- Sizes: `Size.Medium` (24px) in the app bar, drawer and player; `Size.Small` (20px) in chips, menus and inside buttons (`StartIcon`). The player's title-strip chapter marker is a 14px inline `Toc` exception because it sits in `caption` metadata, not a control. Fill shows an "on" state only (play, REC).
+- Sizes: `Size.Medium` (24px) in the app bar, drawer and player; `Size.Small` (20px) in chips, menus and inside buttons (`StartIcon`). The player's title-strip chapter marker is a 14px inline `Toc` exception because it sits in `caption` metadata, not a control; the viewer chip's `ExpandMore` is a 16px disclosure chevron, not a semantic meta icon. Fill shows an "on" state only (play, REC).
 - **Use icons to carry meaning, not decoration.** Every navigation destination, section header, toggle and meta field gets one, always beside its text label or with an `aria-label`. Use the same icon for the same idea everywhere:
 
 | Meaning | Icon (`Icons.Material.Rounded.*`) |

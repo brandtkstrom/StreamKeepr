@@ -259,6 +259,7 @@ public sealed class StatsPanelTests
 
         context.Services.AddSingleton<IClientStateStore>(store);
         context.Services.AddScoped<UiPreferences>();
+        context.Services.AddScoped<ViewerPanelState>();
         context.Services.AddSingleton(TimeProvider.System);
         context.Services.AddScoped<PlayerBridge>();
         return context;

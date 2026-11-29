@@ -4,6 +4,7 @@ using Bunit.TestDoubles;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Time.Testing;
 using StreamKeepr.Components.Features.Details;
+using StreamKeepr.Components.Features.Player;
 using StreamKeepr.Infrastructure.Storage;
 using StreamKeepr.Ui;
 
@@ -231,6 +232,7 @@ public sealed class RecordingExportTests
         context.Services.AddSingleton<TimeProvider>(new FakeTimeProvider(Now));
         context.Services.AddScoped<ViewerClock>();
         context.Services.AddScoped<UiPreferences>();
+        context.Services.AddScoped<ViewerPanelState>();
         context.Services.AddScoped<StreamKeepr.Components.Features.Player.PlayerBridge>();
         exports = new TestExportService();
         context.Services.AddSingleton<IExportService>(exports);

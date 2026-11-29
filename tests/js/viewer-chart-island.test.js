@@ -257,7 +257,7 @@ describe("ViewerChart.razor.js", () => {
       expect(hook("viewer-at").textContent).toBe("Viewers at 38:20");
 
       playhead(599);
-      expect(hook("viewer-count").textContent).toBe("380");
+      expect(hook("viewer-count").textContent).toBe("899");
     });
 
     it("shows a hover tooltip and clears it on leave", async () => {

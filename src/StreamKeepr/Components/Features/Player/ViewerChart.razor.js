@@ -9,7 +9,7 @@ import {
   viewerChartLabel,
   viewerChartPointAt,
   viewerChartTimeAt,
-  viewerCountAt,
+  viewerCountEstimateAt,
   viewerSummary,
 } from "/js/viewer-chart.js";
 import { publishViewers } from "/js/viewer-store.js";
@@ -99,7 +99,8 @@ export function createViewerChart(root, {
 
   function renderPlayhead() {
     if (!geometry) return;
-    const count = viewerCountAt(viewers.samples, playheadAt);
+    const estimate = viewerCountEstimateAt(viewers.samples, playheadAt);
+    const count = estimate.count;
     if (el["viewer-at"]) el["viewer-at"].textContent = `Viewers at ${formatTimecode(playheadAt)}`;
     if (el["viewer-count"]) el["viewer-count"].textContent = formatCount(count);
     placeViewerPlayhead(el["viewer-chart"], geometry, playheadAt, count);

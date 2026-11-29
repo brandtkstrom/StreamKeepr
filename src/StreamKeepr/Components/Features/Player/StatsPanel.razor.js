@@ -17,7 +17,7 @@ import {
 } from "/js/stats.js";
 import { drawSparkline, formatSparklineTip, sparklinePointAt } from "/js/sparkline.js";
 import { formatTimecode } from "/js/timecode.js";
-import { viewerCountAt, viewerSummary } from "/js/viewer-chart.js";
+import { viewerCountEstimateAt, viewerSummary } from "/js/viewer-chart.js";
 import { subscribeViewers, viewersFor } from "/js/viewer-store.js";
 import { isLiveState } from "/js/recording-state.js";
 
@@ -313,10 +313,11 @@ export function createStatsPanel(root, {
     if (!data) return;
 
     const summary = viewerSummary(data.samples);
+    const estimate = viewerCountEstimateAt(data.samples, playheadAt);
     if (el["stream-at"]) el["stream-at"].textContent = `Viewers at ${formatTimecode(playheadAt)}`;
     if (el["stream-viewers"])
       el["stream-viewers"].textContent =
-        `${formatCount(viewerCountAt(data.samples, playheadAt))} · peak ${formatCount(summary.peak)}`;
+        `${formatCount(estimate.count)} · peak ${formatCount(summary.peak)}`;
   }
 
   function showTooltip(name, fraction) {

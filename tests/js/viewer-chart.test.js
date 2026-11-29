@@ -6,7 +6,7 @@ import {
   viewerChartLabel,
   viewerChartPointAt,
   viewerChartTimeAt,
-  viewerCountAt,
+  viewerCountEstimateAt,
   viewerSummary,
 } from "../../src/StreamKeepr/wwwroot/js/viewer-chart.js";
 
@@ -34,17 +34,32 @@ describe("viewerSummary", () => {
   });
 });
 
-describe("viewerCountAt", () => {
-  it("returns the sample at or immediately before the playhead", () => {
-    expect(viewerCountAt(SAMPLES, 0)).toBe(380);
-    expect(viewerCountAt(SAMPLES, 599.9)).toBe(380);
-    expect(viewerCountAt(SAMPLES, 600)).toBe(900);
-    expect(viewerCountAt(SAMPLES, 9999)).toBe(1492);
+describe("viewerCountEstimateAt", () => {
+  it("returns the exact sample on a sample time", () => {
+    expect(viewerCountEstimateAt(SAMPLES, 0)).toEqual({ count: 380, estimated: false });
+    expect(viewerCountEstimateAt(SAMPLES, 600)).toEqual({ count: 900, estimated: false });
+    expect(viewerCountEstimateAt(SAMPLES, 2280)).toEqual({ count: 1658, estimated: false });
   });
 
-  it("is null before the first sample or without samples", () => {
-    expect(viewerCountAt([{ at: 10, count: 5 }], 9)).toBeNull();
-    expect(viewerCountAt([], 9)).toBeNull();
+  it("interpolates linearly between samples with different counts", () => {
+    expect(viewerCountEstimateAt(SAMPLES, 300)).toEqual({ count: 640, estimated: true });
+    expect(viewerCountEstimateAt(SAMPLES, 599.9)).toEqual({ count: 900, estimated: true });
+  });
+
+  it("treats equal neighbours as an exact count between samples", () => {
+    expect(viewerCountEstimateAt(SAMPLES, 2400)).toEqual({ count: 1658, estimated: false });
+  });
+
+  it("clamps to the first or last sample outside the series", () => {
+    expect(viewerCountEstimateAt([{ at: 10, count: 5 }], 9)).toEqual({ count: 5, estimated: true });
+    expect(viewerCountEstimateAt(SAMPLES, 9999)).toEqual({ count: 1492, estimated: true });
+    expect(viewerCountEstimateAt([{ at: 10, count: 5 }], 10)).toEqual({ count: 5, estimated: false });
+    expect(viewerCountEstimateAt(SAMPLES, 3720)).toEqual({ count: 1492, estimated: false });
+  });
+
+  it("is empty without samples or a finite playhead", () => {
+    expect(viewerCountEstimateAt([], 9)).toEqual({ count: null, estimated: false });
+    expect(viewerCountEstimateAt(SAMPLES, Number.NaN)).toEqual({ count: null, estimated: false });
   });
 });
 

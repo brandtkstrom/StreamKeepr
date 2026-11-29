@@ -1119,10 +1119,55 @@ mark.sk-mark { background: var(--highlight); color: var(--highlight-contrast-tex
   display: grid; grid-template-columns: minmax(0, 1fr) auto;
   grid-template-areas: "head actions" "meta meta";
   column-gap: var(--space-4); row-gap: var(--space-2); align-items: start; min-width: 0;
+  /* The viewer chip's two responsive steps follow the details column, not the viewport: opening
+     chat narrows this column without changing the window. */
+  container-type: inline-size;
 }
 .sk-details-head { grid-area: head; min-width: 0; }
 .sk-details-summary .sk-actions { grid-area: actions; display: flex; align-items: center; gap: var(--space-2); padding-top: var(--space-1); }
 .sk-details-summary .sk-actions-group { display: flex; align-items: center; gap: var(--space-1); }
+/* The viewer count in the title row: icon + estimate + playhead time. It is a view control, so
+   it sits outside the action group. The count uses tertiary (the stream's colour); the time is
+   secondary. The chip is desktop-only; below Md the Stats tab is the viewer home. */
+.sk-viewer-chip {
+  position: relative; display: inline-flex; align-items: center; gap: var(--space-2);
+  min-width: 10.5rem; min-height: 40px; padding: 0 var(--space-2);
+  border: 0; border-radius: var(--radius-full); background: transparent;
+  color: inherit; font: inherit; cursor: pointer;
+}
+.sk-viewer-chip:hover { background: color-mix(in srgb, var(--text-primary) calc(var(--hover-opacity) * 100%), transparent); }
+.sk-viewer-chip:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+.sk-viewer-chip:disabled { cursor: default; }
+.sk-viewer-chip:disabled:hover { background: transparent; }
+.sk-viewer-chip .vicon { flex: none; font-size: 20px; color: var(--tertiary); }
+.sk-viewer-chip .viewer-count { display: inline-flex; align-items: baseline; gap: var(--space-2); min-width: 0; }
+.sk-viewer-chip .num { display: inline-flex; align-items: baseline; color: var(--tertiary); font: var(--text-subtitle1); font-weight: 500; letter-spacing: var(--text-subtitle1-letter-spacing); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.sk-viewer-chip .est { color: var(--tertiary); }
+.sk-viewer-chip .at { color: var(--text-secondary); font: var(--text-caption); letter-spacing: var(--text-caption-letter-spacing); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.sk-viewer-chip .chev { flex: none; margin-left: auto; font-size: 16px; color: var(--action-default); transition: transform 300ms cubic-bezier(0.2, 0, 0, 1); }
+.sk-viewer-chip:hover .chev, .sk-viewer-chip:focus-visible .chev { color: var(--primary); }
+.sk-viewer-chip[aria-expanded="true"] .chev { transform: rotate(180deg); }
+.sk-viewer-chip:disabled .vicon,
+.sk-viewer-chip:disabled .num,
+.sk-viewer-chip:disabled .est,
+.sk-viewer-chip:disabled .at,
+.sk-viewer-chip:disabled .chev { color: var(--text-disabled); }
+/* Component breakpoints: the count loses one type step before the time is dropped. The time is
+   visually hidden, not display:none, so the chip's accessible name keeps it. */
+@container (max-width: 820px) {
+  .sk-viewer-chip { min-width: 10.25rem; }
+  .sk-viewer-chip .num { font: var(--text-subtitle2); font-weight: 500; letter-spacing: var(--text-subtitle2-letter-spacing); }
+}
+@container (max-width: 560px) {
+  .sk-viewer-chip { min-width: 7rem; }
+  .sk-viewer-chip .at {
+    position: absolute; inline-size: 1px; block-size: 1px; padding: 0; margin: -1px;
+    overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .sk-viewer-chip .chev { transition: none; }
+}
 .sk-disclosure { background: var(--surface); border-radius: var(--radius-lg); overflow: hidden; }
 .sk-disclosure-head {
   display: flex; align-items: center; gap: var(--space-3); width: 100%; min-height: 48px; padding: 0 var(--space-2) 0 var(--space-4);
@@ -1158,6 +1203,12 @@ mark.sk-mark { background: var(--highlight); color: var(--highlight-contrast-tex
 /* The channel byline and the fact slate under the title. The avatar and name are one link to
    the channel's Twitch page; the external-link glyph says it leaves StreamKeepr. */
 .sk-details-meta { grid-area: meta; min-width: 0; display: flex; flex-direction: column; gap: var(--space-3); }
+/* The channel link and the live status share the byline row: channel left, status right. The
+   status moved here so the title row can carry the viewer chip without wrapping or squeezing
+   the title. */
+.sk-byline-row { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); min-width: 0; }
+.sk-byline-row .sk-channel-link { align-self: center; min-width: 0; flex: 1 1 auto; }
+.sk-byline-row [data-status] { flex: none; margin-left: auto; }
 .sk-channel-link {
   align-self: flex-start; display: inline-flex; align-items: center; gap: var(--space-2);
   max-width: 100%; margin-left: -2px; padding: 2px 6px 2px 2px;

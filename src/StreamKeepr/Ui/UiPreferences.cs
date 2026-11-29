@@ -51,7 +51,7 @@ public sealed class UiPreferences
     private bool _theater;
     private bool _statsOpen;
     private bool _detailsOpen = true;
-    private bool _viewersOpen = true;
+    private bool _viewersOpen = false;
     private bool _chatOpen;
     private double _chatSync;
     private bool _chatShowBadges = true;
@@ -86,7 +86,7 @@ public sealed class UiPreferences
 
     public bool DetailsOpen => _detailsOpen;
 
-    /// <summary>The Viewers panel under the title block; open by default.</summary>
+    /// <summary>The Viewers panel under the title block; closed by default.</summary>
     public bool ViewersOpen => _viewersOpen;
 
     public bool ChatOpen => _chatOpen;
@@ -242,7 +242,7 @@ public sealed class UiPreferences
         _theater = state.Theater ?? false;
         _statsOpen = state.Stats ?? false;
         _detailsOpen = state.Details ?? true;
-        _viewersOpen = state.Viewers ?? true;
+        _viewersOpen = state.Viewers ?? false;
         _chatOpen = state.Chat ?? false;
         _chatSync = state.ChatSync is { } sync && double.IsFinite(sync) ? SnapChatSync(sync) : 0;
         _chatShowBadges = state.ChatShowBadges ?? true;
@@ -337,7 +337,7 @@ public sealed record UiPreferencesState(
     [property: JsonPropertyName("details")] bool Details,
     [property: JsonPropertyName("chat")] bool Chat,
     [property: JsonPropertyName("chatSync")] double ChatSync,
-    [property: JsonPropertyName("viewers")] bool Viewers = true,
+    [property: JsonPropertyName("viewers")] bool Viewers = false,
     // The wire key stays `chatShowBadgeText` so version 1 cookies need no migration.
     [property: JsonPropertyName("chatShowBadgeText")] bool ChatShowBadges = true,
     [property: JsonPropertyName("chatFontScale")] int ChatFontScale = UiPreferences.ChatFontScaleDefault,

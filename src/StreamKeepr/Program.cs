@@ -385,6 +385,7 @@ try
     builder.Services.AddScoped<IClientStateStore, ClientStateStore>();
     builder.Services.AddScoped<UiPreferences>();
     builder.Services.AddScoped<ViewerClock>();
+    builder.Services.AddScoped<ViewerPanelState>();
     builder.Services.AddScoped<PlayerBridge>();
     builder.Services.AddScoped<LibraryView>();
     builder.Services.AddScoped<ILibraryView>(services => services.GetRequiredService<LibraryView>());

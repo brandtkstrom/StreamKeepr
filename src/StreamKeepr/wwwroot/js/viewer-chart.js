@@ -44,24 +44,49 @@ export function viewerSummary(samples) {
 }
 
 /**
- * The count at, or immediately before, the playhead; null before the first sample. Samples are
- * oldest first, so this is a binary search: it runs on every playhead event.
+ * The estimated count at the playhead. Exact on a sample; linear between the surrounding
+ * samples; clamped to the first/last sample outside the series. `estimated` is true when the
+ * interpolation crosses different sample counts; equal neighbours resolve exactly even between
+ * samples, so the caller need not mark them.
+ * Samples are oldest first, so this is a binary search: it runs on every playhead event.
  */
-export function viewerCountAt(samples, seconds) {
+export function viewerCountEstimateAt(samples, seconds) {
   const list = Array.isArray(samples) ? samples : [];
+  if (list.length === 0 || !Number.isFinite(seconds))
+    return { count: null, estimated: false };
+
+  if (seconds <= list[0].at)
+    return { count: list[0].count, estimated: seconds < list[0].at };
+
+  const last = list[list.length - 1];
+  if (seconds >= last.at)
+    return { count: last.count, estimated: seconds > last.at };
+
   let low = 0;
   let high = list.length - 1;
-  let found = null;
+  let index = 0;
   while (low <= high) {
     const middle = (low + high) >> 1;
     if (list[middle].at <= seconds) {
-      found = list[middle].count;
+      index = middle;
       low = middle + 1;
     } else {
       high = middle - 1;
     }
   }
-  return found;
+
+  const previous = list[index];
+  const next = list[index + 1];
+  if (!next || seconds === previous.at)
+    return { count: previous.count, estimated: false };
+
+  const span = next.at - previous.at;
+  if (!(span > 0))
+    return { count: previous.count, estimated: false };
+
+  const ratio = (seconds - previous.at) / span;
+  const count = Math.round(previous.count + (next.count - previous.count) * ratio);
+  return { count, estimated: previous.count !== next.count };
 }
 
 /** One sentence for the chart's role="img" label. */

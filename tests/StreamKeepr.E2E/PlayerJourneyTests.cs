@@ -413,18 +413,30 @@ public sealed class PlayerJourneyTests(MockAppFixture app)
             Math.Max(viewers.RootElement.GetProperty("durationSec").GetDouble(), samples[^1].GetProperty("at").GetDouble()),
             1);
 
-        // The Viewers panel under the title block shows once the samples load, open by default.
+        // The Viewers panel under the title block shows once the samples load, closed by default.
+        // The title-row viewer chip carries the current-position estimate and opens the panel.
         ILocator panel = page.Locator("[data-viewers-panel]");
         await Assertions.Expect(panel).ToBeVisibleAsync(new() { Timeout = 10_000 });
-        await Assertions.Expect(panel.Locator("[data-collapsible-toggle]")).ToHaveAttributeAsync("aria-expanded", "true");
+        ILocator toggle = panel.Locator("[data-collapsible-toggle]");
+        await Assertions.Expect(toggle).ToHaveAttributeAsync("aria-expanded", "false");
         ILocator hint = panel.Locator("[data-viewers-hint]");
         await Assertions.Expect(hint).ToHaveTextAsync(new Regex(@"^peak [\d,]+ at \d+:\d\d$"));
-        await Assertions.Expect(hint).ToBeHiddenAsync();
-        await panel.Locator("[data-collapsible-toggle]").ClickAsync();
         await Assertions.Expect(hint).ToBeVisibleAsync();
-        await Assertions.Expect(panel.Locator("[data-collapsible-toggle]")).ToHaveAttributeAsync("aria-expanded", "false");
-        await panel.Locator("[data-collapsible-toggle]").ClickAsync();
-        await Assertions.Expect(panel.Locator("[data-collapsible-toggle]")).ToHaveAttributeAsync("aria-expanded", "true");
+
+        ILocator chip = page.Locator("[data-viewers-toggle]");
+        await Assertions.Expect(chip).ToBeVisibleAsync();
+        await Assertions.Expect(chip).ToBeEnabledAsync(new() { Timeout = 10_000 });
+        await Assertions.Expect(chip).ToHaveAttributeAsync("aria-expanded", "false");
+        await Assertions.Expect(chip).ToHaveAttributeAsync("aria-controls", "sk-viewers-body");
+        await Assertions.Expect(chip.Locator("[data-sk='viewer-count-value']"))
+            .ToHaveTextAsync(new Regex(@"^[\d,]+$"));
+        await Assertions.Expect(chip.Locator("[data-sk='viewer-count-at']"))
+            .ToHaveTextAsync(new Regex(@"^\d+:\d\d$"));
+
+        await chip.ClickAsync();
+        await Assertions.Expect(toggle).ToHaveAttributeAsync("aria-expanded", "true");
+        await Assertions.Expect(chip).ToHaveAttributeAsync("aria-expanded", "true");
+        await Assertions.Expect(hint).ToBeHiddenAsync();
 
         ILocator readout = panel.Locator("[data-sk='viewer-readout']");
         await Assertions.Expect(readout).ToBeVisibleAsync();
@@ -484,6 +496,7 @@ public sealed class PlayerJourneyTests(MockAppFixture app)
             new() { WaitUntil = WaitUntilState.DOMContentLoaded });
         await page.Locator(Ready).WaitForAsync(new() { Timeout = 30_000 });
         await page.GetByRole(AriaRole.Tab, new() { Name = "Stats" }).ClickAsync();
+        Assert.Equal(0, await page.Locator("[data-viewers-toggle]").CountAsync());
         ILocator tab = page.Locator("[role='tabpanel'] [data-viewers-panel]");
         await Assertions.Expect(tab.Locator("[data-sk='viewer-readout']")).ToBeVisibleAsync(new() { Timeout = 10_000 });
         await Assertions.Expect(tab.GetByRole(AriaRole.Img, new() { NameRegex = new Regex("^Viewer count over the recording: ") }))

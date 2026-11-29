@@ -18,6 +18,18 @@ export function focusButton(root) {
   root?.querySelector("button")?.focus();
 }
 
+// The viewer chip at the top of the title block opens the Viewers panel further down the page.
+// Bring the panel into view and hand focus to its disclosure header so keyboard users continue
+// in the chart; the header is the panel's own control, not a second dialog. The selectors are the
+// panel's published data-* hooks, and the trigger lives here, so this stays with the chip rather
+// than adding a second JS module for one scroll/focus.
+export function revealViewers() {
+  const panel = document.querySelector("[data-viewers-panel]");
+  if (!panel || panel.hidden) return;
+  panel.scrollIntoView({ block: "nearest" });
+  panel.querySelector("[data-collapsible-toggle]")?.focus({ preventScroll: true });
+}
+
 // MudMenu activates the item at its own focused index, which can drift from the element the
 // keyboard is actually on when the menu re-renders: Enter then runs a different item (the E2E
 // keyboard journey caught Delete copying the playlist). Activate the focused item instead, and

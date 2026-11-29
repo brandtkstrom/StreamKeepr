@@ -7,6 +7,7 @@ using Microsoft.Extensions.Options;
 using MudBlazor;
 using MudBlazor.Services;
 using StreamKeepr.Configuration;
+using StreamKeepr.Components.Features.Player;
 using StreamKeepr.Components.Layout;
 using StreamKeepr.Ui;
 
@@ -611,6 +612,7 @@ public sealed class AppShellTests
 
         context.Services.AddSingleton<IClientStateStore>(store);
         context.Services.AddScoped<UiPreferences>();
+        context.Services.AddScoped<ViewerPanelState>();
         context.Services.AddScoped<ViewerClock>();
         context.Services.AddSingleton(TimeProvider.System);
         return context;
