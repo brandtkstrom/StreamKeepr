@@ -148,6 +148,125 @@ if errors:
 print("Compose contract check passed")
 '
 
+# The Aspire dashboard overlay (compose.aspire.yaml) is checked as configuration
+# only; nothing here pulls or runs the dashboard. Its secrets get unique dummy
+# values so the check can prove none of them reaches the rendered config.
+aspire_otlp_key="smoke-otlp-key-$$-$RANDOM"
+aspire_browser_token="smoke-browser-token-$$-$RANDOM"
+printf '%s\n' "$aspire_browser_token" > "$STREAMKEEP_SECRETS_DIR/aspire_dashboard_browser_token.txt"
+printf '%s\n' "$aspire_otlp_key" > "$STREAMKEEP_SECRETS_DIR/aspire_dashboard_otlp_api_key.txt"
+printf 'x-otlp-api-key=%s\n' "$aspire_otlp_key" > "$STREAMKEEP_SECRETS_DIR/aspire_dashboard_otlp_headers.txt"
+chmod 600 "$STREAMKEEP_SECRETS_DIR"/*.txt
+aspire_compose=("${base_compose[@]}" --file "$repo_root/compose.aspire.yaml")
+
+check_aspire_config() {
+    local expected_bind="$1"
+    local config_json
+    config_json="$("${aspire_compose[@]}" config --format json)" \
+        || fail "docker compose config failed for compose.aspire.yaml"
+    if [[ "$config_json" == *"$aspire_otlp_key"* || "$config_json" == *"$aspire_browser_token"* ]]; then
+        fail "a dashboard secret value appears in docker compose config output"
+    fi
+    printf '%s' "$config_json" | python3 -c '
+import json
+import sys
+
+config = json.load(sys.stdin)
+expected_bind = sys.argv[1]
+errors = []
+
+
+def check(condition, message):
+    if not condition:
+        errors.append(message)
+
+
+services = config["services"]
+app = services["stream-keepr"]
+dashboard = services.get("aspire-dashboard", {})
+check(bool(dashboard), "the overlay must add an aspire-dashboard service")
+
+check(dashboard.get("image") == "mcr.microsoft.com/aspire/dashboard:17.0.0", "dashboard image must be pinned to 17.0.0")
+check(dashboard.get("restart") == "unless-stopped", "dashboard restart must be unless-stopped")
+check("mem_limit" in dashboard, "dashboard must have a mem_limit")
+
+ports = dashboard.get("ports", [])
+check(
+    [(p.get("host_ip"), str(p.get("target"))) for p in ports] == [(expected_bind, "18888")],
+    f"dashboard must publish only the UI (18888) on {expected_bind}, got {ports}",
+)
+check(not dashboard.get("expose"), "dashboard must not expose extra ports")
+
+env = dashboard.get("environment", {})
+expected_env = {
+    "ASPIRE_DASHBOARD_TELEMETRY_OPTOUT": "true",
+    "ASPIRE_DASHBOARD_API_DISABLED": "true",
+    "ASPIRE_DASHBOARD_FORWARDEDHEADERS_ENABLED": "true",
+    "ASPNETCORE_FORWARDEDHEADERS_ENABLED": "true",
+    "Dashboard__Frontend__AuthMode": "BrowserToken",
+    "Dashboard__Otlp__AuthMode": "ApiKey",
+    "ASPIRE_DASHBOARD_FILE_CONFIG_DIRECTORY": "/run/secrets",
+    "ASPIRE_DASHBOARD_PERSISTENCE_MODE": "Resume",
+}
+for name, value in expected_env.items():
+    check(env.get(name) == value, f"dashboard {name} must be {value}, got {env.get(name)!r}")
+check(env.get("ASPIRE_DASHBOARD_DATA_DIRECTORY", "").startswith("/home/app/"), "dashboard data must live under /home/app")
+check(bool(env.get("ASPIRE_DASHBOARD_APPLICATION_NAME")), "dashboard application name must be set")
+check(bool(env.get("Dashboard__Frontend__PublicUrl")), "dashboard public URL must be set")
+check("ASPIRE_DASHBOARD_UNSECURED_ALLOW_ANONYMOUS" not in env, "dashboard must never allow anonymous access")
+for name in env:
+    check("apikey" not in name.lower() and "browsertoken" not in name.lower(),
+          f"dashboard credential {name} must come from a secret file, not the environment")
+
+dashboard_secrets = {(s.get("source"), s.get("target")) for s in dashboard.get("secrets", [])}
+check(("aspire_dashboard_browser_token", "Dashboard__Frontend__BrowserToken") in dashboard_secrets,
+      "browser token must be mounted as Dashboard__Frontend__BrowserToken")
+check(("aspire_dashboard_otlp_api_key", "Dashboard__Otlp__PrimaryApiKey") in dashboard_secrets,
+      "OTLP API key must be mounted as Dashboard__Otlp__PrimaryApiKey")
+
+volumes = dashboard.get("volumes", [])
+check(
+    any(v.get("type") == "volume" and v.get("source") == "aspire-dashboard-data" and v.get("target") == "/home/app"
+        for v in volumes),
+    "dashboard data must be the aspire-dashboard-data named volume at /home/app",
+)
+check(
+    all(v.get("source") not in {"data", "recordings"} for v in volumes),
+    "dashboard must not mount the app volumes",
+)
+
+app_env = app.get("environment", {})
+check(app_env.get("Telemetry__Enabled") == "true", "overlay must enable app telemetry")
+check(app_env.get("OTEL_EXPORTER_OTLP_ENDPOINT") == "http://aspire-dashboard:18889", "app must export to aspire-dashboard:18889")
+check(app_env.get("OTEL_EXPORTER_OTLP_PROTOCOL") == "grpc", "app must export over gRPC")
+check("OTEL_EXPORTER_OTLP_HEADERS" not in app_env, "the OTLP headers must come from a secret file")
+app_secrets = {(s.get("source"), s.get("target")) for s in app.get("secrets", [])}
+check(("aspire_dashboard_otlp_headers", "OTEL_EXPORTER_OTLP_HEADERS") in app_secrets,
+      "app must mount the OTLP headers secret as OTEL_EXPORTER_OTLP_HEADERS")
+check({"Twitch__ClientId", "Twitch__ClientSecret"} <= {s for s, _ in app_secrets},
+      "the overlay must keep the base Twitch secrets")
+dependency = app.get("depends_on", {}).get("aspire-dashboard", {})
+check(dependency.get("required") is False, "the app must not require the dashboard to start")
+
+for name in ("aspire_dashboard_browser_token", "aspire_dashboard_otlp_api_key", "aspire_dashboard_otlp_headers"):
+    check("file" in config.get("secrets", {}).get(name, {}), f"secret {name} must have a file source")
+
+if errors:
+    print("Aspire overlay check failed:", file=sys.stderr)
+    for error in errors:
+        print(f"  - {error}", file=sys.stderr)
+    sys.exit(1)
+' "$expected_bind" || fail "compose.aspire.yaml does not match the hosting contract"
+}
+
+echo "Validating the Aspire dashboard overlay config"
+unset ASPIRE_DASHBOARD_BIND ASPIRE_DASHBOARD_PORT ASPIRE_DASHBOARD_PUBLIC_URL
+check_aspire_config 127.0.0.1
+export ASPIRE_DASHBOARD_BIND=192.0.2.10
+check_aspire_config 192.0.2.10
+unset ASPIRE_DASHBOARD_BIND
+echo "Aspire overlay check passed"
+
 export STREAMKEEP_IMAGE="$image"
 export STREAMKEEP_CONTAINER_NAME="$container"
 export STREAMKEEP_PORT="$port"

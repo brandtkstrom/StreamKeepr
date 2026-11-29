@@ -261,6 +261,12 @@ docker compose -f compose.yaml -f compose.observability.yaml up -d --build
 
 See [`observability/README.md`](observability/README.md).
 
+For a lighter viewer, `compose.aspire.yaml` runs the standalone Aspire dashboard instead: traces, metrics, and structured logs in one container, with browser-token sign-in and an OTLP API key. It needs three secret files (a browser token and the OTLP key in two forms); see [Aspire dashboard](observability/README.md#aspire-dashboard-composeaspireyaml):
+
+```bash
+docker compose -f compose.yaml -f compose.aspire.yaml up -d --build
+```
+
 ## Mock profile (no Twitch credentials)
 
 The `Mock` launch profile runs the whole app without Twitch, OAuth, or production data. It is a development and E2E environment only: it registers a fake admin login, so never set `ASPNETCORE_ENVIRONMENT=Mock` on a production host.
@@ -419,7 +425,7 @@ The two files must have the ownership and mode described above. Streamlink is pi
 | [`docs/runtime-contract.md`](docs/runtime-contract.md), [`docs/hosting-contract.md`](docs/hosting-contract.md), [`docs/twitch-auth-contract.md`](docs/twitch-auth-contract.md) | Runtime settings, hosting and media security, Twitch and auth |
 | [`docs/testing-contract.md`](docs/testing-contract.md) | Test layers, the fake harness, and CI gates |
 | [`deploy/README.md`](deploy/README.md) | Running the published image with Compose |
-| [`observability/README.md`](observability/README.md) | The optional Grafana stack |
+| [`observability/README.md`](observability/README.md) | The optional Grafana stack and Aspire dashboard |
 | [`branding/`](branding) | Logo, mark, and favicon set, with usage rules |
 
 ## License

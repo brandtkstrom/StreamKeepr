@@ -5,6 +5,7 @@ Prometheus, Loki, Tempo, and Grafana onto the regular build-from-checkout deploy
 `compose.yaml`. The base file keeps every production setting (secrets, volumes, ports);
 the overlay switches telemetry on and adds the observability services. The binding rules
 are in [`docs/hosting-contract.md`](../docs/hosting-contract.md) ("Observability overlay").
+For the lighter Aspire dashboard overlay, see [Aspire dashboard](#aspire-dashboard-composeaspireyaml).
 
 ## Start
 
@@ -159,3 +160,137 @@ overlay differs from it on purpose in four places:
   JSON files; they now arrive over OTLP (ADR-0015).
 - **No `mem_limit` values from the memo.** The memo's resource use was unknown; these limits
   were measured.
+
+## Aspire dashboard (`compose.aspire.yaml`)
+
+`compose.aspire.yaml` is a second, separate overlay. It runs the standalone
+[Aspire dashboard](https://aspire.dev/dashboard/standalone/) 17.0 as the app's OTLP backend:
+a trace waterfall, live metric charts, and structured logs in one container with no
+configuration files. It is a viewer for recent telemetry; the Grafana stack above is the
+long-term, alerting-capable store. The binding rules are in
+[`docs/hosting-contract.md`](../docs/hosting-contract.md) ("Aspire dashboard overlay"), and the
+background is in [`docs/research/dotnet-aspire.md`](../docs/research/dotnet-aspire.md).
+
+Pass one overlay or the other. Passing both files sends the app's telemetry to whichever comes
+last; fanning out from the collector to the dashboard is #368.
+
+### Start
+
+1. Create the three secret files next to the Twitch secrets. The OTLP key goes in two files: on
+   its own for the dashboard, and as the header the app sends. Write both from one value:
+
+   ```bash
+   openssl rand -hex 32 > secrets/aspire_dashboard_browser_token.txt
+   key=$(openssl rand -hex 32)
+   printf '%s\n' "$key" > secrets/aspire_dashboard_otlp_api_key.txt
+   printf 'x-otlp-api-key=%s\n' "$key" > secrets/aspire_dashboard_otlp_headers.txt
+   unset key
+   ```
+
+   On Linux, the dashboard and the app both run as UID 1654:
+   `sudo chown 1654:1654 secrets/aspire_dashboard_*.txt && sudo chmod 400 secrets/aspire_dashboard_*.txt`.
+   The `.example` files show each format. `STREAMKEEP_SECRETS_DIR` moves all of them, as it does
+   the Twitch secrets.
+
+2. Start the app with the overlay:
+
+   ```bash
+   docker compose -f compose.yaml -f compose.aspire.yaml up -d --build
+   ```
+
+   Or put `COMPOSE_FILE=compose.yaml:compose.aspire.yaml` in `.env`. Passing the overlay is the
+   opt-in; it sets `Telemetry__Enabled=true` whatever `STREAMKEEP_TELEMETRY` says.
+
+3. Open http://localhost:18888 and paste the contents of
+   `secrets/aspire_dashboard_browser_token.txt`. The token stays the same across restarts, and
+   the sign-in cookie lasts three days.
+
+| Setting (`.env`) | Default | Purpose |
+| --- | --- | --- |
+| `ASPIRE_DASHBOARD_BIND` | `127.0.0.1` | Host address the UI binds to |
+| `ASPIRE_DASHBOARD_PORT` | `18888` | Host port of the UI |
+| `ASPIRE_DASHBOARD_PUBLIC_URL` | `http://localhost:<port>` | The address browsers use, for links the dashboard builds |
+
+The dashboard prints no token at startup: its startup logger is held at `Warning` so the login
+URL, which carries the token, stays out of `docker logs`. To recover the token, read the
+secret file.
+
+### What it shows
+
+- **Traces** and **Metrics**, including every `StreamKeepr` instrument, from the app's OTLP
+  export.
+- **Structured logs** from the Serilog OTLP sink (ADR-0015), with their trace links.
+- **Not available:** resource health, console logs, start/stop/restart, and the resources
+  graph. Those need a resource service, which only a running Aspire AppHost provides, so the
+  standalone dashboard has no Resources or Overview page; its home link opens Structured
+  logs. For those pages in local development, use the dev-only AppHost in `dev/` (#369).
+  The image healthcheck still runs (`docker compose ps`).
+
+### Security
+
+- **UI.** Browser-token sign-in only. Port 18888 is the one published port, on `127.0.0.1`
+  unless `ASPIRE_DASHBOARD_BIND` says otherwise. Never set
+  `ASPIRE_DASHBOARD_UNSECURED_ALLOW_ANONYMOUS`.
+- **OTLP intake.** Ports 18889 (gRPC) and 18890 (HTTP) are not published; only containers on
+  the Compose network reach them, and every request needs the `x-otlp-api-key` header. A
+  request without it, or with a wrong key, gets 401. The app reads the header from the
+  `OTEL_EXPORTER_OTLP_HEADERS` secret file through its key-per-file configuration, so the key
+  is in neither the environment nor `docker compose config`.
+- **The two key files must match.** If they don't, the dashboard rejects every export and
+  stays empty, while the app keeps running and logs nothing about it. Rewrite both from one
+  value (step 1) and restart both services.
+- **Off:** Microsoft usage telemetry (`ASPIRE_DASHBOARD_TELEMETRY_OPTOUT=true`; on by
+  default since 17.0) and the telemetry HTTP API (`ASPIRE_DASHBOARD_API_DISABLED=true`, so
+  `/api/telemetry/*` returns 404). Application telemetry never leaves the host either way.
+- **Data at rest.** The database is unencrypted SQLite on the `aspire-dashboard-data` volume.
+  It holds what the app exports, which includes channel and admin logins in log lines (see
+  the main README, "Telemetry"). Restrict access to the volume like the other telemetry
+  volumes.
+
+### Behind the HTTPS reverse proxy
+
+Give the dashboard its own hostname, for example `aspire.home.example`; it does not work
+under a sub-path of the app. Point the proxy at the dashboard UI, then set the public URL:
+
+```bash
+# .env
+ASPIRE_DASHBOARD_PUBLIC_URL=https://aspire.home.example
+```
+
+- **Proxy on the same host:** keep `ASPIRE_DASHBOARD_BIND` at `127.0.0.1` and proxy to
+  `http://127.0.0.1:18888`.
+- **Proxy on another machine:** set `ASPIRE_DASHBOARD_BIND` to this host's LAN address and
+  firewall the port to the proxy, because the dashboard trusts `X-Forwarded-*` headers from
+  whoever reaches it.
+- The proxy must pass WebSocket upgrades (the UI is Blazor Server) and set
+  `X-Forwarded-Proto` and `X-Forwarded-Host`. Caddy's `reverse_proxy` does all of this by
+  default.
+
+The overlay turns on both `ASPIRE_DASHBOARD_FORWARDEDHEADERS_ENABLED` and ASP.NET Core's
+`ASPNETCORE_FORWARDEDHEADERS_ENABLED`. With only the first, sign-in succeeds behind TLS but
+every page then redirects back to the login page, because authentication runs before the
+dashboard applies the forwarded scheme.
+
+### Storage
+
+`Resume` persistence keeps one SQLite database (`dashboard.db`) on the `aspire-dashboard-data`
+volume, separate from the app's `data` volume, so telemetry and sign-in cookies survive a
+restart. Limits count items (100,000 logs, 100,000 traces, 50,000 points per
+metric dimension), not bytes, and **the file never shrinks**: deleted rows are reused but the
+database is not vacuumed. Watch the volume's disk use (`docker system df -v`). To start
+afresh, stop the dashboard and remove only that volume:
+
+```bash
+docker compose -f compose.yaml -f compose.aspire.yaml rm -sf aspire-dashboard
+docker volume rm <project>_aspire-dashboard-data
+```
+
+Don't use `down -v`; it deletes the recordings and data volumes too.
+
+### Resources and failure
+
+- `mem_limit: 384m`. The dashboard used 74–87 MiB idle with one app sending (Docker Desktop,
+  arm64, 2026-11-29). Raise it if `docker compose ps` shows exit code 137.
+- **Dashboard down:** the app keeps running and stays healthy. Exports of every signal time
+  out after 3 s and are dropped, so the dashboard has a gap; the JSON log files under
+  `<recordings>/.streamkeepr/logs/` still hold every line.
