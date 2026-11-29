@@ -1,4 +1,5 @@
 using System.Data.Common;
+using System.Diagnostics;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
@@ -47,13 +48,40 @@ public static class RecordStoreConnection
         command.ExecuteNonQuery();
     }
 
+    /// <summary>Pause between checkpoint attempts that lost the checkpoint lock to another connection.</summary>
+    private static readonly TimeSpan CheckpointRetryDelay = TimeSpan.FromMilliseconds(10);
+
     /// <summary>
     /// Copies every write-ahead-log frame into the database and empties the log, so page images
     /// written before a deletion (which <c>secure_delete</c> cannot reach) are gone from disk.
-    /// Returns false when a reader still in a transaction kept the log from being emptied; the
-    /// old frames are then overwritten by later writes once SQLite restarts the log.
+    /// Returns false when, for <see cref="BusyTimeoutMilliseconds"/>, a reader still in a
+    /// transaction or another connection's checkpoint kept the log from being emptied; the old
+    /// frames are then overwritten by later writes once SQLite restarts the log.
     /// </summary>
+    /// <remarks>
+    /// SQLite waits out a busy writer or reader through the busy handler, but a checkpoint that
+    /// cannot take the checkpoint lock (another delete's checkpoint, or the automatic one a
+    /// commit or a closing connection runs) answers busy at once without calling it. So a busy
+    /// result is retried until the busy timeout has passed; when the busy handler already spent
+    /// it waiting on a reader, there is no retry.
+    /// </remarks>
     public static bool CheckpointWriteAheadLog(DbConnection connection)
+    {
+        long started = Stopwatch.GetTimestamp();
+        while (true)
+        {
+            if (TryCheckpointWriteAheadLog(connection))
+                return true;
+
+            if (Stopwatch.GetElapsedTime(started) + CheckpointRetryDelay
+                >= TimeSpan.FromMilliseconds(BusyTimeoutMilliseconds))
+                return false;
+
+            Thread.Sleep(CheckpointRetryDelay);
+        }
+    }
+
+    private static bool TryCheckpointWriteAheadLog(DbConnection connection)
     {
         using DbCommand command = connection.CreateCommand();
         command.CommandText = "PRAGMA wal_checkpoint(TRUNCATE);";
