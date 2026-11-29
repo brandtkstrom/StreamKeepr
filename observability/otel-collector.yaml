@@ -1,17 +1,12 @@
 # OpenTelemetry Collector for compose.observability.yaml.
 #
-# In:  OTLP/gRPC traces and metrics from the app, the app's compact-JSON Serilog
-#      files (Serilog is the only logging pipeline; OTLP logs are deferred to #197),
-#      and HTTP probes of /health/live and /health/ready.
+# In:  OTLP/gRPC traces, metrics and logs from the app (logs come from Serilog's OTLP
+#      sink, ADR-0015), and HTTP probes of /health/live and /health/ready.
 # Out: traces → Tempo, metrics pushed to Prometheus's OTLP receiver, logs pushed to
 #      Loki's OTLP endpoint.
 #
 # "streamkeepr" below, in grafana/provisioning, and in the dashboard's service
 # variable is StreamKeeprTelemetry.ServiceName; change them together.
-
-extensions:
-  file_storage:
-    directory: /var/lib/otelcol
 
 receivers:
   otlp:
@@ -19,58 +14,6 @@ receivers:
       # The app exports OTLP over gRPC (OTEL_EXPORTER_OTLP_PROTOCOL in the overlay).
       grpc:
         endpoint: 0.0.0.0:4317
-
-  # Serilog's CompactJsonFormatter: one JSON object per line with @t timestamp,
-  # @mt message template, @l level (absent means Information), @x exception,
-  # @tr/@sp trace and span ids, and every event property at the top level.
-  file_log:
-    include: [/logs/log-*.json]
-    start_at: beginning
-    storage: file_storage
-    resource:
-      service.name: streamkeepr
-    operators:
-      - type: json_parser
-        timestamp:
-          parse_from: attributes["@t"]
-          layout_type: gotime
-          layout: "2006-01-02T15:04:05.999999999Z07:00"
-      - type: add
-        if: 'attributes["@l"] == nil'
-        field: attributes["@l"]
-        value: Information
-      - type: severity_parser
-        parse_from: attributes["@l"]
-        mapping:
-          trace: Verbose
-          debug: Debug
-          info: Information
-          warn: Warning
-          error: Error
-          fatal: Fatal
-      - type: trace_parser
-        if: 'attributes["@tr"] != nil'
-        trace_id:
-          parse_from: attributes["@tr"]
-        span_id:
-          parse_from: attributes["@sp"]
-      - type: move
-        from: attributes["@mt"]
-        to: body
-      - type: move
-        if: 'attributes["@x"] != nil'
-        from: attributes["@x"]
-        to: attributes["exception.stacktrace"]
-      - type: remove
-        field: attributes["@t"]
-      - type: remove
-        field: attributes["@l"]
-      - type: remove
-        if: 'attributes["@tr"] != nil'
-        field: attributes["@tr"]
-      - type: remove
-        if: 'attributes["@sp"] != nil'
-        field: attributes["@sp"]
 
   # httpcheck_status{http_url=...,http_status_class="2xx"} is 1 while a probe
   # answers 2xx. /health/ready answers 503 when unhealthy (see Program.cs). The
@@ -109,7 +52,6 @@ exporters:
     endpoint: http://loki:3100/otlp
 
 service:
-  extensions: [file_storage]
   pipelines:
     traces:
       receivers: [otlp]
@@ -124,6 +66,6 @@ service:
       processors: [memory_limiter, resource/health, batch]
       exporters: [otlp_http/prometheus]
     logs:
-      receivers: [file_log]
+      receivers: [otlp]
       processors: [memory_limiter, batch]
       exporters: [otlp_http/loki]

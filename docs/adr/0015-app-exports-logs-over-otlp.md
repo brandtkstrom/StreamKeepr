@@ -22,4 +22,5 @@ Traces and metrics already leave the app over OTLP when `Telemetry:Enabled` is o
 ## Consequences
 
 - New dependency with gRPC/Protobuf transitive packages and no `net11.0` asset (the `net9.0` build is used).
+- Exported logs carry the same properties as the console and file sinks, channel and admin logins included (owner decision, 2026-11-29). Traces and metrics still carry no logins; tokens, OAuth codes and chat text are never logged.
 - Log events emitted before the sink is built, or while the endpoint is down, reach OTLP backends late or not at all; the file sink is the record of last resort.

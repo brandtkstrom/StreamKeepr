@@ -558,7 +558,7 @@
         "sortOrder": "Descending",
         "dedupStrategy": "none"
       },
-      "description": "Information and above. The line is the message template; expand a line for its values (Reason, State, Transport).",
+      "description": "Information and above. Expand a line for its values (Reason, State, Transport).",
       "gridPos": {
         "x": 0,
         "y": 19,
@@ -835,7 +835,7 @@
         "sortOrder": "Descending",
         "dedupStrategy": "none"
       },
-      "description": "Part starts and finishes, and recorder warnings (shown as their message template). Debug progress and tool output are excluded. Expand a line for every value.",
+      "description": "Part starts and finishes, and recorder warnings. Debug progress and tool output are excluded. Expand a line for every value.",
       "gridPos": {
         "x": 12,
         "y": 44,

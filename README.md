@@ -216,12 +216,12 @@ Chat is a best-effort live tap, not a complete history: disconnects, dropped eve
 
 ### Telemetry
 
-OpenTelemetry metrics and traces are off by default. To export them, set `Telemetry__Enabled=true` and point `OTEL_EXPORTER_OTLP_ENDPOINT` at a collector; the standard `OTEL_EXPORTER_OTLP_*` protocol, timeout, and header settings apply. Without an endpoint, the app starts with telemetry enabled but exports nothing and logs a warning.
+OpenTelemetry metrics, traces, and logs are off by default. To export them, set `Telemetry__Enabled=true` and point `OTEL_EXPORTER_OTLP_ENDPOINT` at a collector; the standard `OTEL_EXPORTER_OTLP_*` protocol, timeout, and header settings apply. Without an endpoint, the app starts with telemetry enabled but exports nothing and logs a warning.
 
 - Traces cover ASP.NET Core, HttpClient, and one Twitch poll span.
 - Metrics cover DVR state, recorder parts, polling, EventSub, chat drops, storage, and exports, plus the framework and runtime meters.
-- Logs are not exported through OpenTelemetry; Serilog remains the only logging pipeline.
-- The app filters the OAuth callback, media, Blazor WebSocket, and health paths, and never exports tokens, OAuth codes or state, chat text, or channel logins.
+- Logs go out through a Serilog OTLP sink (ADR-0015) to the same endpoint, with trace and span ids, the message template, and every event property. Serilog remains the only logging pipeline, and the console and JSON file sinks keep writing whether or not the endpoint is reachable.
+- The app filters the OAuth callback, media, Blazor WebSocket, and health paths. Nothing exported carries tokens, OAuth codes or state, or chat text. Traces and metrics carry no channel logins; logs do (channel and admin logins), so point the endpoint only at a backend you control.
 
 See [`docs/runtime-contract.md`](docs/runtime-contract.md) for the full contract.
 

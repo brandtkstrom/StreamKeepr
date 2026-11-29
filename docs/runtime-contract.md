@@ -253,7 +253,16 @@ tests opt in explicitly). Telemetry is enabled only when `Telemetry:Enabled` is 
   are not zeroed, because a zero sample would distort them.
 - Startup refuses enabled telemetry when either `*_DISABLE_URL_QUERY_REDACTION` variable is set to
   any non-blank value.
-- This change adds no logging provider; Serilog remains the only logging pipeline. The startup log
+- Logs: with telemetry enabled and a usable endpoint, Serilog also exports every event over OTLP
+  (`Serilog.Sinks.OpenTelemetry`, ADR-0015). It reads the same `OTEL_EXPORTER_OTLP_*` settings from
+  configuration, including `OTEL_EXPORTER_OTLP_TIMEOUT` (default 3 s) per export attempt, and carries
+  the same resource as traces and metrics (the sink ignores `OTEL_SERVICE_NAME` and
+  `OTEL_RESOURCE_ATTRIBUTES`, so neither can rename the service in logs).
+  It keeps `SourceContext` and the message template as attributes and suppresses instrumentation
+  of its own exports. Exported logs carry the same properties as the console and file sinks,
+  channel and admin logins included; tokens, OAuth codes and chat text are never logged. No logging provider is added;
+  Serilog remains the only logging pipeline, and an unreachable endpoint only drops exported
+  events. The startup log
   reports whether telemetry is enabled, the service/version/environment, and the sanitized endpoint.
 
 The design and verification are recorded in `docs/research/opentelemetry.md`.

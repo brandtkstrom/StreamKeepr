@@ -1,15 +1,19 @@
 using Microsoft.Extensions.Configuration;
+using OpenTelemetry;
 using Serilog;
 using Serilog.Extensions.Hosting;
 using Serilog.Formatting.Compact;
+using Serilog.Sinks.OpenTelemetry;
 using StreamKeepr.Configuration;
+using StreamKeepr.Infrastructure.Telemetry;
 using StreamKeepr.Mock;
 
 namespace StreamKeepr.Hosting;
 
 /// <summary>
 /// Routes every <c>ILogger&lt;T&gt;</c> through Serilog: the console sink configured by
-/// the <c>Serilog</c> section plus, outside Testing and Mock, a compact-JSON file sink.
+/// the <c>Serilog</c> section, outside Testing and Mock a compact-JSON file sink, and,
+/// when telemetry is enabled with a usable endpoint, an OTLP log exporter.
 /// Docker's <c>json-file</c> driver owns console retention; the file sink keeps its own
 /// bounded window under <c>.streamkeepr/logs</c> for history beyond that ring.
 /// </summary>
@@ -74,6 +78,7 @@ internal static class StreamKeeprLogging
         builder.Logging.ClearProviders();
         IConfiguration configuration = builder.Configuration;
         bool jsonFileLoggingAllowed = !IsTestOrMockEnvironment(builder.Environment);
+        IHostEnvironment environment = builder.Environment;
 
         builder.Services.AddSerilog(
             (services, logger) =>
@@ -83,6 +88,7 @@ internal static class StreamKeeprLogging
                     .ReadFrom.Services(services)
                     .Enrich.FromLogContext();
                 AddJsonFileSink(logger, configuration, jsonFileLoggingAllowed);
+                AddOtlpLogSink(logger, configuration, environment);
             },
             preserveStaticLogger: IsTestOrMockEnvironment(builder.Environment),
             writeToProviders: builder.Environment.IsEnvironment(TestingEnvironmentName));
@@ -140,6 +146,65 @@ internal static class StreamKeeprLogging
             retainedFileCountLimit: configuration.GetValue(
                 $"{FileSection}:RetainedFileCountLimit", DefaultRetainedFileCountLimit));
     }
+
+    /// <summary>
+    /// Exports log events over OTLP when telemetry is enabled and
+    /// <c>OTEL_EXPORTER_OTLP_ENDPOINT</c> is usable, the same gate as traces and metrics
+    /// (ADR-0015). Returns whether the sink was added.
+    /// </summary>
+    /// <remarks>
+    /// The sink reads the standard <c>OTEL_EXPORTER_OTLP_*</c> settings (endpoint, protocol,
+    /// headers, compression) from <paramref name="configuration"/> rather than only the
+    /// process environment, so Compose secrets and app settings reach logs exactly as they
+    /// reach the trace and metric exporters. Export runs on a background batch: an
+    /// unreachable endpoint drops log events without blocking or failing the app, and the
+    /// file sink stays the record of last resort.
+    /// </remarks>
+    internal static bool AddOtlpLogSink(
+        LoggerConfiguration logger,
+        IConfiguration configuration,
+        IHostEnvironment environment)
+    {
+        if (!configuration.GetValue(StreamKeeprTelemetry.EnabledSetting, false) ||
+            TelemetryEndpoint.Parse(configuration[TelemetryEndpoint.Setting]) is null)
+            return false;
+
+        logger.WriteTo.OpenTelemetry(
+            options =>
+            {
+                // Same resource as the trace and metric providers in Program, so a log
+                // line, its span and the service's metrics share one identity.
+                options.ResourceAttributes = new Dictionary<string, object>
+                {
+                    ["service.name"] = StreamKeeprTelemetry.ServiceName,
+                    ["service.version"] = StreamKeeprTelemetry.ServiceVersion,
+                    ["deployment.environment.name"] = TelemetryEnvironment.Name(environment),
+                };
+                // Keep SourceContext as an attribute (the sink otherwise only uses it as the
+                // instrumentation scope); Grafana's dashboard and README queries filter on it.
+                options.IncludedData |= IncludedData.SourceContextAttribute;
+                // The app traces HttpClient; without this every export would be traced and
+                // its span exported, a feedback loop.
+                options.OnBeginSuppressInstrumentation = SuppressInstrumentationScope.Begin;
+                options.HttpMessageHandler = new OtlpExportTimeoutHandler(
+                    TimeSpan.FromMilliseconds(configuration.GetValue(
+                        TelemetryDefaults.ExportTimeoutSetting, TelemetryDefaults.ExportTimeoutMilliseconds)));
+            },
+            getConfigurationVariable: OtlpSetting(configuration));
+
+        return true;
+    }
+
+    /// <summary>
+    /// The <c>OTEL_*</c> lookup handed to the sink, which lets present values override its
+    /// options. Unset keys return null, which the sink treats as absent. Resource settings
+    /// are withheld so logs keep the same service identity as traces and metrics, whose
+    /// resource Program sets explicitly.
+    /// </summary>
+    private static Func<string, string> OtlpSetting(IConfiguration configuration) =>
+        name => name is "OTEL_SERVICE_NAME" or "OTEL_RESOURCE_ATTRIBUTES"
+            ? null!
+            : configuration[name]!;
 
     /// <summary>
     /// The file Serilog opens: <c>Serilog:File:Path</c> when set, otherwise a daily-rolled
