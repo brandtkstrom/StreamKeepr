@@ -32,8 +32,10 @@ public sealed class ViewersPanelTests
             Assert.Single(cut.FindAll($"[data-sk='{hook}']"));
         var toggle = cut.Find("button[data-collapsible-toggle]");
         Assert.Equal("Viewers", toggle.QuerySelector("h2")!.TextContent.Trim());
-        Assert.Equal("true", toggle.GetAttribute("aria-expanded"));
+        Assert.Equal("false", toggle.GetAttribute("aria-expanded"));
+        Assert.Equal("sk-viewers-body", toggle.GetAttribute("aria-controls"));
         Assert.NotNull(toggle.QuerySelector("[data-viewers-hint]"));
+        Assert.Equal("sk-viewers-body", cut.Find($"#{toggle.GetAttribute("aria-controls")}").Id);
     }
 
     [Fact]
@@ -41,14 +43,35 @@ public sealed class ViewersPanelTests
     {
         using BunitContext context = CreateContext(out _);
         IRenderedComponent<ViewersPanel> cut = Render(context);
+        ViewerPanelState state = context.Services.GetRequiredService<ViewerPanelState>();
         Assert.True(cut.Find("[data-viewers-panel]").HasAttribute("hidden"));
+        Assert.False(state.HasSamplesFor("r1"));
 
         var chart = cut.FindComponent<ViewerChart>();
         await cut.InvokeAsync(() => chart.Instance.SetHasSamples(true));
         Assert.False(cut.Find("[data-viewers-panel]").HasAttribute("hidden"));
+        Assert.True(state.HasSamplesFor("r1"));
 
         await cut.InvokeAsync(() => chart.Instance.SetHasSamples(false));
         Assert.True(cut.Find("[data-viewers-panel]").HasAttribute("hidden"));
+        Assert.False(state.HasSamplesFor("r1"));
+    }
+
+    [Fact]
+    public async Task Availability_does_not_leak_to_another_recording()
+    {
+        using BunitContext context = CreateContext(out _);
+        IRenderedComponent<ViewersPanel> cut = Render(context);
+        ViewerPanelState state = context.Services.GetRequiredService<ViewerPanelState>();
+
+        await cut.InvokeAsync(() => cut.FindComponent<ViewerChart>().Instance.SetHasSamples(true));
+        Assert.True(state.HasSamplesFor("r1"));
+        Assert.False(state.HasSamplesFor("r2"));
+
+        cut.Render(p => p.Add(component => component.Recording, Recording("r2")));
+
+        Assert.True(cut.Find("[data-viewers-panel]").HasAttribute("hidden"));
+        Assert.False(state.HasSamplesFor("r2"));
     }
 
     [Fact]
@@ -59,8 +82,8 @@ public sealed class ViewersPanelTests
 
         await cut.Find("button[data-collapsible-toggle]").ClickAsync(new());
 
-        Assert.False(context.Services.GetRequiredService<UiPreferences>().ViewersOpen);
-        Assert.Equal("false", cut.Find("button[data-collapsible-toggle]").GetAttribute("aria-expanded"));
+        Assert.True(context.Services.GetRequiredService<UiPreferences>().ViewersOpen);
+        Assert.Equal("true", cut.Find("button[data-collapsible-toggle]").GetAttribute("aria-expanded"));
         Assert.Contains(context.JSInterop.Invocations, call => call.Identifier == "skPrefs.writeUi");
     }
 
@@ -180,6 +203,7 @@ public sealed class ViewersPanelTests
         context.Services.AddLogging();
         context.Services.AddSingleton<IClientStateStore>(new TestClientStateStore());
         context.Services.AddScoped<UiPreferences>();
+        context.Services.AddScoped<ViewerPanelState>();
         context.Services.AddScoped<PlayerBridge>();
         return context;
     }

@@ -5,6 +5,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Time.Testing;
 using MudBlazor.Services;
 using StreamKeepr.Components.Features.Library;
+using StreamKeepr.Components.Features.Player;
 using StreamKeepr.Components.Layout;
 using StreamKeepr.Infrastructure.Storage;
 using StreamKeepr.Ui;
@@ -424,6 +425,7 @@ public sealed class LibraryChannelsTests
         context.Services.AddSingleton<IClientStateStore>(new TestClientStateStore());
         context.Services.AddScoped<ViewerClock>();
         context.Services.AddScoped<UiPreferences>();
+        context.Services.AddScoped<ViewerPanelState>();
         context.Services.AddSingleton<TimeProvider>(new FakeTimeProvider(Now));
         context.Services.AddSingleton<ILibraryView>(view ?? View());
         context.Services.AddSingleton<IExportService>(new TestExportService());

@@ -249,6 +249,7 @@ public sealed class RecordingDeleteTests
         context.Services.AddSingleton<TimeProvider>(new FakeTimeProvider(Now));
         context.Services.AddScoped<ViewerClock>();
         context.Services.AddScoped<UiPreferences>();
+        context.Services.AddScoped<ViewerPanelState>();
         context.Services.AddScoped<StreamKeepr.Components.Features.Player.PlayerBridge>();
         context.Services.AddSingleton<IExportService>(new TestExportService());
         admin = new TestRecordingAdmin();

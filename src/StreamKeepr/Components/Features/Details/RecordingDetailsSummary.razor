@@ -12,12 +12,14 @@
 @inject IChannelsView Channels
 @inject IRecordingAdmin Admin
 @inject AuthenticationStateProvider AuthStateProvider
+@inject UiPreferences Preferences
+@inject ViewerPanelState ViewerState
 
 @* The recording's title, channel byline, fact slate and actions (design system:
-   RecordingDetails, #178, #175): the title with the live chip and More actions menu at its top
-   right, then the linked channel and the labelled facts. It sits directly under the player at
-   every width, outside any panel; below Md also outside the tabs, so the title and actions stay
-   visible while a tab scrolls. The export row is RecordingDetailsBody. *@
+   RecordingDetails, #178, #175): the title with the viewer chip and More actions menu at its top
+   right, then the linked channel with the live status and the labelled facts. It sits directly
+   under the player at every width, outside any panel; below Md also outside the tabs, so the
+   title and actions stay visible while a tab scrolls. The export row is RecordingDetailsBody. *@
 <div class="sk-details-summary" data-details-summary data-compact="@(Compact ? "true" : null)" @ref="_root">
     @* The title wraps to two lines, then the tooltip has the rest.
        It is a tab stop so keyboard users can open that tooltip too (MudTooltip shows on
@@ -37,25 +39,32 @@
     <div class="sk-details-meta" data-details-meta="true">
         @* The channel is a real link to its Twitch page: the avatar and name are one target,
            and the external-link glyph says it leaves StreamKeepr. The visible name carries
-           the link's name; the hidden suffix explains the new tab. *@
-        <a class="sk-channel-link"
-           href="@ChannelUrl"
-           target="_blank"
-           rel="noopener noreferrer"
-           data-details-channel>
-            <ChannelAvatar Login="@Recording.StreamerLogin"
-                           Name="@ChannelName"
-                           ImageUrl="@Streamer?.AvatarUrl"
-                           Size="MudBlazor.Size.Medium"
-                           Decorative="true"
-                           data-details-avatar />
-            <span class="name" data-details-streamer>@ChannelName</span>
-            <span class="where" data-details-channel-where>on Twitch</span>
-            <MudBlazor.MudIcon Icon="@MudBlazor.Icons.Material.Rounded.OpenInNew"
-                               Class="ext"
-                               aria-hidden="true" />
-            <span class="sk-visually-hidden" data-details-channel-hint> (opens in a new tab)</span>
-        </a>
+           the link's name; the hidden suffix explains the new tab. The live status sits at the
+           byline's right edge, leaving the title row for the viewer count and More actions. *@
+        <div class="sk-byline-row" data-details-byline>
+            <a class="sk-channel-link"
+               href="@ChannelUrl"
+               target="_blank"
+               rel="noopener noreferrer"
+               data-details-channel>
+                <ChannelAvatar Login="@Recording.StreamerLogin"
+                               Name="@ChannelName"
+                               ImageUrl="@Streamer?.AvatarUrl"
+                               Size="MudBlazor.Size.Medium"
+                               Decorative="true"
+                               data-details-avatar />
+                <span class="name" data-details-streamer>@ChannelName</span>
+                <span class="where" data-details-channel-where>on Twitch</span>
+                <MudBlazor.MudIcon Icon="@MudBlazor.Icons.Material.Rounded.OpenInNew"
+                                   Class="ext"
+                                   aria-hidden="true" />
+                <span class="sk-visually-hidden" data-details-channel-hint> (opens in a new tab)</span>
+            </a>
+            @if (LiveChip is { } liveChip)
+            {
+                <StatusChip Status="@liveChip" />
+            }
+        </div>
 
         @* A labelled slate under the title: the facts a viewer chooses a recording by.
            The channel, title and actions stay above it; the file fact keeps the recorded
@@ -108,11 +117,34 @@
     </div>
 
     <div class="sk-actions" data-details-actions="true">
-        @* The live state sits beside More actions, where the Export icon used to be. It is
-           a status, not an action, so it stays outside the action group. *@
-        @if (LiveChip is { } liveChip)
+        @* The viewer chip is the recording-level audience summary. It is a view control, not
+           a recording action, so it sits outside the action group. The count and time are a
+           JS-owned island fed by the same samples as the Viewers chart. *@
+        @if (!Compact)
         {
-            <StatusChip Status="@liveChip" />
+            <button type="button"
+                    class="sk-viewer-chip"
+                    aria-expanded="@(Preferences.ViewersOpen ? "true" : "false")"
+                    aria-controls="@ViewersPanel.BodyId"
+                    aria-labelledby="@ViewerChipLabelledBy"
+                    aria-describedby="@ActionId"
+                    data-viewers-toggle
+                    disabled="@(!HasViewers)"
+                    @onclick="ToggleViewersAsync">
+                <MudBlazor.MudIcon Icon="@MudBlazor.Icons.Material.Rounded.Groups"
+                                   Class="vicon"
+                                   aria-hidden="true" />
+                <ViewerCountValue Recording="Recording" />
+                <MudBlazor.MudIcon Icon="@MudBlazor.Icons.Material.Rounded.ExpandMore"
+                                   Class="chev"
+                                   aria-hidden="true" />
+            </button>
+            <span id="@LabelId" class="sk-visually-hidden">Viewers</span>
+            <span id="@ActionId" class="sk-visually-hidden">
+                @(HasViewers
+                    ? (Preferences.ViewersOpen ? "Hide viewer chart" : "Show viewer chart")
+                    : "No viewer data for this recording")
+            </span>
         }
         <div class="sk-actions-group" role="group" aria-label="Recording actions">
             <span class="sk-more" @ref="_more">
@@ -201,6 +233,10 @@
 @code {
     private const string ModulePath = "./Components/Features/Details/RecordingDetails.razor.js";
 
+    /// <summary>The chip's label and action-hint ids; the markup and accessible name share them.</summary>
+    public const string LabelId = "sk-viewers-label";
+    public const string ActionId = "sk-viewers-action";
+
     private IJSObjectReference? _module;
 
     // Stop and Delete open from More actions, whose item is gone once the menu closes, so a
@@ -237,9 +273,17 @@
 
     private string StopRecordingTitle => $"Stop recording for {Recording.StreamerLogin}?";
 
-    // The live chip that sits beside More actions; null once the recording has finished
+    // The live chip that sits at the byline's right edge; null once the recording has finished
     // (a Partial recording's chip belongs to the library row, not here).
     private StatusChipKind? LiveChip => IsLive ? RecordingStatusChip.For(Recording.State) : null;
+
+    // The chip's accessible name combines its label with the value island's own ids. Keeping the
+    // ids in the island means a rename cannot leave this reference stale.
+    private static string ViewerChipLabelledBy =>
+        $"{LabelId} {ViewerCountValue.ValueId} {ViewerCountValue.AtId} {ViewerCountValue.EstimateId}";
+
+    // The panel owns sample availability; the chip enables only from the same state.
+    private bool HasViewers => ViewerState.HasSamplesFor(Recording.Id);
 
     // The menu's Export item stays disabled while it is blocked, already running, or starting.
     private bool ExportDisabled => ExportBlockedReason is not null || ExportActive || _starting;
@@ -345,6 +389,8 @@
     {
         Clock.Changed += OnClockChanged;
         Exports.Changed += OnExportsChanged;
+        Preferences.Changed += OnPreferencesChanged;
+        ViewerState.Changed += OnViewerStateChanged;
     }
 
     // The menu is public (Copy is public), so it renders the signed-out admin items itself
@@ -412,6 +458,38 @@
     private void OnExportsChanged() => _ = InvokeAsync(StateHasChanged);
 
     private void OnClockChanged() => _ = InvokeAsync(StateHasChanged);
+
+    private void OnPreferencesChanged() => _ = InvokeAsync(StateHasChanged);
+
+    private void OnViewerStateChanged() => _ = InvokeAsync(StateHasChanged);
+
+    private async Task ToggleViewersAsync()
+    {
+        if (!HasViewers)
+            return;
+
+        bool open = !Preferences.ViewersOpen;
+        Preferences.SetViewersOpen(open);
+        await Preferences.PersistAsync();
+
+        if (open)
+            await RevealViewersAsync();
+    }
+
+    // Opening the panel from the summary scrolls it into view and hands focus to its header, so
+    // a keyboard user continues in the chart rather than on the next fact.
+    private async Task RevealViewersAsync()
+    {
+        try
+        {
+            _module ??= await JS.InvokeAsync<IJSObjectReference>("import", ModulePath);
+            await _module.InvokeVoidAsync("revealViewers");
+        }
+        catch (JSDisconnectedException ex)
+        {
+            Logger.LogDebug(ex, "The viewer panel was not revealed because the circuit disconnected.");
+        }
+    }
 
     private async Task CopyPlaylistAsync()
     {
@@ -563,6 +641,8 @@
     {
         Clock.Changed -= OnClockChanged;
         Exports.Changed -= OnExportsChanged;
+        Preferences.Changed -= OnPreferencesChanged;
+        ViewerState.Changed -= OnViewerStateChanged;
         AuthStateProvider.AuthenticationStateChanged -= OnAuthenticationStateChanged;
     }
 

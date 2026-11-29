@@ -28,17 +28,51 @@ public sealed class RecordingDetailsLayoutTests
     [Theory]
     [InlineData(RecordingState.Recording, "rec")]
     [InlineData(RecordingState.Reconnecting, "reconnecting")]
-    public async Task A_live_recording_places_its_live_chip_beside_more_actions(RecordingState state, string status)
+    public async Task A_live_recording_places_its_live_chip_beside_the_channel_byline(RecordingState state, string status)
     {
         await using BunitContext context = CreateContext(signedIn: false);
 
         IRenderedComponent<RecordingDetails> cut = Render(context, Recording(state));
 
-        Assert.Empty(cut.FindAll("[data-details-meta] [data-status]"));
-        IElement chip = cut.Find("[data-details-actions] [data-status]");
+        Assert.Empty(cut.FindAll("[data-details-actions] [data-status]"));
+        IElement chip = cut.Find("[data-details-byline] [data-status]");
         Assert.Equal(status, chip.GetAttribute("data-status"));
-        IElement more = cut.Find("button[aria-label='More actions']");
-        Assert.True(chip.CompareDocumentPosition(more).HasFlag(DocumentPositions.Following));
+        IElement link = cut.Find("[data-details-channel]");
+        Assert.True(link.CompareDocumentPosition(chip).HasFlag(DocumentPositions.Following));
+    }
+
+    [Fact]
+    public async Task The_viewer_chip_is_in_the_title_row_and_starts_disabled()
+    {
+        await using BunitContext context = CreateContext(signedIn: false);
+
+        IRenderedComponent<RecordingDetails> cut = Render(context, Recording());
+
+        IElement chip = cut.Find("[data-viewers-toggle]");
+        Assert.Equal("false", chip.GetAttribute("aria-expanded"));
+        Assert.True(chip.HasAttribute("disabled"));
+        Assert.Equal("sk-viewers-body", chip.GetAttribute("aria-controls"));
+        Assert.Equal("Viewers", cut.Find($"#{RecordingDetailsSummary.LabelId}").TextContent.Trim());
+        Assert.Equal("—", chip.QuerySelector("[data-sk='viewer-count-value']")!.TextContent.Trim());
+    }
+
+    [Fact]
+    public async Task The_viewer_chip_enables_with_samples_and_toggles_the_panel_preference()
+    {
+        await using BunitContext context = CreateContext(signedIn: false);
+        IRenderedComponent<RecordingDetails> cut = Render(context, Recording());
+
+        ViewerPanelState viewerState = context.Services.GetRequiredService<ViewerPanelState>();
+        await cut.InvokeAsync(() => viewerState.Set("r1", true));
+
+        Assert.False(cut.Find("[data-viewers-toggle]").HasAttribute("disabled"));
+
+        await cut.Find("[data-viewers-toggle]").ClickAsync(new());
+
+        UiPreferences preferences = context.Services.GetRequiredService<UiPreferences>();
+        Assert.True(preferences.ViewersOpen);
+        Assert.Equal("true", cut.Find("[data-viewers-toggle]").GetAttribute("aria-expanded"));
+        Assert.Contains(context.JSInterop.Invocations, call => call.Identifier == "skPrefs.writeUi");
     }
 
     [Fact]
@@ -49,6 +83,7 @@ public sealed class RecordingDetailsLayoutTests
         IRenderedComponent<RecordingDetails> cut = Render(context, Recording());
 
         Assert.Empty(cut.FindAll("[data-details-actions] [data-status]"));
+        Assert.Empty(cut.FindAll("[data-details-meta] [data-status]"));
     }
 
     [Fact]
@@ -188,15 +223,16 @@ public sealed class RecordingDetailsLayoutTests
         var popovers = context.Render<MudBlazor.MudPopoverProvider>();
         IRenderedComponent<RecordingDetails> cut = Render(context, Recording(RecordingState.Recording));
 
-        Assert.Empty(cut.FindAll("[data-details-meta] [data-status]"));
-        IElement chip = cut.Find("[data-details-actions] [data-status]");
+        Assert.Empty(cut.FindAll("[data-details-actions] [data-status]"));
+        IElement chip = cut.Find("[data-details-byline] [data-status]");
         Assert.Equal("rec", chip.GetAttribute("data-status"));
         Assert.Null(chip.ParentElement!.GetAttribute("role"));
         Assert.Empty(cut.FindAll("button[data-copy-playlist]"));
         Assert.Empty(cut.FindAll("button[data-export]"));
 
+        IElement viewer = cut.Find("[data-viewers-toggle]");
         IElement more = cut.Find("button[aria-label='More actions']");
-        Assert.True(chip.CompareDocumentPosition(more).HasFlag(DocumentPositions.Following));
+        Assert.True(viewer.CompareDocumentPosition(more).HasFlag(DocumentPositions.Following));
 
         more.Click();
 
@@ -269,7 +305,7 @@ public sealed class RecordingDetailsLayoutTests
     }
 
     [Fact]
-    public async Task The_phone_summary_moves_the_live_chip_to_the_actions_and_trims_the_meta()
+    public async Task The_phone_summary_keeps_the_live_chip_in_the_byline_and_has_no_viewer_chip()
     {
         await using BunitContext context = CreateContext(signedIn: false);
 
@@ -277,8 +313,9 @@ public sealed class RecordingDetailsLayoutTests
             .Add(component => component.Recording, Recording(RecordingState.Recording))
             .Add(component => component.Compact, true));
 
-        Assert.Empty(cut.FindAll("[data-details-meta] [data-status]"));
-        Assert.NotNull(cut.Find("[data-details-actions] [data-status]"));
+        Assert.NotNull(cut.Find("[data-details-byline] [data-status]"));
+        Assert.Empty(cut.FindAll("[data-details-actions] [data-status]"));
+        Assert.Empty(cut.FindAll("[data-viewers-toggle]"));
         Assert.NotNull(cut.Find("[data-details-category]"));
         Assert.NotNull(cut.Find("[data-details-chapters]"));
         Assert.Empty(cut.FindAll("[data-details-size]"));
@@ -303,6 +340,7 @@ public sealed class RecordingDetailsLayoutTests
         context.Services.AddSingleton<TimeProvider>(new FakeTimeProvider(Now));
         context.Services.AddScoped<ViewerClock>();
         context.Services.AddScoped<UiPreferences>();
+        context.Services.AddScoped<ViewerPanelState>();
         context.Services.AddScoped<PlayerBridge>();
         context.Services.AddSingleton<IExportService>(new TestExportService());
         context.Services.AddSingleton<IRecordingAdmin>(new TestRecordingAdmin());

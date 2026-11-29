@@ -342,6 +342,7 @@ public sealed class VideoPlayerTests
         context.Services.AddLogging();
         context.Services.AddSingleton<IClientStateStore>(new TestClientStateStore());
         context.Services.AddScoped<UiPreferences>();
+        context.Services.AddScoped<ViewerPanelState>();
         context.Services.AddScoped<PlayerBridge>();
         context.Services.AddSingleton<IProgressStore>(new TestProgressStore());
         return context;

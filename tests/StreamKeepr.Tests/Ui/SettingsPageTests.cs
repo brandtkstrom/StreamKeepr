@@ -6,6 +6,7 @@ using Microsoft.AspNetCore.Components;
 using Microsoft.AspNetCore.Components.Forms;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Time.Testing;
+using StreamKeepr.Components.Features.Player;
 using StreamKeepr.Components.Features.Settings;
 using StreamKeepr.Components.Pages;
 using StreamKeepr.Infrastructure.Runtime;
@@ -557,6 +558,7 @@ public sealed class SettingsPageTests
         // Settings › Chat reads the viewer's chat sync offset.
         context.Services.AddSingleton<IClientStateStore>(new TestClientStateStore());
         context.Services.AddScoped<UiPreferences>();
+        context.Services.AddScoped<ViewerPanelState>();
         context.Services.AddSingleton<IConnectionStatusView>(new TestConnectionStatusView
         {
             Status = new ConnectionStatus(

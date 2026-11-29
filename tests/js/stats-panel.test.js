@@ -319,7 +319,7 @@ describe("StatsPanel.razor.js", () => {
 
       playhead(2300);
       expect(hook("stream-at").textContent).toBe("Viewers at 38:20");
-      expect(hook("stream-viewers").textContent).toBe("1,658 · peak 1,658");
+      expect(hook("stream-viewers").textContent).toBe("1,656 · peak 1,658");
 
       playhead(10, "r9");
       expect(hook("stream-at").textContent).toBe("Viewers at 38:20");

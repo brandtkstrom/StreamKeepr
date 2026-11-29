@@ -16,7 +16,7 @@ public sealed class UiPreferencesTests
         Assert.False(preferences.Theater);
         Assert.False(preferences.StatsOpen);
         Assert.True(preferences.DetailsOpen);
-        Assert.True(preferences.ViewersOpen);
+        Assert.False(preferences.ViewersOpen);
         Assert.False(preferences.ChatOpen);
     }
 
@@ -31,6 +31,12 @@ public sealed class UiPreferencesTests
         Assert.False(preferences.DetailsOpen);
         Assert.False(preferences.ViewersOpen);
         Assert.True(preferences.ChatOpen);
+    }
+
+    [Fact]
+    public void An_explicit_open_viewers_cookie_wins_over_the_closed_default()
+    {
+        Assert.True(Create("""{"v":1,"viewers":true}""").ViewersOpen);
     }
 
     [Fact]
@@ -79,8 +85,8 @@ public sealed class UiPreferencesTests
         preferences.SetTheater(true);
         preferences.SetStatsOpen(true);
         preferences.SetDetailsOpen(false);
-        preferences.SetViewersOpen(false);
-        preferences.SetViewersOpen(false);
+        preferences.SetViewersOpen(true);
+        preferences.SetViewersOpen(true);
         preferences.SetChatOpen(true);
 
         Assert.Equal(5, changes);

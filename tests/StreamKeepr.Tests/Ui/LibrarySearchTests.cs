@@ -5,6 +5,7 @@ using Microsoft.AspNetCore.Components;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Time.Testing;
 using StreamKeepr.Components.Features.Library;
+using StreamKeepr.Components.Features.Player;
 using StreamKeepr.Ui;
 
 namespace StreamKeepr.Tests.Ui;
@@ -232,6 +233,7 @@ public sealed class LibrarySearchTests
         context.Services.AddSingleton<IClientStateStore>(new TestClientStateStore());
         context.Services.AddScoped<ViewerClock>();
         context.Services.AddScoped<UiPreferences>();
+        context.Services.AddScoped<ViewerPanelState>();
         context.Services.AddSingleton<TimeProvider>(new FakeTimeProvider(Now));
         context.Services.AddSingleton<ILibraryView>(view);
         context.Services.AddSingleton<StreamKeepr.Infrastructure.Storage.IExportService>(new TestExportService());

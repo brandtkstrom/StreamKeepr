@@ -2,7 +2,7 @@
 
 ## Build it from
 
-Keep `StatsPanel.razor.js` owning the values, the sparklines and the open state, but render its markup **inside the player's frame** (the element that goes fullscreen), after the title strip and before the control bar. It stays a JS-owned island; no MudBlazor components inside it. The viewer-chart wiring (`viewer-chart.js`, the `/viewers` fetch) moves to `Viewers`; the overlay only reads the count at the playhead from the same samples.
+Keep `StatsPanel.razor.js` owning the values, the sparklines and the open state, but render its markup **inside the player's frame** (the element that goes fullscreen), after the title strip and before the control bar. It stays a JS-owned island; no MudBlazor components inside it. The viewer-chart wiring (`viewer-chart.js`, the `/viewers` fetch) moves to `Viewers`; the overlay only reads the estimated count at the playhead (`viewerCountEstimateAt`) from the same samples.
 
 - **Opening it:** the player's existing stats button (`QueryStats`, pressed = `player-accent`) and the `I` shortcut toggle it, and so does the card's own close button. The open state is remembered per viewer in `UiPreferences`, as the old switch was. The panel's switch-styled header goes away.
 - **Card:** 420px wide (at most the player's width minus `space-3` each side), semi-transparent: `player-surface` at 68% with an 8px backdrop blur, so the video shows through while the figures stay readable, and a faint text shadow on the figures; `radius-md`, `elevation-8`, text in `player-text`. Its height is capped above the control bar, and its body scrolls.
