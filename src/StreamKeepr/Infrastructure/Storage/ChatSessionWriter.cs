@@ -204,7 +204,7 @@ internal sealed class ChatSessionWriter(
             if (!records.CheckpointWriteAheadLog())
             {
                 logger.LogWarning(
-                    "Chat for {SessionId} was purged, but an open reader kept the write-ahead log from being emptied; purged text stays in it until later writes reuse it.",
+                    "Chat for {SessionId} was purged, but an open reader or another checkpoint kept the write-ahead log from being emptied; purged text stays in it until later writes reuse it.",
                     summary.Id);
             }
         }

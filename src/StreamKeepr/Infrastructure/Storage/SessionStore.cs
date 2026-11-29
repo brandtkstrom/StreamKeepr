@@ -350,7 +350,7 @@ public sealed class SessionStore(
             if (!_records.CheckpointWriteAheadLog())
             {
                 logger.LogWarning(
-                    "Deleted session {SessionId}, but an open reader kept the write-ahead log from being emptied; its old rows stay in it until later writes reuse it.",
+                    "Deleted session {SessionId}, but an open reader or another checkpoint kept the write-ahead log from being emptied; its old rows stay in it until later writes reuse it.",
                     sessionId);
             }
         }
