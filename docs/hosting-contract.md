@@ -148,7 +148,7 @@ long-lived routes out of HTTP metrics.
 - `HEALTHCHECK` as above; `ENTRYPOINT ["dotnet", "StreamKeepr.dll"]`.
 - Only `src/` enters the build; tests, secrets, recordings, and docs never enter an image layer.
 
-Pinned versions: .NET SDK `11.0.100`, ASP.NET runtime `11.0.0`, Streamlink `8.6.3`, static FFmpeg/ffprobe `9.0.2-1`, CliWrap `3.10.5`, OAuth `11.0.0`, Serilog.AspNetCore `11.0.0`, EF Core `11.0.0` (`Microsoft.EntityFrameworkCore.Sqlite`; `Microsoft.EntityFrameworkCore.Design` for `dotnet ef` only, private assets), OpenTelemetry `1.21.0` (`Extensions.Hosting`, `Exporter.OpenTelemetryProtocol`, `Instrumentation.AspNetCore`, `Instrumentation.Http`). Test-only: `OpenTelemetry.Exporter.InMemory` `1.21.0`, `Microsoft.Extensions.Diagnostics.Testing` `11.0.1`, and `Microsoft.Extensions.TimeProvider.Testing` `11.0.1`. Update deliberately; Streamlink is the one to watch and the build arg allows a bump.
+Pinned versions: .NET SDK `11.0.100`, ASP.NET runtime `11.0.0`, Streamlink `8.6.3`, static FFmpeg/ffprobe `9.0.2-1`, CliWrap `3.10.5`, OAuth `11.0.0`, Serilog.AspNetCore `11.0.0`, EF Core `11.0.0` (`Microsoft.EntityFrameworkCore.Sqlite`; `Microsoft.EntityFrameworkCore.Design` for `dotnet ef` only, private assets), OpenTelemetry `1.21.0` (`Extensions.Hosting`, `Exporter.OpenTelemetryProtocol`, `Instrumentation.AspNetCore`, `Instrumentation.Http`), Serilog.Sinks.OpenTelemetry `4.3.0` (no `net11.0` asset; the `net9.0` build is used). Test-only: `OpenTelemetry.Exporter.InMemory` `1.21.0`, `Microsoft.Extensions.Diagnostics.Testing` `11.0.1`, and `Microsoft.Extensions.TimeProvider.Testing` `11.0.1`. Update deliberately; Streamlink is the one to watch and the build arg allows a bump.
 
 ### `.dockerignore`
 
@@ -169,10 +169,10 @@ Pinned versions: .NET SDK `11.0.100`, ASP.NET runtime `11.0.0`, Streamlink `8.6.
 `compose.observability.yaml` is optional and applies only when passed with `-f` after `compose.yaml`. Passing the file is the opt-in, so it has no Compose profile and sets `Telemetry__Enabled=true` itself. `compose.yaml` stays unchanged. Configuration lives in `observability/`; usage is in `observability/README.md`.
 
 - Services: `otel-collector`, `tempo`, `loki`, `prometheus`, `grafana`, and a one-off `volume-init`. Images are pinned by exact tag. Each long-running service has a `mem_limit`, and the collector runs `memory_limiter` first in every pipeline.
-- The app exports OTLP/gRPC to `otel-collector:4317`. The collector pushes metrics to Prometheus's OTLP receiver, which promotes only `service.name` to a label, so deploys do not start new series. Traces go to Tempo, logs to Loki.
-- Logs: the overlay sets `Serilog__File__Path=/logs/log-.json` on an `app-logs` volume, so the JSON files move there from `<recordings>/.streamkeepr/logs/`. The collector reads them read-only. Serilog remains the only logging pipeline; no OTLP log export.
+- The app exports traces, metrics, and logs over OTLP/gRPC to `otel-collector:4317`. The collector pushes metrics to Prometheus's OTLP receiver, which promotes only `service.name` to a label, so deploys do not start new series. Traces go to Tempo, logs to Loki.
+- Logs: the app exports them over OTLP through Serilog's OTLP sink (ADR-0015), and the collector forwards them to Loki. The JSON files stay under `<recordings>/.streamkeepr/logs/` as in the base deployment; nothing reads them. Serilog remains the only logging pipeline.
 - Health: the collector probes `/health/live` and `/health/ready` every 15 s and records `httpcheck_status` in Prometheus. The image healthcheck is unchanged.
-- `volume-init` runs as root only to `chown` fresh volumes (`app-logs` to 1654, `tempo-data` and `otel-collector-data` to 10001), then exits. Every long-running service keeps its image's non-root user. The app waits for it to finish, because an unwritable log directory fails startup. The app does not need the collector: exports time out after 3 s and are dropped.
+- `volume-init` runs as root only to `chown` the fresh `tempo-data` volume to 10001, then exits. Every long-running service keeps its image's non-root user. The app does not need the collector: exports of every signal, logs included, time out after 3 s and are dropped.
 - Ports: Grafana `3000` and Prometheus `9090` bind to `127.0.0.1` only. Tempo, Loki, and the collector publish nothing. Grafana's admin password comes from the `grafana_admin_password` secret file.
 
 ## 9. Shutdown

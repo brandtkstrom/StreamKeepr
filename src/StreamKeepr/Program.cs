@@ -69,7 +69,7 @@ try
     // Telemetry is opt-in and never sends anything unless an OTLP endpoint is configured.
     // The Mock in-memory configuration runs last, so the disposable profile can never inherit
     // a real endpoint from the host environment.
-    bool telemetryEnabled = builder.Configuration.GetValue("Telemetry:Enabled", false);
+    bool telemetryEnabled = builder.Configuration.GetValue(StreamKeeprTelemetry.EnabledSetting, false);
     if (telemetryEnabled && TelemetryQueryRedaction.DisableRequested(builder.Configuration))
     {
         throw new InvalidOperationException(
@@ -83,10 +83,10 @@ try
 
     if (telemetryEnabled)
     {
-        string? otlpEndpoint = builder.Configuration["OTEL_EXPORTER_OTLP_ENDPOINT"];
-        bool export = ParseEndpoint(otlpEndpoint) is not null;
+        string? otlpEndpoint = builder.Configuration[TelemetryEndpoint.Setting];
+        bool export = TelemetryEndpoint.Parse(otlpEndpoint) is not null;
         int exportTimeout = builder.Configuration.GetValue(
-            "OTEL_EXPORTER_OTLP_TIMEOUT", TelemetryDefaults.ExportTimeoutMilliseconds);
+            TelemetryDefaults.ExportTimeoutSetting, TelemetryDefaults.ExportTimeoutMilliseconds);
         int batchTimeout = builder.Configuration.GetValue(
             "OTEL_BSP_EXPORT_TIMEOUT", TelemetryDefaults.BatchExportTimeoutMilliseconds);
         int batchDelay = builder.Configuration.GetValue(
@@ -425,7 +425,7 @@ try
                 app.Services.GetRequiredService<IEventSubClient>().Transport);
         }
 
-        string endpoint = SanitizeEndpoint(builder.Configuration["OTEL_EXPORTER_OTLP_ENDPOINT"]);
+        string endpoint = SanitizeEndpoint(builder.Configuration[TelemetryEndpoint.Setting]);
         app.Logger.LogInformation(
             "OpenTelemetry {State}: service={Service} version={Version} environment={Environment} endpoint={Endpoint}",
             telemetryEnabled ? "enabled" : "disabled",
@@ -528,17 +528,11 @@ try
         if (string.IsNullOrWhiteSpace(endpoint))
             return "none";
 
-        Uri? uri = ParseEndpoint(endpoint);
+        Uri? uri = TelemetryEndpoint.Parse(endpoint);
         return uri is null
             ? "invalid"
             : uri.GetComponents(UriComponents.SchemeAndServer, UriFormat.UriEscaped);
     }
-
-    static Uri? ParseEndpoint(string? endpoint) =>
-        Uri.TryCreate(endpoint, UriKind.Absolute, out Uri? uri)
-            && uri.Scheme is "http" or "https"
-                ? uri
-                : null;
 }
 // WebApplicationFactory stops the entry point after Build() with HostAbortedException;
 // that is test plumbing, not a failure.

@@ -24,7 +24,7 @@ datasources:
     url: http://loki:3100
     jsonData:
       derivedFields:
-        # trace_id is structured metadata the collector sets from Serilog's @tr.
+        # trace_id is structured metadata from the log record's trace context.
         - name: Trace
           matcherType: label
           matcherRegex: trace_id

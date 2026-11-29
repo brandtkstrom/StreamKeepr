@@ -12,6 +12,8 @@ namespace StreamKeepr.Infrastructure.Telemetry;
 /// </summary>
 public sealed class StreamKeeprTelemetry : IDisposable
 {
+    /// <summary>The single opt-in for traces, metrics and OTLP log export.</summary>
+    public const string EnabledSetting = "Telemetry:Enabled";
     public const string SourceName = "StreamKeepr";
     public const string MeterName = "StreamKeepr";
     public const string ServiceName = "streamkeepr";

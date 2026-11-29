@@ -45,18 +45,18 @@ published ports.
 | --- | --- | --- | --- |
 | Traces | ASP.NET Core, HttpClient, and `StreamKeepr` spans | OTLP/gRPC → collector → Tempo | `tempo.yaml` (`block_retention`) |
 | Metrics | `StreamKeepr` meter, ASP.NET Core, HttpClient, `System.Runtime` | OTLP/gRPC → collector → Prometheus OTLP receiver | `OBSERVABILITY_METRICS_RETENTION` (default in `compose.observability.yaml`) |
-| Structured logs | Serilog compact-JSON file sink on the `app-logs` volume | collector `file_log` receiver → Loki | `loki.yaml` (`retention_period`) |
+| Structured logs | Serilog OTLP sink (ADR-0015) | OTLP/gRPC → collector → Loki | `loki.yaml` (`retention_period`) |
 | Health checks | collector `http_check` probes of `/health/live` and `/health/ready` every 15 s | → Prometheus as `httpcheck_status` | as metrics |
 
-**Logs travel as files.** Serilog is the app's only logging pipeline; OTLP log export is
-deferred to #197. The overlay points `Serilog:File:Path` at `/logs`, a volume the collector
-reads read-only, so the JSON files are no longer under `<recordings>/.streamkeepr/logs/`.
+**Logs travel over OTLP.** Serilog stays the app's only logging pipeline; its OTLP sink
+(ADR-0015) sends each event with its severity and the active trace and span ids. The app's
+compact-JSON files still land under `<recordings>/.streamkeepr/logs/`, but nothing here
+reads them.
 
-The collector maps each line's level to a severity and its `@tr`/`@sp` ids to the record's
-trace context. Every event property becomes Loki structured metadata, so you can filter on
-it, for example `{service_name="streamkeepr"} | SourceContext=~"StreamKeepr.Infrastructure.Media.*"`.
-The log line body is the Serilog message template, for example
-`HTTP {RequestMethod} {RequestPath} responded {StatusCode}`; the values are in the fields.
+Every event property, `SourceContext` included, becomes Loki structured metadata, so you can
+filter on it, for example `{service_name="streamkeepr"} | SourceContext=~"StreamKeepr.Infrastructure.Media.*"`.
+The log line body is the rendered message, with values filled in; the template is in
+`message_template_text` and each value is also its own field.
 
 **Metrics are pushed, not scraped.** The collector pushes to Prometheus's OTLP receiver
 (`--web.enable-otlp-receiver`) instead of exposing a Prometheus exporter for Prometheus to
@@ -111,25 +111,26 @@ exit code 137).
 
 ## If something is down
 
-- **Collector down:** the app keeps running and serving. Its exports time out after 3 s and
-  are dropped. Log lines are not lost: the collector resumes the files from its saved
-  offsets in `otel-collector-data`.
-- **`volume-init` failed:** the app does not start, because an unwritable log directory fails
-  startup. `docker compose logs volume-init` shows why.
+- **Collector down:** the app keeps running and serving. Trace, metric, and log exports time
+  out after 3 s and are dropped, so Loki has a gap. The JSON files under `<recordings>/.streamkeepr/logs/` still hold every line.
+- **`volume-init` failed:** Tempo does not start. `docker compose logs volume-init` shows why.
 
 ## Files
 
 | File | Purpose |
 | --- | --- |
-| `otel-collector.yaml` | Receivers (OTLP, log files, health probes), memory limiter, exporters |
+| `otel-collector.yaml` | Receivers (OTLP, health probes), memory limiter, exporters |
 | `prometheus.yml` | OTLP resource-attribute promotion, out-of-order window |
 | `loki.yaml` | Single-binary Loki, filesystem storage, retention |
 | `tempo.yaml` | Single-binary Tempo 3, local storage, retention |
 | `grafana/` | Data sources (with trace and log links) and the dashboard |
 
-The `volume-init` service runs once per `up`. It hands the fresh `app-logs`, `tempo-data`,
-and `otel-collector-data` volumes to the users those containers run as: 1654 for the app,
-and 10001 for Tempo and the collector.
+The `volume-init` service runs once per `up`. It hands the fresh `tempo-data` volume to
+10001, the user Tempo runs as.
+
+Stacks started before logs moved to OTLP still have `app-logs` and `otel-collector-data`
+volumes. Nothing uses them; remove them by name (`docker volume ls` shows the project
+prefix).
 
 The service name `streamkeepr` appears in `otel-collector.yaml`, the Grafana Tempo data
 source, and the dashboard's hidden `service` variable. It is `StreamKeeprTelemetry.ServiceName`,
@@ -142,8 +143,8 @@ docker compose -f compose.yaml -f compose.observability.yaml down
 ```
 
 `down -v` also deletes the volumes. That removes the **recordings volume as well** as the
-telemetry data. To clear only telemetry, remove the stack's `app-logs`, `otel-collector-data`,
-`tempo-data`, `loki-data`, `prometheus-data`, and `grafana-data` volumes by name.
+telemetry data. To clear only telemetry, remove the stack's `tempo-data`, `loki-data`,
+`prometheus-data`, and `grafana-data` volumes by name.
 
 ## Differences from the research memo
 
@@ -153,7 +154,8 @@ overlay differs from it on purpose in four places:
 - **No `observability` profile.** Passing the second `-f` file already opts in.
 - **Metrics are pushed, not scraped.** OTLP push instead of a collector Prometheus exporter
   on `:8889`.
-- **Loki, log-file tailing, and health probes are added.** The deployment request asked for
-  structured logs and health checks as well as metrics and traces.
+- **Loki and health probes are added.** The deployment request asked for structured logs
+  and health checks as well as metrics and traces. Logs first reached Loki by tailing the
+  JSON files; they now arrive over OTLP (ADR-0015).
 - **No `mem_limit` values from the memo.** The memo's resource use was unknown; these limits
   were measured.

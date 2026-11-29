@@ -1,6 +1,7 @@
 using Microsoft.Extensions.Options;
 using StreamKeepr.Configuration;
 using StreamKeepr.Hosting;
+using StreamKeepr.Infrastructure.Telemetry;
 
 namespace StreamKeepr.Mock;
 
@@ -153,7 +154,7 @@ public static class MockEnvironment
         string startableStreamlink = PlatformScript.ResolveForHost(streamlink);
         builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
         {
-            ["Telemetry:Enabled"] = "false",
+            [StreamKeeprTelemetry.EnabledSetting] = "false",
             ["Storage:RecordingsRoot"] = recordingsRoot,
             ["Storage:DatabasePath"] = NewRecordStorePath(Path.GetTempPath()),
             ["Storage:MinFreeGb"] = "1",
