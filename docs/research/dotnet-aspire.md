@@ -209,6 +209,18 @@ Any of routes 2 and 3 is the "runtime contract change" issue #235 mentions: `doc
 - **Persistence:** `Resume` on a named volume at `/home/app` needs no init container (the image owns `/home/app` as 1654). Logs and the sign-in cookie survived a container recreate.
 - **Not run:** a real browser through a trusted-certificate proxy (the proxy check used curl), and the collector's message-template log bodies (that is #368).
 
+## 11b. Verified in the #368 prototype (2026-11-29)
+
+The four-file stack (`compose.yaml`, both overlays, `compose.aspire-observability.yaml`) was run on Docker Desktop (arm64) with collector 0.165.0 and dashboard 17.0.0:
+
+- **Collector to dashboard over OTLP/gRPC fails to start.** `bearertokenauth` on `otlp_grpc` stops the collector with "the credentials require transport level security", because the dashboard's 18889 is plain HTTP/2. The fan-out uses `otlp_http` to 18890 instead.
+- **The dashboard rejects gzipped OTLP/HTTP.** The exporter's default `gzip` body made the dashboard throw `InvalidProtocolBufferException` and answer 500, so the exporter sets `compression: none`.
+- **`${file:...}` keeps the trailing newline** of the key file (`print-config` shows `"<key>\n"`), which is why the key goes through `bearertokenauth` and its `filename`.
+- **Both backends receive everything:** the dashboard listed `streamkeepr` and `streamkeepr-healthcheck`, structured logs, traces, the 11 `StreamKeepr` instruments and `httpcheck.status`/`httpcheck.duration`. Tempo, Loki and Prometheus (`streamkeepr_*`, `httpcheck_status`) had the same data.
+- **Dashboard stopped:** the app stayed healthy; only `otlp_http/aspire` logged retries; Loki, Tempo and Prometheus kept getting fresh data.
+- **Linux permissions** (checked on a Docker volume, since Docker Desktop maps bind-mount ownership): a 1654-owned key file at mode 440 is readable by UID 10001 with supplementary group 1654 and not without it.
+- **Not checked:** how the dashboard renders message-template log bodies arriving through the collector (the entries arrived; their bodies were not inspected).
+
 ## 12. Sources
 
 All fetched 2026-11-28.

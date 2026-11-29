@@ -269,6 +269,132 @@ check_aspire_config 192.0.2.10
 unset ASPIRE_DASHBOARD_BIND
 echo "Aspire overlay check passed"
 
+# The combo overlay (compose.aspire-observability.yaml) runs both stacks: the app
+# exports to the collector, which fans out to the dashboard as well. Checked as
+# configuration, in both orders of the two overlays it combines.
+printf '%s\n' "smoke-grafana-password-$$" > "$STREAMKEEP_SECRETS_DIR/grafana_admin_password.txt"
+chmod 600 "$STREAMKEEP_SECRETS_DIR/grafana_admin_password.txt"
+
+check_combo_config() {
+    local first="$1"
+    local second="$2"
+    local config_json
+    config_json="$("${base_compose[@]}" --file "$repo_root/$first" --file "$repo_root/$second" \
+        --file "$repo_root/compose.aspire-observability.yaml" config --format json)" \
+        || fail "docker compose config failed for the combo overlay after $first and $second"
+    if [[ "$config_json" == *"$aspire_otlp_key"* || "$config_json" == *"$aspire_browser_token"* ]]; then
+        fail "a dashboard secret value appears in the combo overlay's docker compose config output"
+    fi
+    printf '%s' "$config_json" | python3 -c '
+import json
+import sys
+
+config = json.load(sys.stdin)
+errors = []
+
+
+def check(condition, message):
+    if not condition:
+        errors.append(message)
+
+
+services = config["services"]
+app = services["stream-keepr"]
+collector = services.get("otel-collector", {})
+check(bool(collector) and "aspire-dashboard" in services and "grafana" in services,
+      "the combo must run the collector, Grafana and the dashboard")
+
+app_env = app.get("environment", {})
+check(app_env.get("Telemetry__Enabled") == "true", "the combo must enable app telemetry")
+endpoint = app_env.get("OTEL_EXPORTER_OTLP_ENDPOINT")
+check(endpoint == "http://otel-collector:4317", f"the app must export to the collector, got {endpoint!r}")
+check(app_env.get("OTEL_EXPORTER_OTLP_PROTOCOL") == "grpc", "the app must export over gRPC")
+check({"Twitch__ClientId", "Twitch__ClientSecret"} <= {s.get("source") for s in app.get("secrets", [])},
+      "the combo must keep the base Twitch secrets")
+# The app still mounts the headers secret (Compose cannot drop a list entry from an
+# earlier file), so the combo must point that secret at a file with no key in it.
+headers_file = config.get("secrets", {}).get("aspire_dashboard_otlp_headers", {}).get("file", "")
+check(headers_file.endswith("/observability/no-otlp-headers.txt"),
+      f"the app must not send the dashboard key to the collector, headers file is {headers_file!r}")
+
+command = collector.get("command", [])
+check(command == ["--config=/etc/otelcol/config.yaml", "--config=/etc/otelcol/aspire.yaml"],
+      f"the collector must load the base config, then the fan-out config, got {command}")
+check(
+    any(v.get("source", "").endswith("/observability/otel-collector.aspire.yaml")
+        and v.get("target") == "/etc/otelcol/aspire.yaml" and v.get("read_only") for v in collector.get("volumes", [])),
+    "the fan-out config must be mounted read-only at /etc/otelcol/aspire.yaml",
+)
+collector_secrets = {(s.get("source"), s.get("target")) for s in collector.get("secrets", [])}
+check(("aspire_dashboard_otlp_api_key", "/run/secrets/aspire_dashboard_otlp_api_key") in collector_secrets,
+      f"the collector must mount the dashboard OTLP key secret, got {collector_secrets}")
+check("1654" in [str(g) for g in collector.get("group_add", [])],
+      "the collector must join group 1654 to read the key file on Linux")
+check(not collector.get("ports"), "the collector must not publish ports")
+check(collector.get("depends_on", {}).get("aspire-dashboard", {}).get("required") is False,
+      "the collector must not require the dashboard")
+
+if errors:
+    print("Combo overlay check failed:", file=sys.stderr)
+    for error in errors:
+        print(f"  - {error}", file=sys.stderr)
+    sys.exit(1)
+' || fail "compose.aspire-observability.yaml is wrong after $first and $second"
+}
+
+echo "Validating the combo overlay config"
+if [ -s "$repo_root/observability/no-otlp-headers.txt" ]; then
+    fail "observability/no-otlp-headers.txt must stay empty; the app would send its content as OTLP headers"
+fi
+check_combo_config compose.observability.yaml compose.aspire.yaml
+check_combo_config compose.aspire.yaml compose.observability.yaml
+
+# The collector merges its --config files, replacing lists, so the fan-out file
+# restates each pipeline's exporters. Resolve the merge with the pinned collector
+# and check every base exporter survives next to the dashboard exporter.
+collector_image="$(docker compose --project-name "$project" --file "$repo_root/compose.yaml" \
+    --file "$repo_root/compose.observability.yaml" config --format json \
+    | python3 -c 'import json, sys; print(json.load(sys.stdin)["services"]["otel-collector"]["image"])')"
+merged_collector_json="$(docker run --rm \
+    --mount "type=bind,source=$repo_root/observability/otel-collector.yaml,target=/etc/otelcol/config.yaml,readonly" \
+    --mount "type=bind,source=$repo_root/observability/otel-collector.aspire.yaml,target=/etc/otelcol/aspire.yaml,readonly" \
+    "$collector_image" print-config --format=json \
+    --config=/etc/otelcol/config.yaml --config=/etc/otelcol/aspire.yaml)" \
+    || fail "the collector rejected its base config merged with the fan-out config"
+base_collector_json="$(docker run --rm \
+    --mount "type=bind,source=$repo_root/observability/otel-collector.yaml,target=/etc/otelcol/config.yaml,readonly" \
+    "$collector_image" print-config --format=json --config=/etc/otelcol/config.yaml)" \
+    || fail "the collector rejected its base config"
+python3 -c '
+import json
+import sys
+
+base = json.loads(sys.argv[1])["service"]["pipelines"]
+merged_config = json.loads(sys.argv[2])
+merged = merged_config["service"]["pipelines"]
+errors = []
+for name, pipeline in base.items():
+    exporters = merged.get(name, {}).get("exporters", [])
+    base_exporters = pipeline["exporters"]
+    if not set(base_exporters) <= set(exporters):
+        errors.append(f"pipeline {name} lost a base exporter: {base_exporters} -> {exporters}")
+    if "otlp_http/aspire" not in exporters:
+        errors.append(f"pipeline {name} does not export to the dashboard")
+    for key in ("receivers", "processors"):
+        if pipeline.get(key) != merged.get(name, {}).get(key):
+            errors.append(f"pipeline {name} {key} changed")
+if set(merged) != set(base):
+    errors.append(f"the fan-out config must not add or drop pipelines: {sorted(base)} -> {sorted(merged)}")
+if "aspire" in json.dumps(json.loads(sys.argv[1])):
+    errors.append("the base collector config must not name the dashboard")
+if errors:
+    print("Collector fan-out check failed:", file=sys.stderr)
+    for error in errors:
+        print(f"  - {error}", file=sys.stderr)
+    sys.exit(1)
+' "$base_collector_json" "$merged_collector_json" || fail "observability/otel-collector.aspire.yaml does not fan out cleanly"
+echo "Combo overlay check passed"
+
 export STREAMKEEP_IMAGE="$image"
 export STREAMKEEP_CONTAINER_NAME="$container"
 export STREAMKEEP_PORT="$port"

@@ -267,6 +267,8 @@ For a lighter viewer, `compose.aspire.yaml` runs the standalone Aspire dashboard
 docker compose -f compose.yaml -f compose.aspire.yaml up -d --build
 ```
 
+To run both, add `compose.aspire-observability.yaml` after the two overlays; the collector then sends everything to the dashboard as well. See [Grafana and the dashboard together](observability/README.md#grafana-and-the-dashboard-together-composeaspire-observabilityyaml).
+
 ## Mock profile (no Twitch credentials)
 
 The `Mock` launch profile runs the whole app without Twitch, OAuth, or production data. It is a development and E2E environment only: it registers a fake admin login, so never set `ASPNETCORE_ENVIRONMENT=Mock` on a production host.

@@ -121,6 +121,8 @@ exit code 137).
 | File | Purpose |
 | --- | --- |
 | `otel-collector.yaml` | Receivers (OTLP, health probes), memory limiter, exporters |
+| `otel-collector.aspire.yaml` | Fan-out to the Aspire dashboard, loaded only by the combo overlay |
+| `no-otlp-headers.txt` | Empty on purpose: the combo overlay's stand-in for the app's OTLP headers secret |
 | `prometheus.yml` | OTLP resource-attribute promotion, out-of-order window |
 | `loki.yaml` | Single-binary Loki, filesystem storage, retention |
 | `tempo.yaml` | Single-binary Tempo 3, local storage, retention |
@@ -171,9 +173,11 @@ long-term, alerting-capable store. The binding rules are in
 [`docs/hosting-contract.md`](../docs/hosting-contract.md) ("Aspire dashboard overlay"), and the
 background is in [`docs/research/dotnet-aspire.md`](../docs/research/dotnet-aspire.md).
 
-Pass one overlay or the other. Passing both files sends the app's telemetry to whichever comes
-last, and with `compose.observability.yaml` last the app still sends the dashboard's OTLP key,
-now to the collector. Fanning out from the collector to the dashboard is #368.
+To run it next to the Grafana stack, add the combo overlay as well; see
+[Grafana and the dashboard together](#grafana-and-the-dashboard-together-composeaspire-observabilityyaml).
+Passing the two overlays without it sends the app's telemetry to whichever comes last, and with
+`compose.observability.yaml` last the app still sends the dashboard's OTLP key, now to the
+collector.
 
 ### Start
 
@@ -297,3 +301,55 @@ Don't use `down -v`; it deletes the recordings and data volumes too.
 - **Dashboard down:** the app keeps running and stays healthy. Exports of every signal time
   out after 3 s and are dropped, so the dashboard has a gap; the JSON log files under
   `<recordings>/.streamkeepr/logs/` still hold every line.
+
+## Grafana and the dashboard together (`compose.aspire-observability.yaml`)
+
+The combo overlay runs both stacks from one telemetry stream. The app exports to the collector
+as with the Grafana overlay alone, and the collector also sends traces, metrics (the
+`StreamKeepr` meter and the health-probe metrics) and logs to the dashboard. Pass it after the
+other two overlays, which may come in either order:
+
+```bash
+docker compose -f compose.yaml -f compose.observability.yaml -f compose.aspire.yaml \
+  -f compose.aspire-observability.yaml up -d --build
+```
+
+Or put this in `.env`:
+
+```bash
+COMPOSE_FILE=compose.yaml:compose.observability.yaml:compose.aspire.yaml:compose.aspire-observability.yaml
+```
+
+Setup is the two overlays' own: the Grafana password and the three dashboard secret files.
+One change on Linux: the collector (UID 10001) reads the OTLP key file too. The overlay adds
+it to group 1654, so make the key file, already owned by 1654:1654, group-readable (under
+`STREAMKEEP_SECRETS_DIR` if you moved the secrets). This replaces the dashboard setup's mode 400
+for that one file, and only the combo needs it:
+
+```bash
+sudo chmod 440 secrets/aspire_dashboard_otlp_api_key.txt
+```
+
+How it works:
+
+- **App:** exports to `otel-collector:4317` whatever the order of the other two files. It
+  sends no key: `compose.aspire.yaml` still mounts the headers secret, so the combo points that
+  secret at the empty `observability/no-otlp-headers.txt`.
+- **Collector:** loads `otel-collector.yaml` and then `otel-collector.aspire.yaml`. The second
+  file adds an `otlp_http/aspire` exporter to every pipeline. It reads the key from the
+  `aspire_dashboard_otlp_api_key` secret and sends it as `x-otlp-api-key`, so the base config
+  never names the dashboard and the key never sits in a tracked file.
+- **Why OTLP/HTTP (18890), uncompressed:** gRPC will not send the key header over the
+  dashboard's plain-text port, and the dashboard rejects gzipped OTLP/HTTP bodies. Both ports
+  stay on the Compose network.
+- **Pipeline lists:** the collector replaces lists when it merges config files rather than
+  appending to them, so `otel-collector.aspire.yaml` repeats each pipeline's base exporters. When
+  you add an exporter to `otel-collector.yaml`, add it there too; `scripts/compose-smoke.sh`
+  fails if one goes missing.
+- **Dashboard down:** the app and Grafana carry on. Only `otlp_http/aspire` logs failed
+  exports; it retries each batch for up to five minutes, then drops it. Those batches wait in
+  the collector's memory, under the same 256m limit as the Grafana pipelines. That was no
+  problem at this app's volume. If a long outage ever pushes the collector against its memory
+  limiter, stop or remove the combo overlay until the dashboard is back.
+- **Key rotation:** rewrite both key files (step 1 of the dashboard setup), then restart the
+  dashboard and the collector.

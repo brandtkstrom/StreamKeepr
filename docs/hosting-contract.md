@@ -177,7 +177,7 @@ Pinned versions: .NET SDK `11.0.100`, ASP.NET runtime `11.0.0`, Streamlink `8.6.
 
 ### Aspire dashboard overlay
 
-`compose.aspire.yaml` is optional and applies only when passed with `-f` after `compose.yaml`, like the observability overlay: no Compose profile, and it sets `Telemetry__Enabled=true` itself. `compose.yaml` and `compose.observability.yaml` stay unchanged. It is an alternative to the observability overlay, not an addition: passing both sends the app's telemetry to whichever file is last (the collector fan-out is #368). Usage is in `observability/README.md` ("Aspire dashboard"); `scripts/compose-smoke.sh` checks the rendered configuration for the image, ports, authentication, privacy, secret, forwarded-header, log-level, persistence, and dependency rules below.
+`compose.aspire.yaml` is optional and applies only when passed with `-f` after `compose.yaml`, like the observability overlay: no Compose profile, and it sets `Telemetry__Enabled=true` itself. `compose.yaml` and `compose.observability.yaml` stay unchanged. It is an alternative to the observability overlay, not an addition: passing both sends the app's telemetry to whichever file is last, unless the combo overlay below follows them. Usage is in `observability/README.md` ("Aspire dashboard"); `scripts/compose-smoke.sh` checks the rendered configuration for the image, ports, authentication, privacy, secret, forwarded-header, log-level, persistence, and dependency rules below.
 
 - Service: `aspire-dashboard`, image `mcr.microsoft.com/aspire/dashboard:17.0.0` pinned by exact tag, its image's non-root user (UID 1654), `mem_limit: 384m`. No app code change.
 - The app exports traces, metrics, and logs over OTLP/gRPC to `aspire-dashboard:18889` and does not depend on the dashboard: `depends_on` is start order only (`required: false`), and exports time out after 3 s and are dropped.
@@ -186,11 +186,21 @@ Pinned versions: .NET SDK `11.0.100`, ASP.NET runtime `11.0.0`, Streamlink `8.6.
 - OTLP intake: `Dashboard:Otlp:AuthMode=ApiKey`; every request needs `x-otlp-api-key`.
 - Secrets, all under `${STREAMKEEP_SECRETS_DIR:-./secrets}` and read by key-per-file configuration from `/run/secrets`, so none is in the environment or `docker compose config`:
   - `aspire_dashboard_browser_token` → dashboard `Dashboard__Frontend__BrowserToken`;
-  - `aspire_dashboard_otlp_api_key` (the bare key, the source of truth) → dashboard `Dashboard__Otlp__PrimaryApiKey`; reused by #368;
+  - `aspire_dashboard_otlp_api_key` (the bare key, the source of truth) → dashboard `Dashboard__Otlp__PrimaryApiKey`; also read by the collector under the combo overlay;
   - `aspire_dashboard_otlp_headers` (`x-otlp-api-key=<that key>`, derived by the operator from the key file because the dashboard image has no shell) → app `OTEL_EXPORTER_OTLP_HEADERS`, read by the trace, metric, and log exporters.
 - Reverse proxy: served on its own hostname, never a sub-path of the app. `ASPIRE_DASHBOARD_FORWARDEDHEADERS_ENABLED` and `ASPNETCORE_FORWARDEDHEADERS_ENABLED` are both `true` (the second applies the forwarded scheme before authentication), and `Dashboard:Frontend:PublicUrl` comes from `ASPIRE_DASHBOARD_PUBLIC_URL`, defaulting to the loopback address.
 - Privacy: `ASPIRE_DASHBOARD_TELEMETRY_OPTOUT=true` and `ASPIRE_DASHBOARD_API_DISABLED=true`.
 - Persistence: `Resume` mode on the `aspire-dashboard-data` named volume at `/home/app`, separate from the app's `data` and `recordings` volumes. The image owns `/home/app` as 1654, so the fresh volume needs no init container. The database never shrinks; operators monitor its disk use.
+
+### Combo overlay (Grafana and the Aspire dashboard)
+
+`compose.aspire-observability.yaml` is optional and applies only when passed with `-f` after both `compose.observability.yaml` and `compose.aspire.yaml`, in either order. Without it, each of those overlays behaves as described above. Usage is in `observability/README.md` ("Grafana and the dashboard together"); `scripts/compose-smoke.sh` checks the rendered configuration in both orders and the merged collector config.
+
+- The app exports to `http://otel-collector:4317` over gRPC, whatever the order of the two overlays. No app code change.
+- The app sends no dashboard key: the combo points the `aspire_dashboard_otlp_headers` secret at the tracked, empty `observability/no-otlp-headers.txt`, because Compose cannot remove the secret entry `compose.aspire.yaml` adds.
+- The collector loads `observability/otel-collector.yaml` and then `observability/otel-collector.aspire.yaml`. The second adds `otlp_http/aspire` (`http://aspire-dashboard:18890`, `compression: none`) to every pipeline, restating each base exporter, because the collector replaces lists on merge. The base config never names the dashboard.
+- The collector mounts `aspire_dashboard_otlp_api_key` and sends it as `x-otlp-api-key` through the `bearertokenauth` extension. On Linux the key file is mode 440, owned by 1654, and the collector joins group 1654 (`group_add`).
+- The collector does not depend on the dashboard (`required: false`). With the dashboard down, only its exporter retries and drops; Tempo, Prometheus and Loki keep receiving. No port is published beyond the two overlays' UIs.
 
 ## 9. Shutdown
 
