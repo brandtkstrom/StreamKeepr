@@ -53,6 +53,10 @@ const SEEK_SEC = 2;
 const GLIDE_RATE = 12;
 // The longest frame the glide integrates; a longer one (a throttled tab) counts as this.
 const GLIDE_MAX_STEP_SEC = 0.05;
+// A viewer's scroll intent reveals the log's scrollbar for this long, long enough to cover a
+// wheel or touch gesture and short enough not to linger. While chat stays behind it is shown
+// anyway, so only an intent that does not move the log depends on this countdown.
+const SCROLLBAR_IDLE_MS = 800;
 // Keys that scroll the log towards older chat; they hand scrolling back to the viewer.
 const SCROLL_UP_KEYS = new Set(["ArrowUp", "PageUp", "Home"]);
 const BADGE_LABELS = {
@@ -401,6 +405,10 @@ export function createChatPane(root, {
   // images and chips, so a change costs no rebuild and keeps the viewer's place.
   let showBadges = root?.dataset.badges !== "false";
   let following = true;
+  // The scrollbar is hidden while following, except for a short reveal after the viewer's own
+  // scroll intent. A hidden bar leaves wheel, touch, keyboard and programmatic scrolling alone.
+  let scrollbarRevealed = false;
+  let scrollbarTimer = 0;
   let newCount = 0;
   let lastRenderKey = "";
   // The log's row and gap elements by key. Renders keep them, so new chat appends instead of
@@ -674,7 +682,8 @@ export function createChatPane(root, {
     freshLog = true;
     following = true;
     newCount = 0;
-    updateFooter();
+    stopScrollbarReveal();
+    updateFollowingUi();
   }
 
   async function load(next) {
@@ -714,7 +723,7 @@ export function createChatPane(root, {
     }
     applyOpen();
     updateStatus();
-    updateFooter();
+    updateFollowingUi();
     // The same recording reloaded with another offset: apply it like a Settings change.
     if (!changed) setSyncOffset(next.syncOffsetSec);
     if (view.state === "complete" || view.state === "unavailable") stopPolling();
@@ -803,7 +812,7 @@ export function createChatPane(root, {
       loaded = true;
       if (!following && added > 0) {
         newCount += added;
-        updateFooter();
+        updateFollowingUi();
       }
       updateStatus();
       render();
@@ -954,14 +963,16 @@ export function createChatPane(root, {
     status("complete");
   }
 
-  function updateFooter() {
-    const footer = el["chat-footer"];
-    const button = el["chat-jump"];
-    if (!footer) return;
+  /** Paints what depends on chat following: the log's scrollbar and the conditional footer. */
+  function updateFollowingUi() {
     // An unavailable or not-yet-captured chat has no position to jump to; the status and
     // notice explain it instead.
     const behind = !following && Boolean(view) && view.hasChat !== false &&
       view.state !== "unavailable";
+    syncScrollbar();
+    const footer = el["chat-footer"];
+    const button = el["chat-jump"];
+    if (!footer) return;
     if (!behind) {
       // No footer at all at the current position: no container, border, padding or reserved
       // height. The node is kept so its listener survives until the viewer scrolls away.
@@ -979,6 +990,33 @@ export function createChatPane(root, {
     }
   }
 
+  function syncScrollbar() {
+    const log = el["chat-log"];
+    if (!log) return;
+    const next = !following || scrollbarRevealed ? "visible" : "hidden";
+    if (log.dataset.scrollbar !== next) log.dataset.scrollbar = next;
+  }
+
+  /** Cancels the idle countdown without repainting; the caller decides what the log shows. */
+  function stopScrollbarReveal() {
+    if (scrollbarTimer !== 0) {
+      window.clearTimeout(scrollbarTimer);
+      scrollbarTimer = 0;
+    }
+    scrollbarRevealed = false;
+  }
+
+  /** Reveals the bar for the viewer's scroll intent and restarts its idle countdown. */
+  function revealScrollbar() {
+    stopScrollbarReveal();
+    scrollbarRevealed = true;
+    syncScrollbar();
+    scrollbarTimer = window.setTimeout(() => {
+      stopScrollbarReveal();
+      syncScrollbar();
+    }, SCROLLBAR_IDLE_MS);
+  }
+
   function nearBottom() {
     const log = el["chat-log"];
     return log.scrollHeight - log.scrollTop - log.clientHeight < 24;
@@ -991,7 +1029,7 @@ export function createChatPane(root, {
     if (atBottom !== following) {
       following = atBottom;
       if (following) newCount = 0;
-      updateFooter();
+      updateFollowingUi();
     }
   }
 
@@ -1003,6 +1041,7 @@ export function createChatPane(root, {
     if (event.type === "keydown" && !SCROLL_UP_KEYS.has(event.key) &&
       !(event.key === " " && event.shiftKey)) return;
     if (event.type === "pointerdown" && event.target !== el["chat-log"]) return;
+    revealScrollbar();
     stopGlide();
   }
 
@@ -1059,7 +1098,8 @@ export function createChatPane(root, {
   function jumpToCurrent() {
     following = true;
     newCount = 0;
-    updateFooter();
+    stopScrollbarReveal();
+    updateFollowingUi();
     // Up to MAX_ROWS of scrollback may lie between; an animation would sweep through it all.
     scrollToEnd("instant");
   }
@@ -1109,7 +1149,7 @@ export function createChatPane(root, {
       } else {
         log.textContent = "No chat at this point.";
       }
-      updateFooter();
+      updateFollowingUi();
       return;
     }
 
@@ -1157,7 +1197,7 @@ export function createChatPane(root, {
     if (following && (rebuild || appended || inserted)) {
       scrollToEnd(rebuild || inserted || instant ? "instant" : "smooth");
     }
-    updateFooter();
+    updateFollowingUi();
   }
 
   function renderGap(gap) {
@@ -1500,7 +1540,7 @@ export function createChatPane(root, {
 
   applyBadges();
   applyOpen();
-  updateFooter();
+  updateFollowingUi();
 
   return {
     load,
@@ -1517,6 +1557,9 @@ export function createChatPane(root, {
       stopBackfill();
       stopPolling();
       stopGlide();
+      // The log is left as it is; only the pending idle timer is cancelled, so a disposed pane
+      // never writes to it again.
+      stopScrollbarReveal();
       listeners.abort();
       announce(false);
       rowNodes = new Map();

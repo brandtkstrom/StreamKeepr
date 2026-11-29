@@ -789,6 +789,14 @@ mark.sk-mark { background: var(--highlight); color: var(--highlight-contrast-tex
   font-size: calc(0.875rem * var(--sk-chat-font-scale, 100) / 100); font-weight: var(--sk-chat-font-weight, 400);
   overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: var(--surface-raised) transparent;
 }
+/* Following the newest row, the log paints no scrollbar: its thumb and track go transparent, so
+   the bar keeps its place and the rows do not reflow. Removing it with scrollbar-width: none
+   would reclaim the gutter and shift every row. Older WebKit, which has no scrollbar-color,
+   hides it with the pseudo-element instead; its scrollbars are overlays, so nothing reflows.
+   Wheel, touch, keyboard and programmatic scrolling still work either way. The module flips
+   data-scrollbar to "visible" while the viewer is behind or has just scrolled. */
+.sk-chat-log[data-scrollbar="hidden"] { scrollbar-color: transparent transparent; }
+.sk-chat-log[data-scrollbar="hidden"]::-webkit-scrollbar { display: none; }
 /* Anchor short chat to the bottom so it grows upward. An auto margin, unlike
    `justify-content: flex-end`, collapses to zero once the log overflows, so it stays scrollable. */
 .sk-chat-log > :first-child { margin-top: auto; }

@@ -48,6 +48,30 @@ public sealed class ChatJourneyTests(MockAppFixture app)
     }
 
     [Fact]
+    public async Task The_scrollbar_appears_on_scroll_intent_and_hides_when_idle()
+    {
+        await using Journey session = await LibraryJourneyTests.OpenAsync(app);
+        IPage page = session.Page;
+        ILocator log = await OpenSavedChatAsync(session, page);
+
+        // The pane follows the newest row, so the bar is painted transparent: it keeps its
+        // gutter (no reflow) but cannot be seen. The contract fixes that mechanism.
+        await Assertions.Expect(log).ToHaveAttributeAsync("data-scrollbar", "hidden");
+        Assert.True(await ThumbIsTransparentAsync(log));
+
+        // A press on the log itself is the viewer's scroll intent: the bar paints at once.
+        // (4, 4) is inside the log's padding, so the log is the target, not a row.
+        await log.ClickAsync(new() { Position = new() { X = 4, Y = 4 } });
+        await Assertions.Expect(log).ToHaveAttributeAsync("data-scrollbar", "visible");
+        Assert.False(await ThumbIsTransparentAsync(log));
+
+        // Still following with no further input, it fades out after the idle delay.
+        await Assertions.Expect(log).ToHaveAttributeAsync("data-scrollbar", "hidden",
+            new() { Timeout = 5_000 });
+        Assert.True(await ThumbIsTransparentAsync(log));
+    }
+
+    [Fact]
     public async Task The_player_chat_button_mirrors_C_and_the_streamer_speaks_in_the_channel_colour()
     {
         await using Journey session =
@@ -602,6 +626,29 @@ public sealed class ChatJourneyTests(MockAppFixture app)
             await page.Keyboard.PressAsync("ArrowRight");
     }
 
+    /// <summary>
+    /// Opens the saved recording, shows chat, seeks to where the seeded chat is, and returns the
+    /// log once its first message has rendered.
+    /// </summary>
+    private static async Task<ILocator> OpenSavedChatAsync(Journey session, IPage page)
+    {
+        ILocator saved = await LibraryHooks.RowAsync(page, LibraryHooks.SavedRow);
+        await session.OpenRecordingAsync(saved);
+        ILocator pane = page.Locator("[data-sk-chat]");
+        if (await pane.GetAttributeAsync("data-open") != "true")
+            await page.Locator("[data-sk-player] [data-sk='chat']").ClickAsync();
+
+        ILocator seek = page.Locator("[data-sk='seek']");
+        await seek.FocusAsync();
+        await page.Keyboard.PressAsync("Home");
+        for (int i = 0; i < 4; i++)
+            await page.Keyboard.PressAsync("ArrowRight");
+
+        ILocator log = page.Locator("[data-sk='chat-log']");
+        await log.GetByText("Welcome to the Mock stream").WaitForAsync(new() { Timeout = 20_000 });
+        return log;
+    }
+
     private static async Task WaitForOffsetAsync(
         ConcurrentQueue<string> offsets, string expected)
     {
@@ -893,6 +940,15 @@ public sealed class ChatJourneyTests(MockAppFixture app)
         public double ContentTop { get; set; }
         public double ContentBottom { get; set; }
     }
+
+    /// <summary>Whether the log's scrollbar thumb is painted transparent (hidden).</summary>
+    private static Task<bool> ThumbIsTransparentAsync(ILocator log) => log.EvaluateAsync<bool>(
+        """
+        el => {
+          const [thumb] = getComputedStyle(el).scrollbarColor.match(/^rgba?\([^)]*\)/);
+          return thumb === 'rgba(0, 0, 0, 0)';
+        }
+        """);
 
     private static Task<string> RingAsync(ILocator element) => element.EvaluateAsync<string>(
         "el => el.matches(':focus-visible') && getComputedStyle(el).outlineStyle === 'solid' && getComputedStyle(el).outlineWidth === '2px' ? getComputedStyle(el).outlineColor : 'no ring'");

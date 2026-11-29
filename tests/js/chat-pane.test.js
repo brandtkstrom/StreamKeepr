@@ -1738,6 +1738,224 @@ describe("chat replay pane", () => {
   });
 });
 
+describe("chat scrollbar", () => {
+  // One message a second from 0 s, so a playhead at t reveals m0 … m(t).
+  const steady = Array.from({ length: 30 }, (_, i) =>
+    ({ ...message, id: `m${i}`, mt: i, text: `message ${i}`, emotes: [] }));
+
+  /** Gives the log a layout jsdom lacks: 20 px rows in a 40 px viewport that clamps at the end. */
+  function layout(log) {
+    let top = 0;
+    Object.defineProperty(log, "clientHeight", { configurable: true, get: () => 40 });
+    Object.defineProperty(log, "scrollHeight", {
+      configurable: true, get: () => log.children.length * 20,
+    });
+    Object.defineProperty(log, "scrollTop", {
+      configurable: true,
+      get: () => top,
+      set: (value) => {
+        top = Math.min(Math.max(Math.round(value), 0), Math.max(log.scrollHeight - 40, 0));
+      },
+    });
+    return log;
+  }
+
+  async function openPane() {
+    document.body.innerHTML = MARKUP;
+    const log = layout(document.querySelector("[data-sk='chat-log']"));
+    const pane = createChatPane(document.querySelector("[data-sk-chat]"),
+      { fetch: windowFetch(steady), storage: storage() });
+    await pane.load({ ...VIEW });
+    await flush();
+    // From here on animation frames and the reveal's idle timer run only when advanced.
+    vi.useFakeTimers();
+    return { pane, log };
+  }
+
+  const frames = (count) => vi.advanceTimersByTime(count * 16);
+  const settle = () => frames(120);
+  const bar = (log) => log.dataset.scrollbar;
+
+  function playPaused(from, to) {
+    for (let t = from; t <= to; t++) playhead(t);
+  }
+
+  function scrollAway(log) {
+    log.dispatchEvent(new WheelEvent("wheel", { deltaY: -100, bubbles: true }));
+    log.scrollTop = 0;
+    log.dispatchEvent(new Event("scroll"));
+  }
+
+  it("hides the bar while chat follows the newest row", async () => {
+    const { pane, log } = await openPane();
+    expect(bar(log)).toBe("hidden");
+
+    playPaused(1, 3);
+    settle();
+    expect(bar(log)).toBe("hidden");
+
+    pane.dispose();
+  });
+
+  it("shows the bar while the viewer is behind", async () => {
+    const { pane, log } = await openPane();
+    playPaused(1, 3);
+    settle();
+
+    scrollAway(log);
+
+    expect(bar(log)).toBe("visible");
+    settle();
+    expect(bar(log)).toBe("visible");
+
+    pane.dispose();
+  });
+
+  it("reveals the bar on scroll intent, then hides it after the idle delay", async () => {
+    const { pane, log } = await openPane();
+    playPaused(1, 3);
+    settle();
+
+    // A wheel up from the bottom is the viewer scrolling; the log has not moved yet.
+    log.dispatchEvent(new WheelEvent("wheel", { deltaY: -100, bubbles: true }));
+    expect(bar(log)).toBe("visible");
+
+    frames(30);
+    expect(bar(log)).toBe("visible");
+
+    frames(30);
+    expect(bar(log)).toBe("hidden");
+
+    pane.dispose();
+  });
+
+  it("never reveals the bar for its own glide or new chat", async () => {
+    const { pane, log } = await openPane();
+    playPaused(1, 3);
+    settle();
+
+    playhead(4);
+    frames(1);
+    // The pane's glide reports scroll events of its own; they are not viewer intent.
+    log.dispatchEvent(new Event("scroll"));
+    settle();
+    expect(bar(log)).toBe("hidden");
+
+    pane.dispose();
+  });
+
+  const end = (log) => Math.max(log.scrollHeight - log.clientHeight, 0);
+
+  it("does not keep the bar up for the pane's own scroll to the end", async () => {
+    const { pane, log } = await openPane();
+    playPaused(1, 3);
+    settle();
+
+    log.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true }));
+    frames(30);
+    // A rebuild's instant landing on the newest row is the pane's scroll, not the viewer's.
+    log.scrollTop = end(log);
+    log.dispatchEvent(new Event("scroll"));
+    frames(30);
+
+    expect(bar(log)).toBe("hidden");
+    pane.dispose();
+  });
+
+  it("does not reveal the bar for a wheel down or a click on a row", async () => {
+    const { pane, log } = await openPane();
+    playPaused(1, 3);
+    settle();
+
+    log.dispatchEvent(new WheelEvent("wheel", { deltaY: 100, bubbles: true }));
+    log.querySelector(".sk-chat-row").dispatchEvent(new MouseEvent("pointerdown", { bubbles: true }));
+
+    expect(bar(log)).toBe("hidden");
+    pane.dispose();
+  });
+
+  it("reveals the bar for an upward scroll key, not a downward one", async () => {
+    const { pane, log } = await openPane();
+    playPaused(1, 3);
+    settle();
+
+    log.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));
+    expect(bar(log)).toBe("hidden");
+
+    log.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowUp", bubbles: true }));
+    expect(bar(log)).toBe("visible");
+
+    pane.dispose();
+  });
+
+  it("hides the bar when the pane is reopened", async () => {
+    const { pane, log } = await openPane();
+    playPaused(1, 3);
+    settle();
+    scrollAway(log);
+    expect(bar(log)).toBe("visible");
+
+    pane.setOpen(false);
+    pane.setOpen(true);
+
+    expect(bar(log)).toBe("hidden");
+    pane.dispose();
+  });
+
+  it("hides the bar again on Jump to current time", async () => {
+    const { pane, log } = await openPane();
+    playPaused(1, 3);
+    settle();
+    scrollAway(log);
+    expect(bar(log)).toBe("visible");
+
+    document.querySelector("[data-sk='chat-jump']").click();
+
+    expect(bar(log)).toBe("hidden");
+    pane.dispose();
+  });
+
+  it("hides the bar when playback resumes at the playhead", async () => {
+    const { pane, log } = await openPane();
+    playPaused(1, 3);
+    settle();
+    scrollAway(log);
+    expect(bar(log)).toBe("visible");
+
+    playing(4);
+
+    expect(bar(log)).toBe("hidden");
+    pane.dispose();
+  });
+
+  it("hides the bar when a fresh window replaces the log", async () => {
+    const { pane, log } = await openPane();
+    playPaused(1, 3);
+    settle();
+    scrollAway(log);
+    expect(bar(log)).toBe("visible");
+
+    pane.setSyncOffset(1.5);
+
+    expect(bar(log)).toBe("hidden");
+    pane.dispose();
+  });
+
+  it("leaves the bar alone once the pane is disposed", async () => {
+    const { pane, log } = await openPane();
+    playPaused(1, 3);
+    settle();
+    log.dispatchEvent(new WheelEvent("wheel", { deltaY: -100, bubbles: true }));
+    expect(bar(log)).toBe("visible");
+
+    pane.dispose();
+    frames(60);
+
+    // A disposed pane cancels its idle timer instead of writing to the log again.
+    expect(bar(log)).toBe("visible");
+  });
+});
+
 describe("third-party emotes in the pane", () => {
   it("fetches the catalog once and renders a safe static image", async () => {
     document.body.innerHTML = MARKUP;
