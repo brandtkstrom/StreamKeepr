@@ -72,6 +72,26 @@ _Avoid_: Active session, live session, in-progress session
 A session that is no longer being written, whether it was saved in one part or in several.
 _Avoid_: Finished session, finalized session, done session
 
+**Retention period**:
+How many whole days a complete session stays on disk after it ended before it expires, or Off, in which case no session expires. It is an app setting and starts Off, so retention deletes nothing until an admin turns it on.
+_Avoid_: Retention days (for the concept), TTL, lifetime
+
+**Expiry**:
+The moment a complete session's retention period runs out, counted from when the session ended. It is worked out from the current retention period whenever it is needed, never stored, so changing the retention period moves every expiry at once.
+_Avoid_: Deletion date, marked for deletion (nothing is marked)
+
+**Expired session**:
+A complete session whose expiry has passed. Stream Keepr deletes it automatically.
+_Avoid_: Marked session, stale recording, old recording
+
+**Kept session**:
+A session that retention never deletes; it has no expiry. An open session can be kept, and a kept session stays kept if it is reopened. Keeping guards only against expiry: an admin can still delete a kept session by hand. A session that stops being kept gets its expiry back at once, so if that moment has already passed it is an expired session.
+_Avoid_: Locked, exempt, pinned, protected
+
+**Expiring session**:
+A complete session that is not kept and whose expiry falls within the next 24 hours, including one already expired that has not yet been deleted. Home lists them so an admin can keep any worth saving.
+_Avoid_: Doomed recording, pending deletion, about-to-expire
+
 **Part**:
 One recorder run's media within a session, stored as `pNNN` files.
 _Avoid_: Segment, chunk, file
