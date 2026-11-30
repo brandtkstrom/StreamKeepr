@@ -13,6 +13,8 @@ using Microsoft.Extensions.Time.Testing;
 using StreamKeepr.Components.Features.Details;
 using StreamKeepr.Components.Features.Player;
 using StreamKeepr.Components.Pages;
+using StreamKeepr.Infrastructure.Emotes;
+using StreamKeepr.Tests.Emotes;
 using StreamKeepr.Ui;
 
 namespace StreamKeepr.Tests.Ui;
@@ -280,6 +282,9 @@ public sealed class HomePlayerTests
         context.Services.AddScoped<PlayerBridge>();
         context.Services.AddSingleton<IExportService>(new TestExportService());
         context.Services.AddSingleton<IChannelsView>(new TestChannelsView());
+        // Emote providers are an app setting (all off, like a fresh database without config).
+        context.Services.AddSingleton<IEmoteProviderSettings>(new FakeEmoteProviderSettings());
+        context.Services.AddScoped<IEmoteSettingsView, EmoteSettingsView>();
         context.Services.AddSingleton<IRecordingAdmin>(new TestRecordingAdmin());
         context.AddAuthorization().SetNotAuthorized();
         context.Services.AddSingleton<IProgressStore>(new TestProgressStore());

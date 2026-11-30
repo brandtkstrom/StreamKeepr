@@ -59,7 +59,7 @@ public sealed class BttvEmoteProviderTests
     }
 
     [Fact]
-    public async Task Animated_entries_use_the_static_first_frame_urls()
+    public async Task Animated_entries_use_the_animated_asset_and_static_entries_their_only_image()
     {
         var handler = new StubHttpMessageHandler(
             (_, _) => Task.FromResult(EmoteTestData.Json(GlobalJson)));
@@ -70,12 +70,15 @@ public sealed class BttvEmoteProviderTests
 
         EmoteImageSet image = provider.GetImageSet(entries[1]);
         Assert.Equal(
-            $"https://cdn.betterttv.net/emote/{EmoteTestData.AnimatedId}/static/1x.webp",
+            $"https://cdn.betterttv.net/emote/{EmoteTestData.AnimatedId}/1x.webp",
             image.Src);
         Assert.Equal(
-            $"https://cdn.betterttv.net/emote/{EmoteTestData.AnimatedId}/static/1x.webp 1x, " +
-            $"https://cdn.betterttv.net/emote/{EmoteTestData.AnimatedId}/static/2x.webp 2x, " +
-            $"https://cdn.betterttv.net/emote/{EmoteTestData.AnimatedId}/static/3x.webp 3x",
+            $"https://cdn.betterttv.net/emote/{EmoteTestData.StaticId}/1x.webp",
+            provider.GetImageSet(entries[0]).Src);
+        Assert.Equal(
+            $"https://cdn.betterttv.net/emote/{EmoteTestData.AnimatedId}/1x.webp 1x, " +
+            $"https://cdn.betterttv.net/emote/{EmoteTestData.AnimatedId}/2x.webp 2x, " +
+            $"https://cdn.betterttv.net/emote/{EmoteTestData.AnimatedId}/3x.webp 3x",
             image.SrcSet);
     }
 
@@ -231,18 +234,6 @@ public sealed class BttvEmoteProviderTests
         Assert.DoesNotContain(
             request.Headers,
             header => header.Key.Equals("Cookie", StringComparison.OrdinalIgnoreCase));
-    }
-
-    [Theory]
-    [InlineData(true, true)]
-    [InlineData(false, false)]
-    public void Provider_enablement_follows_the_bttv_option(bool configured, bool expected)
-    {
-        BttvEmoteProvider provider = CreateProvider(
-            new StubHttpMessageHandler((_, _) => Task.FromResult(EmoteTestData.Json(GlobalJson))),
-            enabled: configured);
-
-        Assert.Equal(expected, provider.Enabled);
     }
 
     private const string ChannelJson = """
@@ -408,35 +399,6 @@ public sealed class BttvEmoteProviderTests
         Assert.Empty(handler.Requests);
     }
 
-    [Fact]
-    public async Task Animated_entries_use_the_animated_asset_when_animation_is_enabled()
-    {
-        var handler = new StubHttpMessageHandler(
-            (_, _) => Task.FromResult(EmoteTestData.Json(GlobalJson)));
-        BttvEmoteProvider provider = CreateProvider(handler, animated: true);
-
-        IReadOnlyList<EmoteCatalogEntry> entries =
-            await provider.GetGlobalAsync(CancellationToken.None);
-
-        EmoteImageSet image = provider.GetImageSet(entries[1]);
-        Assert.Equal(
-            $"https://cdn.betterttv.net/emote/{EmoteTestData.AnimatedId}/1x.webp",
-            image.Src);
-        Assert.Equal(
-            $"https://cdn.betterttv.net/emote/{EmoteTestData.StaticId}/1x.webp",
-            provider.GetImageSet(entries[0]).Src);
-    }
-
-    private static BttvEmoteProvider CreateProvider(
-        HttpMessageHandler handler, bool enabled = true, bool animated = false) =>
-        new(
-            new EmoteHttpClientFactory(handler),
-            Options.Create(new ChatOptions
-            {
-                Emotes = new ChatEmoteOptions
-                {
-                    Bttv = new EmoteProviderOptions { Enabled = enabled },
-                    Animated = animated,
-                },
-            }));
+    private static BttvEmoteProvider CreateProvider(HttpMessageHandler handler) =>
+        new(new EmoteHttpClientFactory(handler));
 }

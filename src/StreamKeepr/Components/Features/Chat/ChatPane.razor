@@ -4,6 +4,7 @@
 @inject UiPreferences Preferences
 @inject ILogger<ChatPane> Logger
 @inject IEnumerable<IEmoteProvider> EmoteProviders
+@inject IEmoteProviderSettings EmoteSettings
 @inject IEnumerable<IBadgeSource> BadgeSources
 @using StreamKeepr.Hosting
 @using StreamKeepr.Infrastructure.Badges
@@ -115,6 +116,15 @@
         _fontScale = Preferences.ChatFontScale;
         _fontWeight = Preferences.ChatFontWeight;
         Preferences.Changed += OnPreferencesChanged;
+        EmoteSettings.Changed += OnEmoteProvidersChanged;
+    }
+
+    // An admin enabled or disabled a provider (Settings › Chat). The setting is app-wide, so the
+    // pane fetches its emotes again at once; the module redraws without reloading the log.
+    private void OnEmoteProvidersChanged()
+    {
+        bool enabled = EmotesEnabled;
+        _ = InvokeAsync(() => InvokeModuleAsync("refreshEmotes", _root, enabled));
     }
 
     // Settings › Chat changes the one offset every recording uses, so apply it to this pane at once (the module refetches).
@@ -209,8 +219,8 @@
         await Preferences.PersistAsync();
     }
 
-    // Provider registration is the single source of truth, so adding 7TV needs no pane change.
-    private bool EmotesEnabled => EmoteProviders.Any(provider => provider.Enabled);
+    // Enablement is an app setting per registered provider (ADR-0011 addendum).
+    private bool EmotesEnabled => EmoteProviders.Any(provider => EmoteSettings.IsEnabled(provider.Id));
 
     // A badge source is registered per profile (Twitch or Mock); the pane fetches only when one is.
     private bool BadgesEnabled => BadgeSources.Any();
@@ -275,6 +285,7 @@
 
         _disposed = true;
         Preferences.Changed -= OnPreferencesChanged;
+        EmoteSettings.Changed -= OnEmoteProvidersChanged;
         if (_module is not null)
         {
             await InvokeModuleAsync("dispose", _root);

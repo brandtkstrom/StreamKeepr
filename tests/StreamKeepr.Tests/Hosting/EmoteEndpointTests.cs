@@ -202,6 +202,48 @@ public sealed class EmoteEndpointTests
     }
 
     [Fact]
+    public async Task Seeded_from_config_then_an_admin_change_decides_which_providers_are_called()
+    {
+        var handler = new StubHttpMessageHandler(
+            (_, _) => Task.FromResult(EmoteTestData.Json(GlobalJson)));
+        using StreamKeeprAppFactory factory = CreateFactory(handler, enabled: true);
+        using HttpClient client = factory.CreateClient();
+        IEmoteProviderSettings settings = factory.Services.GetRequiredService<IEmoteProviderSettings>();
+        Assert.True(settings.IsEnabled("bttv"));
+        Assert.False(settings.IsEnabled("7tv"));
+        Assert.False(settings.IsEnabled("ffz"));
+
+        // Turning the only provider off: no catalog request, and the endpoint answers unavailable.
+        await settings.SetEnabledAsync("bttv", false, CancellationToken.None);
+        int before = handler.Requests.Count;
+        using HttpResponseMessage off = await client.GetAsync($"/api/recordings/{Summary.Id}/emotes");
+        using JsonDocument offJson = JsonDocument.Parse(await off.Content.ReadAsStringAsync());
+        Assert.False(offJson.RootElement.GetProperty("available").GetBoolean());
+        Assert.Equal(before, handler.Requests.Count);
+
+        // Turning it back on serves the catalog again, without a restart.
+        await settings.SetEnabledAsync("bttv", true, CancellationToken.None);
+        using HttpResponseMessage on = await client.GetAsync($"/api/recordings/{Summary.Id}/emotes");
+        using JsonDocument onJson = JsonDocument.Parse(await on.Content.ReadAsStringAsync());
+        Assert.True(onJson.RootElement.GetProperty("available").GetBoolean());
+        Assert.Equal("KEKW", onJson.RootElement.GetProperty("entries")[0].GetProperty("code").GetString());
+    }
+
+    [Fact]
+    public async Task An_old_config_carrying_the_removed_animated_key_still_starts()
+    {
+        var handler = new StubHttpMessageHandler(
+            (_, _) => Task.FromResult(EmoteTestData.Json(GlobalJson)));
+        using StreamKeeprAppFactory factory = CreateFactory(
+            handler, enabled: true, extra: new() { [$"{ChatOptions.SectionName}:Emotes:Animated"] = "true" });
+        using HttpClient client = factory.CreateClient();
+
+        using HttpResponseMessage response = await client.GetAsync($"/api/recordings/{Summary.Id}/emotes");
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+    }
+
+    [Fact]
     public async Task Unknown_recordings_return_404_without_calling_a_provider()
     {
         var handler = new StubHttpMessageHandler(
@@ -802,7 +844,8 @@ public sealed class EmoteEndpointTests
         FakeEmoteChannelResolver? resolver = null,
         ScriptedStreamPoller? poller = null,
         bool sevenTv = false,
-        bool ffz = false)
+        bool ffz = false,
+        Dictionary<string, string?>? extra = null)
     {
         var overrides = new Dictionary<string, string?>
         {
@@ -810,6 +853,8 @@ public sealed class EmoteEndpointTests
             [$"{ChatOptions.SectionName}:Emotes:SevenTv:Enabled"] = sevenTv ? "true" : "false",
             [$"{ChatOptions.SectionName}:Emotes:Ffz:Enabled"] = ffz ? "true" : "false",
         };
+        foreach (KeyValuePair<string, string?> pair in extra ?? [])
+            overrides[pair.Key] = pair.Value;
 
         var factory = new StreamKeeprAppFactory(
             overrides,

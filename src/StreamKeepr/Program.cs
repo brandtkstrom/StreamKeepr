@@ -234,6 +234,9 @@ try
     builder.Services.AddSingleton<EmoteChannelResolver>();
     builder.Services.AddSingleton<IEmoteChannelResolver>(
         services => services.GetRequiredService<EmoteChannelResolver>());
+    builder.Services.AddSingleton<EmoteProviderSettingsStore>();
+    builder.Services.AddSingleton<IEmoteProviderSettings>(
+        services => services.GetRequiredService<EmoteProviderSettingsStore>());
     builder.Services.AddSingleton<EmoteCatalogService>();
     builder.Services.AddSingleton<BadgeCatalogService>();
     builder.Services.AddSingleton<IExportLeaseRegistry, ExportLeaseRegistry>();
@@ -324,6 +327,8 @@ try
 
     // Loads resume positions from the record store; shutdown waits out a write in flight.
     builder.Services.AddHostedService(services => services.GetRequiredService<ProgressStore>());
+    // Seeds each emote provider's app setting once, then loads the stored flags.
+    builder.Services.AddHostedService(services => services.GetRequiredService<EmoteProviderSettingsStore>());
     // One FFmpeg export at a time, independent of any circuit.
     builder.Services.AddHostedService(services => services.GetRequiredService<ExportService>());
 
@@ -390,6 +395,7 @@ try
     builder.Services.AddScoped<LibraryView>();
     builder.Services.AddScoped<ILibraryView>(services => services.GetRequiredService<LibraryView>());
     builder.Services.AddScoped<IChannelsView, ChannelsView>();
+    builder.Services.AddScoped<IEmoteSettingsView, EmoteSettingsView>();
     builder.Services.AddScoped<IConnectionStatusView, ConnectionStatusView>();
 
     builder.Services.AddRazorComponents()

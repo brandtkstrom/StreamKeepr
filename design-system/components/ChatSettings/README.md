@@ -29,6 +29,7 @@ Settings › Chat: viewer preferences for the chat replay — one Chat sync offs
 - The font size scales conversation text, names, emotes and badges (upward only, 10px floor; badge images are 18px at 100%). Replies, gaps, the badge weights and the pane's header/footer keep their design sizes/weights.
 - The size slider renders its `value` once; the browser owns the thumb afterwards, for the same slow-round-trip reason as Chat sync.
 - The badge switch hides both badge images and their text chips; there is no second switch.
+- After Show badges, an **Emotes** group lists BetterTTV, 7TV and FrankerFaceZ as native checkboxes in the Show badges row style, under a `text-secondary` label. Unlike every control above they are an app-wide setting, not a viewer preference: a signed-in admin changes them and each change saves at once; for anyone else they are disabled and the help line adds "Sign in to change." Animated emotes always play; there is no switch for it.
 - A change applies to the open chat pane at once, whether it is made on the Settings page or in the chat pane's preferences popover: the pane refetches around the playhead with the new offset. The popover is how a viewer changes chat without leaving playback (ADR-0016).
 - Positive shows chat later, negative earlier, the same sign the chat endpoint's `syncOffsetSec` takes.
 

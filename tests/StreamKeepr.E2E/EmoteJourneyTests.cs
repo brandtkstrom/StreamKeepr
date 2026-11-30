@@ -95,7 +95,7 @@ public sealed class EmoteJourneyTests(MockAppFixture app)
             "img => img.complete && img.naturalWidth > 0",
             await animated.ElementHandleAsync());
         Assert.Equal(
-            $"{ImageHost}emote/566ca38765dbbdab32ec0560/static/1x.webp",
+            $"{ImageHost}emote/566ca38765dbbdab32ec0560/1x.webp",
             await animated.GetAttributeAsync("src"));
 
         await page.WaitForFunctionAsync(

@@ -1,6 +1,8 @@
 using System.Security.Cryptography;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Migrations;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Time.Testing;
 using StreamKeepr.Hosting;
@@ -77,6 +79,25 @@ public sealed class RecordStoreStartupTests : IDisposable
         Assert.Equal(["Marker"], await TablesAsync(backup));
         await using RecordStoreDbContext db = await _store.Contexts.CreateDbContextAsync();
         Assert.Empty(await db.Database.GetPendingMigrationsAsync());
+    }
+
+    [Fact]
+    public async Task A_database_from_before_the_emote_settings_is_backed_up_then_gains_their_table()
+    {
+        // A deployed database at the initial migration: the next start adds the emote settings.
+        await using (SqliteConnection connection = await OpenAsync(_store.DatabasePath))
+            await ExecuteAsync(connection, "CREATE TABLE Touch (Value TEXT); DROP TABLE Touch;");
+        await using (RecordStoreDbContext db = await _store.Contexts.CreateDbContextAsync())
+        {
+            await db.GetService<IMigrator>().MigrateAsync("20261127192449_InitialRecordStore");
+        }
+
+        await _store.StartAsync();
+
+        string backup = Assert.Single(Directory.GetFiles(_store.BackupDirectory));
+        Assert.EndsWith("-pre-20261130073038_EmoteProviderSettings.db", backup, StringComparison.Ordinal);
+        Assert.DoesNotContain("EmoteProviderSettings", await TablesAsync(backup));
+        Assert.Contains("EmoteProviderSettings", await TablesAsync(_store.DatabasePath));
     }
 
     [Fact]
