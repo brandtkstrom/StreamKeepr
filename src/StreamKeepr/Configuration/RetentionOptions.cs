@@ -1,4 +1,5 @@
 using System.ComponentModel.DataAnnotations;
+using StreamKeepr.Infrastructure.Retention;
 
 namespace StreamKeepr.Configuration;
 
@@ -11,5 +12,5 @@ public sealed class RetentionOptions
     public const string SectionName = "Retention";
 
     /// <summary>Whole days from 1 to 365; absent means Off.</summary>
-    [Range(1, 365)] public int? Days { get; set; }
+    [Range(IRetention.MinDays, IRetention.MaxDays)] public int? Days { get; set; }
 }

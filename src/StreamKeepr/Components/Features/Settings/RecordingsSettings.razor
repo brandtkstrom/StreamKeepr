@@ -137,6 +137,9 @@
 
     private bool IsDirty => !TryDraft(out int? days) || days != Retention.Days;
 
+    private static readonly string OutOfRange =
+        $"Enter a whole number of days from {IRetention.MinDays} to {IRetention.MaxDays}.";
+
     private static string Count(int expired) =>
         expired == 1 ? "1 recording" : $"{expired.ToString(CultureInfo.InvariantCulture)} recordings";
 
@@ -147,7 +150,7 @@
 
         _error = null;
         _enabled = enabled;
-        if (enabled && string.IsNullOrWhiteSpace(_daysText))
+        if (enabled)
             _daysText = (Retention.Days ?? IRetention.SuggestedDays).ToString(CultureInfo.InvariantCulture);
     }
 
@@ -162,7 +165,7 @@
         _error = null;
         if (!TryDraft(out int? days))
         {
-            _error = $"Enter a whole number of days from {IRetention.MinDays} to {IRetention.MaxDays}.";
+            _error = OutOfRange;
             return;
         }
 
@@ -204,7 +207,7 @@
         }
         catch (ArgumentOutOfRangeException)
         {
-            _error = $"Enter a whole number of days from {IRetention.MinDays} to {IRetention.MaxDays}.";
+            _error = OutOfRange;
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {

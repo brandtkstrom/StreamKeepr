@@ -85,7 +85,7 @@ internal sealed class RetentionStore(
         ExpiryOf(session, PeriodFor(session));
 
     public bool IsExpired(RecordingSummary session) =>
-        ExpiryOf(session) is { } expiry && clock.GetUtcNow() >= expiry;
+        IsExpiredAt(session, PeriodFor(session), clock.GetUtcNow());
 
     public int CountExpiredUnder(int? days)
     {
@@ -94,7 +94,7 @@ internal sealed class RetentionStore(
 
         TimeSpan period = TimeSpan.FromDays(value);
         DateTimeOffset now = clock.GetUtcNow();
-        return library.All.Count(session => ExpiryOf(session, period) is { } expiry && now >= expiry);
+        return library.All.Count(session => IsExpiredAt(session, period, now));
     }
 
     /// <summary>Reads the stored period, first writing it from configuration if there is none.</summary>
@@ -158,6 +158,10 @@ internal sealed class RetentionStore(
         if (changed)
             Changed?.Invoke();
     }
+
+    // The one expiry rule: reaching the expiry instant counts as expired.
+    private static bool IsExpiredAt(RecordingSummary session, TimeSpan? period, DateTimeOffset now) =>
+        ExpiryOf(session, period) is { } expiry && now >= expiry;
 
     private static DateTimeOffset? ExpiryOf(RecordingSummary session, TimeSpan? period) =>
         period is { } span && !session.IsRecording && session.EndedAt is { } ended ? ended + span : null;
