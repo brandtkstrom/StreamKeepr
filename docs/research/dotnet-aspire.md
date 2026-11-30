@@ -107,7 +107,7 @@ Conclusion: ServiceDefaults is a starting template, not a requirement. Neither t
 | Resource health on the Resources page | No | No; `httpcheck_status` shows as a **metric** on resource `streamkeepr-healthcheck` | No | Yes, via `WithHttpHealthCheck` [S18] |
 | Console logs (stdout) | No | No | No | Yes |
 | Start/stop/restart, resource commands, terminals | No | No | No | Yes [S1, S20] |
-| Overview summary (request rate, error rate, p95), resource graph | **UNKNOWN** whether the 17.0 summary works from telemetry alone; it is described for resources [S3]. Verify in a prototype. | same | same | Yes |
+| Overview summary (request rate, error rate, p95), resource graph | No: verified 2026-11-29 (§11a), the standalone UI has no Overview page | same | same | Yes |
 | GenAI visualizer | N/A (no GenAI telemetry) | | | |
 | Export/import telemetry `.zip`, pause, clear [S3] | Yes | Yes | Yes | Yes |
 | Persistence (SQLite) | Opt-in `Run`/`Resume` | same | same | `Run` default |
@@ -141,7 +141,7 @@ In Compose, the app would export to `http://aspire-dashboard:18889` (gRPC, match
 - Storage is SQLite in every mode. `None` (standalone default) uses a temp database deleted on clean shutdown; `Run` keeps up to 10 unpinned runs; `Resume` reuses one database across restarts [S24]. The container needs a volume at `/home/app` (non-root user) plus `ASPIRE_DASHBOARD_APPLICATION_NAME`, `ASPIRE_DASHBOARD_DATA_DIRECTORY`, `ASPIRE_DASHBOARD_PERSISTENCE_MODE` [S1].
 - Retention is count-based: 100,000 structured logs, 100,000 traces (both shared across resources), 50,000 metric points per dimension, 100,000 console lines, 128 attributes, 10,000 resources [S2, S24]. These aren't disk quotas; the database never shrinks (no `VACUUM`) [S24]. Persisted data has no encryption or database authentication; the security boundary is the file system [S7, S24].
 - The Aspire telemetry page still says the dashboard stores telemetry "in memory" [S25]; the persistence page and configuration reference (SQLite) are more specific and newer. Treat SQLite as correct.
-- Memory: **UNKNOWN** for 17.0.0. Issue #235 measured about 111 MiB idle on 13.6.5. Aspire documents no figure. Verify with `docker stats` on an idle and on a day-old `Resume` dashboard, then set a `mem_limit`.
+- Memory: 74–87 MiB idle on 17.0.0 (§11a; 13.6.5 measured about 111 MiB). Aspire documents no figure. A day-old `Resume` dashboard has not been measured.
 
 ## 7. Logs over OTLP
 
@@ -156,7 +156,7 @@ Any of routes 2 and 3 is the "runtime contract change" issue #235 mentions: `doc
 ## 8. Security for a home server
 
 - **UI.** Keep the default `BrowserToken`. The token is printed to the container log on each start [S1]; to keep it stable, set `Dashboard__Frontend__BrowserToken` from a Compose secret via `ASPIRE_DASHBOARD_FILE_CONFIG_DIRECTORY=/run/secrets` (key-per-file configuration [S2]). `OpenIdConnect` needs an identity provider the home server doesn't have. Publish the port as `127.0.0.1:18888:18888`, matching Grafana's and Prometheus's loopback binding, and reach it by SSH tunnel; or front it with the existing HTTPS reverse proxy and set `Dashboard:Frontend:PublicUrl` and `ASPIRE_DASHBOARD_FORWARDEDHEADERS_ENABLED=true` [S2, S17].
-- **OTLP.** Standalone defaults to **unsecured** OTLP [S7]. Don't publish 18889/18890 to the host at all; on the Compose network only the app (or collector) can reach them. Also set `Dashboard__Otlp__AuthMode=ApiKey` with a ≥128-bit `Dashboard__Otlp__PrimaryApiKey` from a secret, and give the app `OTEL_EXPORTER_OTLP_HEADERS=x-otlp-api-key=<key>` [S2, S7]. The OpenTelemetry .NET exporter reads its `OTEL_*` keys through `IConfiguration` [S19], and `Program.cs` adds `/run/secrets` with `AddKeyPerFile`, so a secret file named `OTEL_EXPORTER_OTLP_HEADERS` should reach the exporter without putting the key in the environment. Inferred from the two sources, not tested; verify in the prototype.
+- **OTLP.** Standalone defaults to **unsecured** OTLP [S7]. Don't publish 18889/18890 to the host at all; on the Compose network only the app (or collector) can reach them. Also set `Dashboard__Otlp__AuthMode=ApiKey` with a ≥128-bit `Dashboard__Otlp__PrimaryApiKey` from a secret, and give the app `OTEL_EXPORTER_OTLP_HEADERS=x-otlp-api-key=<key>` [S2, S7]. The OpenTelemetry .NET exporter reads its `OTEL_*` keys through `IConfiguration` [S19], and `Program.cs` adds `/run/secrets` with `AddKeyPerFile`, so a secret file named `OTEL_EXPORTER_OTLP_HEADERS` reaches the exporter without putting the key in the environment. Verified 2026-11-29 for traces, metrics and logs (§11a).
 - **Telemetry API.** Disable it (`ASPIRE_DASHBOARD_API_DISABLED=true`) unless `aspire otel` or MCP access is wanted, because the docs disagree on its default (§6.3).
 - **Microsoft usage telemetry.** Set `ASPIRE_DASHBOARD_TELEMETRY_OPTOUT=true`. Since 17.0 the standalone container reports usage, a hashed MAC address and a persisted device ID by default [S8].
 - **Unsecured mode** (`ASPIRE_DASHBOARD_UNSECURED_ALLOW_ANONYMOUS=true`) turns off UI, OTLP and API auth together. Anyone who can reach the port reads all telemetry; any sender can inject or spoof `service.name` data or flood it; and without the host-scoped auth cookie the UI is open to DNS rebinding unless `AllowedHosts` is restricted [S7]. Don't use it on the home server, even on loopback, because other local processes and browser pages could reach it.
@@ -195,6 +195,31 @@ Any of routes 2 and 3 is the "runtime contract change" issue #235 mentions: `doc
 4. UI access: loopback plus SSH tunnel, or reverse proxy?
 5. Is a dev-only `apphost.cs` (phase 3) worth adding the Aspire CLI to the dev toolchain? Decided yes in triage on 2026-11-29; added in #369 as `dev/apphost.cs`.
 6. Verify in a prototype: 17.0.0 idle memory; the Overview summary without a resource service; the telemetry API default; the key-per-file headers secret; how the dashboard shows message-template log bodies from the collector.
+
+## 11a. Verified in the #235 prototype (2026-11-29)
+
+`compose.aspire.yaml` was run on Docker Desktop (arm64) with the app built from this checkout, dummy Twitch credentials, and a throwaway Caddy proxy with an internal CA. These answer the §11 item 6 questions and the issue's prototype list:
+
+- **Idle memory on 17.0.0:** 74 MiB just after start and 87 MiB after a few minutes with one app sending, measured with `docker stats`. The overlay sets `mem_limit: 384m`.
+- **Overview page:** none without a resource service. The 17.0 standalone UI has only Structured logs, Traces and Metrics, and its home link redirects to Structured logs.
+- **Usage telemetry and telemetry API:** `ASPIRE_DASHBOARD_TELEMETRY_OPTOUT=true` is set; sampling the container's TCP connections for a minute after a restart showed only peers on the Compose network. `ASPIRE_DASHBOARD_API_DISABLED=true` makes `/api/telemetry/traces` return 404. The image also sets `DOTNET_DASHBOARD_MCP_ENDPOINT_URL=http://+:18891`, but nothing listens there.
+- **Key-per-file headers:** a secret mounted at `/run/secrets/OTEL_EXPORTER_OTLP_HEADERS` containing `x-otlp-api-key=<key>` reaches all three exporters (traces, metrics, and the Serilog OTLP sink for logs) through `AddKeyPerFile`; traces, the 11 `StreamKeepr` instruments and structured logs all arrived. The dashboard needs the bare key, so one file cannot serve both; the overlay uses two files written from one value. OTLP without the header, or with a wrong key, gets 401 on both 18889 (gRPC) and 18890 (HTTP). Neither the key nor the token appeared in `docker compose config`, `docker inspect`, or the app's container log.
+- **Browser token:** a key-per-file secret `Dashboard__Frontend__BrowserToken` (trailing newline trimmed) works and survives restarts. The dashboard logs the full login URL, token included, at `Information` from `Aspire.Dashboard.DashboardWebApplication`; the overlay sets that category to `Warning`.
+- **Reverse proxy:** `ASPIRE_DASHBOARD_FORWARDEDHEADERS_ENABLED=true` alone is not enough behind TLS. Sign-in sets the HTTPS-named auth cookie, but `WebApplication` runs authentication before the dashboard's own `UseForwardedHeaders()`, so later requests look for the plain-HTTP cookie name and redirect to the login page. Adding ASP.NET Core's `ASPNETCORE_FORWARDEDHEADERS_ENABLED=true`, which applies `X-Forwarded-Proto` ahead of the pipeline, fixes it: login, every page, Blazor negotiate and the WebSocket upgrade (101) all worked through the proxy.
+- **Persistence:** `Resume` on a named volume at `/home/app` needs no init container (the image owns `/home/app` as 1654). Logs and the sign-in cookie survived a container recreate.
+- **Not run:** a real browser through a trusted-certificate proxy (the proxy check used curl), and the collector's message-template log bodies (that is #368).
+
+## 11b. Verified in the #368 prototype (2026-11-29)
+
+The four-file stack (`compose.yaml`, both overlays, `compose.aspire-observability.yaml`) was run on Docker Desktop (arm64) with collector 0.165.0 and dashboard 17.0.0:
+
+- **Collector to dashboard over OTLP/gRPC fails to start.** `bearertokenauth` on `otlp_grpc` stops the collector with "the credentials require transport level security", because the dashboard's 18889 is plain HTTP/2. The fan-out uses `otlp_http` to 18890 instead.
+- **The dashboard rejects gzipped OTLP/HTTP.** The exporter's default `gzip` body made the dashboard throw `InvalidProtocolBufferException` and answer 500, so the exporter sets `compression: none`.
+- **`${file:...}` keeps the trailing newline** of the key file (`print-config` shows `"<key>\n"`), which is why the key goes through `bearertokenauth` and its `filename`.
+- **Both backends receive everything:** the dashboard listed `streamkeepr` and `streamkeepr-healthcheck`, structured logs, traces, the 11 `StreamKeepr` instruments and `httpcheck.status`/`httpcheck.duration`. Tempo, Loki and Prometheus (`streamkeepr_*`, `httpcheck_status`) had the same data.
+- **Dashboard stopped:** the app stayed healthy; only `otlp_http/aspire` logged retries; Loki, Tempo and Prometheus kept getting fresh data.
+- **Linux permissions** (checked on a Docker volume, since Docker Desktop maps bind-mount ownership): a 1654-owned key file at mode 440 is readable by UID 10001 with supplementary group 1654 and not without it.
+- **Not checked:** how the dashboard renders message-template log bodies arriving through the collector (the entries arrived; their bodies were not inspected).
 
 ## 12. Sources
 

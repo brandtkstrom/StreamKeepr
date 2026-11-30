@@ -1,0 +1,47 @@
+# Grafana stack and Aspire dashboard together. Layer it after both overlays, in
+# either order:
+#
+#   docker compose -f compose.yaml -f compose.observability.yaml -f compose.aspire.yaml \
+#     -f compose.aspire-observability.yaml up -d --build
+#
+# (Or set COMPOSE_FILE=compose.yaml:compose.observability.yaml:compose.aspire.yaml:compose.aspire-observability.yaml
+# in .env.)
+#
+#   stream-keepr ──OTLP──▶ otel-collector ──▶ Tempo, Prometheus, Loki (as before)
+#                                └──OTLP/HTTP (x-otlp-api-key)──▶ aspire-dashboard:18890
+#
+# Each of the other two overlays points the app's single OTLP endpoint at its own
+# backend, so without this file the last one passed wins. Setup is in
+# observability/README.md ("Grafana and the dashboard together").
+
+services:
+  stream-keepr:
+    environment:
+      Telemetry__Enabled: "true"
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4317
+      OTEL_EXPORTER_OTLP_PROTOCOL: grpc
+
+  otel-collector:
+    # Base config first, then the fan-out; see observability/otel-collector.aspire.yaml.
+    command: ["--config=/etc/otelcol/config.yaml", "--config=/etc/otelcol/aspire.yaml"]
+    volumes:
+      - ./observability/otel-collector.aspire.yaml:/etc/otelcol/aspire.yaml:ro
+    secrets:
+      - aspire_dashboard_otlp_api_key
+    # The collector runs as 10001:10001. The key file is owned by 1654 (the dashboard's
+    # UID), so on Linux make it mode 440 and let the collector in through the group.
+    group_add:
+      - "1654"
+    depends_on:
+      # Start order only: with the dashboard down, only its exporter retries.
+      aspire-dashboard:
+        condition: service_started
+        required: false
+
+secrets:
+  # compose.aspire.yaml mounts this secret into the app as OTEL_EXPORTER_OTLP_HEADERS,
+  # and Compose cannot drop that entry from here. The app now exports to the collector,
+  # which needs no key, so point the secret at an empty file: the dashboard key never
+  # leaves for the collector, and the collector adds it on the way to the dashboard.
+  aspire_dashboard_otlp_headers:
+    file: ./observability/no-otlp-headers.txt
