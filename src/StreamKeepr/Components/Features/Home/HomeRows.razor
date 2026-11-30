@@ -178,6 +178,7 @@
     /// Time alone moves a session across the 24-hour edge, with no library change to say so, and
     /// moves every countdown. A tick re-derives the row from the same view.
     /// </summary>
+    // Disposal cancels this mid-tick; the catches below treat that as expected, not as a failure.
     private async Task WatchExpiryAsync(CancellationToken ct)
     {
         using var timer = new PeriodicTimer(ExpiryCheckInterval, TimeSource);

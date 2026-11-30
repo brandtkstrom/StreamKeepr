@@ -164,7 +164,8 @@ public sealed class ExpiredRecordingSweepTests : IDisposable
         await sweep.StartAsync(default);
         try
         {
-            await Task.Delay(100);
+            // The service says it is waiting; until the library loads it must delete nothing.
+            await _logs.WaitForAsync("waiting for the library");
             Assert.Empty(deleter.Deleted);
 
             library.MarkLoaded();
@@ -172,8 +173,8 @@ public sealed class ExpiredRecordingSweepTests : IDisposable
             Assert.Equal(["early"], deleter.Deleted);
 
             library.Upsert(Complete("later", endedDaysAgo: 3));
+            // Fake time moves the timer synchronously: one second short of the hour fires nothing.
             _clock.Advance(ExpiredRecordingSweep.Interval - TimeSpan.FromSeconds(1));
-            await Task.Delay(100);
             Assert.Equal(["early"], deleter.Deleted);
 
             _clock.Advance(TimeSpan.FromSeconds(1));

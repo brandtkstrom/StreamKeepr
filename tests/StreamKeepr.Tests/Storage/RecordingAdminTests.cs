@@ -416,6 +416,26 @@ public sealed class RecordingAdminTests
     }
 
     [Fact]
+    public async Task The_eligibility_check_sees_the_stored_kept_flag_even_when_the_library_entry_lags()
+    {
+        using var context = new SessionStoreTestContext();
+        RecordingAdmin admin = CreateAdmin(context, out _, out _, out _);
+        await SeedCompleteAsync(context);
+        // A keep that reached the record store but whose library refresh failed.
+        await using (RecordStoreDbContext db = context.RecordStore.Contexts.CreateDbContext())
+        {
+            await db.Sessions.Where(row => row.Id == context.Session.Id)
+                .ExecuteUpdateAsync(set => set.SetProperty(row => row.IsKept, true), Ct);
+        }
+
+        Assert.False(context.Library.Find(context.Session.Id)!.IsKept);
+        Assert.False(await ((IRecordingDeleter)admin).TryDeleteAsync(
+            context.Session.Id, Ct, summary => !summary.IsKept));
+        Assert.NotNull(context.Library.Find(context.Session.Id));
+        Assert.True(Directory.Exists(context.Directory));
+    }
+
+    [Fact]
     public async Task Keep_requires_an_authenticated_admin()
     {
         using var context = new SessionStoreTestContext();

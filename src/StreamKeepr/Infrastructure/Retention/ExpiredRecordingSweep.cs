@@ -26,6 +26,7 @@ public sealed class ExpiredRecordingSweep(
         {
             // StartAsync must return promptly; the wait for recovery and the first run happen here.
             await Task.Yield();
+            logger.LogDebug("The retention sweep is waiting for the library to load.");
             await library.WhenLoadedAsync(stoppingToken).ConfigureAwait(false);
 
             using var timer = new PeriodicTimer(Interval, clock);
@@ -89,8 +90,7 @@ public sealed class ExpiredRecordingSweep(
             }
         }
 
-        logger.Log(
-            expired.Length == 0 ? LogLevel.Debug : LogLevel.Information,
+        logger.LogInformation(
             "Retention sweep: {Deleted} deleted, {Skipped} skipped, {Failed} failed.",
             deleted, skipped, failed);
         return new SweepResult(deleted, skipped, failed);
