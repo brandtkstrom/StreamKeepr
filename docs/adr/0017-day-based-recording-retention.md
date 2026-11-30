@@ -16,6 +16,7 @@ ADR-0004 made retention automation a non-goal: recordings stayed until the admin
 - A **cleanup sweep** runs hourly, and once after startup recovery has rebuilt the library. It deletes expired sessions through the same delete path as the manual Delete (export lease, session lock, record before folder, resume position cleared, exports kept). It skips a session whose export lease is held and one whose delete fails, logs it, and retries on the next sweep. It deletes a session even if someone is watching it.
 - When an admin turns retention on or shortens it, Settings shows how many sessions would be deleted by the next sweep before the change is saved.
 - Home gets an **Expiring soon** row below Recent recordings: non-kept complete sessions whose expiry is within 24 hours (including expired ones not yet swept), soonest first, uncapped, shown only when retention is on and the row is not empty. Admins can Keep from it.
+- Library rows show the same countdown in their meta line while their session is inside the window, so a backlog can be managed from the drawer. A kept or open session shows none, because it has no expiry.
 - The period that applies to a session is looked up in one place. It is always the app-wide value today, including for sessions of removed channels.
 
 ## Considered options
