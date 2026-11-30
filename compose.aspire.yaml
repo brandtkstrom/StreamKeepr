@@ -1,0 +1,115 @@
+# Aspire dashboard for the Compose deployment. Layer it on compose.yaml, which still
+# builds the app image and owns every production setting:
+#
+#   docker compose -f compose.yaml -f compose.aspire.yaml up -d --build
+#
+# (Or set COMPOSE_FILE=compose.yaml:compose.aspire.yaml in .env.)
+#
+# Passing this file is the opt-in, so there is no Compose profile and the overlay
+# sets Telemetry__Enabled=true itself. Without the file nothing below runs.
+#
+#   stream-keepr ──OTLP/gRPC traces+metrics+logs (x-otlp-api-key)──▶ aspire-dashboard:18889
+#                                                                    UI ◀── browser token
+#
+# The dashboard is a viewer for recent telemetry, not a long-term store; the Grafana
+# overlay (compose.observability.yaml) is that. Passing both files without the combo
+# overlay (#368) sends the app's telemetry to whichever file comes last, and with
+# compose.observability.yaml last the app also sends the dashboard key to the collector.
+#
+# The UI binds to 127.0.0.1 unless ASPIRE_DASHBOARD_BIND says otherwise; the OTLP
+# ports (18889 gRPC, 18890 HTTP) are reachable only on the Compose network. Setup,
+# secrets and the reverse-proxy recipe are in observability/README.md ("Aspire
+# dashboard").
+
+services:
+  stream-keepr:
+    environment:
+      Telemetry__Enabled: "true"
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://aspire-dashboard:18889
+      OTEL_EXPORTER_OTLP_PROTOCOL: grpc
+    secrets:
+      # The app's key-per-file configuration (/run/secrets) turns this file into the
+      # OTEL_EXPORTER_OTLP_HEADERS setting, which the trace, metric and log exporters
+      # all read. Its content is "x-otlp-api-key=<key>", the same key as
+      # aspire_dashboard_otlp_api_key; a file keeps the key out of the environment and
+      # out of `docker compose config`.
+      - source: aspire_dashboard_otlp_headers
+        target: OTEL_EXPORTER_OTLP_HEADERS
+    depends_on:
+      # Start order only: the app runs without the dashboard (exports time out after
+      # 3 s and are dropped), so a missing dashboard never blocks it.
+      aspire-dashboard:
+        condition: service_started
+        required: false
+
+  aspire-dashboard:
+    image: mcr.microsoft.com/aspire/dashboard:17.0.0
+    restart: unless-stopped
+    # From docker stats on an idle dashboard plus headroom; see observability/README.md.
+    mem_limit: 384m
+    ports:
+      # The UI only. Keep the default loopback bind when the reverse proxy runs on this
+      # host; set ASPIRE_DASHBOARD_BIND to a LAN address only for a proxy elsewhere.
+      - "${ASPIRE_DASHBOARD_BIND:-127.0.0.1}:${ASPIRE_DASHBOARD_PORT:-18888}:18888"
+    environment:
+      # Since 17.0 every dashboard, standalone included, sends Microsoft usage
+      # telemetry unless opted out. Application telemetry is never forwarded.
+      ASPIRE_DASHBOARD_TELEMETRY_OPTOUT: "true"
+      # The telemetry HTTP API (/api/telemetry/*) is for `aspire otel` and MCP agents.
+      # Nothing here uses it, and the docs disagree on its default, so turn it off.
+      ASPIRE_DASHBOARD_API_DISABLED: "true"
+      # Login: a fixed browser token, read from the secret below so it survives
+      # restarts and stays out of the environment.
+      Dashboard__Frontend__AuthMode: BrowserToken
+      # The startup banner prints the login URL with the token in it, so keep this
+      # category at Warning to keep the token out of the container log. It also hides
+      # the "listening on" lines; the ports are fixed below.
+      Logging__LogLevel__Aspire.Dashboard.DashboardWebApplication: Warning
+      # Telemetry intake: every OTLP request must carry x-otlp-api-key.
+      Dashboard__Otlp__AuthMode: ApiKey
+      # Key-per-file configuration: each file in /run/secrets is a setting named after
+      # the file, "__" for ":". Only this service's two secrets are mounted there.
+      ASPIRE_DASHBOARD_FILE_CONFIG_DIRECTORY: /run/secrets
+      # Behind an HTTPS reverse proxy on its own hostname: trust X-Forwarded-Proto and
+      # -Host so sign-in cookies and links use the public scheme and host, and set
+      # ASPIRE_DASHBOARD_PUBLIC_URL to that address (for example
+      # https://aspire.home.example). The default is the direct loopback address.
+      # Both switches are needed. The dashboard's own one adds X-Forwarded-Host but
+      # runs after authentication, which then looks for the plain-HTTP cookie and
+      # sends a signed-in browser back to the login page; ASP.NET Core's applies
+      # X-Forwarded-Proto ahead of authentication. Both trust any sender, which the
+      # loopback bind limits to processes on this host.
+      ASPIRE_DASHBOARD_FORWARDEDHEADERS_ENABLED: "true"
+      ASPNETCORE_FORWARDEDHEADERS_ENABLED: "true"
+      Dashboard__Frontend__PublicUrl: ${ASPIRE_DASHBOARD_PUBLIC_URL:-http://localhost:${ASPIRE_DASHBOARD_PORT:-18888}}
+      # Resume: one SQLite database reused across restarts, on the dashboard's own
+      # volume. It never shrinks; watch the volume's disk use.
+      ASPIRE_DASHBOARD_PERSISTENCE_MODE: Resume
+      ASPIRE_DASHBOARD_DATA_DIRECTORY: /home/app/dashboard-data
+      ASPIRE_DASHBOARD_APPLICATION_NAME: StreamKeepr
+    secrets:
+      - source: aspire_dashboard_browser_token
+        target: Dashboard__Frontend__BrowserToken
+      - source: aspire_dashboard_otlp_api_key
+        target: Dashboard__Otlp__PrimaryApiKey
+    volumes:
+      # /home/app is owned by the image's user (1654), and a fresh named volume takes
+      # that ownership, so no init container is needed. Separate from the app's data.
+      - aspire-dashboard-data:/home/app
+
+volumes:
+  aspire-dashboard-data:
+
+secrets:
+  # Bind mounts on Linux. The dashboard and the app both run as UID 1654, so chown
+  # these files to 1654:1654 and keep mode 400 or 600, like the Twitch secrets.
+  aspire_dashboard_browser_token:
+    file: ${STREAMKEEP_SECRETS_DIR:-./secrets}/aspire_dashboard_browser_token.txt
+  # The OTLP API key, alone on one line: the source of truth. The collector fan-out
+  # overlay (#368) reuses it.
+  aspire_dashboard_otlp_api_key:
+    file: ${STREAMKEEP_SECRETS_DIR:-./secrets}/aspire_dashboard_otlp_api_key.txt
+  # Derived from aspire_dashboard_otlp_api_key: "x-otlp-api-key=<that key>", the form
+  # the app sends. Rewrite it whenever the key changes (observability/README.md, step 1).
+  aspire_dashboard_otlp_headers:
+    file: ${STREAMKEEP_SECRETS_DIR:-./secrets}/aspire_dashboard_otlp_headers.txt

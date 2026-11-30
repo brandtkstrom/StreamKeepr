@@ -1,0 +1,43 @@
+# Fan-out to the Aspire dashboard, for compose.aspire-observability.yaml only. The
+# collector loads otel-collector.yaml first and this file second, and merges them, so
+# the base config never names the dashboard and runs unchanged without it.
+#
+# The merge replaces lists rather than appending to them, so each pipeline below
+# restates the base file's exporters before adding the dashboard. Keep those lists in
+# step with otel-collector.yaml; scripts/compose-smoke.sh fails when a base exporter
+# goes missing here.
+
+extensions:
+  # Sends the dashboard's OTLP API key as the x-otlp-api-key header, read from the
+  # aspire_dashboard_otlp_api_key secret (the bare key, its source of truth), so the
+  # key never sits in a tracked file. ${file:...} would keep the file's trailing
+  # newline, which breaks the header; this extension sends the key without it.
+  bearertokenauth/aspire:
+    header: x-otlp-api-key
+    scheme: ""
+    filename: /run/secrets/aspire_dashboard_otlp_api_key
+
+exporters:
+  # The dashboard's OTLP/HTTP port, plain HTTP on the Compose network only. Not its
+  # gRPC port (18889): gRPC refuses to send an authenticator's header without TLS.
+  # While the dashboard is down this exporter queues, retries and then drops; the
+  # other exporters have their own queues, so Tempo, Prometheus and Loki keep receiving.
+  otlp_http/aspire:
+    endpoint: http://aspire-dashboard:18890
+    # The dashboard parses the body as raw protobuf and answers a gzipped one (the
+    # exporter's default) with 500, so send it uncompressed; it never leaves the host.
+    compression: none
+    auth:
+      authenticator: bearertokenauth/aspire
+
+service:
+  extensions: [bearertokenauth/aspire]
+  pipelines:
+    traces:
+      exporters: [otlp_grpc/tempo, otlp_http/aspire]
+    metrics:
+      exporters: [otlp_http/prometheus, otlp_http/aspire]
+    metrics/health:
+      exporters: [otlp_http/prometheus, otlp_http/aspire]
+    logs:
+      exporters: [otlp_http/loki, otlp_http/aspire]
