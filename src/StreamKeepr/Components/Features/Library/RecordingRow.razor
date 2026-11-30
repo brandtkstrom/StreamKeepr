@@ -37,12 +37,27 @@
             <MudBlazor.MudHighlighter Text="@Recording.Title" HighlightedText="@Search" Class="sk-mark" />
         </MudBlazor.MudText>
         <span class="sk-row-meta">@Meta</span>
+        @if (Recording.IsKept)
+        {
+            <KeptBadge />
+        }
         @if (Status is StatusChipKind status)
         {
             <StatusChip Status="status" />
         }
     </span>
 </a>
+@* Keep sits left of Delete for signed-in admins, and works on an open session too. *@
+@if (CanKeep)
+{
+    <button type="button"
+            class="sk-row-keep"
+            aria-label="@($"{RecordingKeep.ActionLabel(Recording)} recording: {Recording.Title}")"
+            aria-pressed="@(Recording.IsKept ? "true" : "false")"
+            data-tip="@RecordingKeep.ActionLabel(Recording)"
+            data-row-keep
+            @onclick="() => OnToggleKeep.InvokeAsync(Recording)">@IslandIcon.Svg("PushPin")</button>
+}
 @* Disabled with aria-disabled, not disabled, so it stays focusable and its reason is read. *@
 <button type="button"
         class="sk-row-del"
@@ -74,6 +89,12 @@
     /// <summary>Why Delete is unavailable (live, exporting, signed out); null when it is.</summary>
     [Parameter] public string? DeleteBlockedReason { get; set; }
 
+    /// <summary>Signed-in admins get the Keep button; everyone else sees only the badge.</summary>
+    [Parameter] public bool CanKeep { get; set; }
+
+    /// <summary>Keeps or un-keeps this row's recording.</summary>
+    [Parameter] public EventCallback<RecordingView> OnToggleKeep { get; set; }
+
     /// <summary>Opens "Delete recording?" for this row.</summary>
     [Parameter] public EventCallback<RecordingView> OnDelete { get; set; }
 
@@ -83,6 +104,7 @@
     private bool _lastSelected;
     private string? _lastTimeZoneId;
     private string? _lastBlocked;
+    private bool _lastCanKeep;
 
     private string ReasonId => $"sk-del-reason-{Recording.Id}";
 
@@ -120,8 +142,10 @@
             _lastTimeZoneId != TimeZone.Id ||
             _lastSearch != Search ||
             _lastViewQuery != ViewQuery ||
-            _lastBlocked != DeleteBlockedReason;
+            _lastBlocked != DeleteBlockedReason ||
+            _lastCanKeep != CanKeep;
 
+        _lastCanKeep = CanKeep;
         _lastBlocked = DeleteBlockedReason;
         _lastRecording = Recording;
         _lastSearch = Search;

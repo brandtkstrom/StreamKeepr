@@ -1,0 +1,257 @@
+using Bunit;
+using Bunit.TestDoubles;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Time.Testing;
+using StreamKeepr.Components.Features.Details;
+using StreamKeepr.Components.Features.Home;
+using StreamKeepr.Components.Features.Library;
+using StreamKeepr.Components.Features.Player;
+using StreamKeepr.Components.Primitives;
+using StreamKeepr.Infrastructure.Storage;
+using StreamKeepr.Ui;
+
+namespace StreamKeepr.Tests.Ui;
+
+public sealed class RecordingKeepTests
+{
+    private static readonly DateTimeOffset Now = new(2026, 11, 11, 12, 0, 0, TimeSpan.Zero);
+
+    [Fact]
+    public async Task A_signed_out_viewer_sees_no_keep_action_in_the_menu()
+    {
+        await using BunitContext context = CreateContext(out _, signedIn: false);
+        context.Render<MudBlazor.MudDialogProvider>();
+        var popovers = context.Render<MudBlazor.MudPopoverProvider>();
+        var cut = RenderDetails(context, Recording());
+
+        MoreActions.Item(context, cut, "data-delete", popovers);
+
+        Assert.Empty(popovers.FindAll("[data-keep]"));
+    }
+
+    [Fact]
+    public async Task An_admin_keeps_a_recording_from_the_menu()
+    {
+        await using BunitContext context = CreateContext(out TestRecordingAdmin admin, signedIn: true);
+        context.Render<MudBlazor.MudDialogProvider>();
+        var cut = RenderDetails(context, Recording());
+
+        var item = MoreActions.Item(context, cut, "data-keep");
+        Assert.Contains("Keep", item.TextContent);
+        Assert.DoesNotContain("Don't keep", item.TextContent);
+        item.Click();
+
+        var (id, kept, user) = Assert.Single(admin.Keeps);
+        Assert.Equal("r1", id);
+        Assert.True(kept);
+        Assert.True(user.Identity!.IsAuthenticated);
+    }
+
+    [Fact]
+    public async Task An_admin_un_keeps_a_kept_recording_and_everyone_sees_the_badge_but_no_expiry()
+    {
+        await using BunitContext context = CreateContext(out TestRecordingAdmin admin, signedIn: true);
+        context.Render<MudBlazor.MudDialogProvider>();
+        var cut = RenderDetails(context, Recording() with { IsKept = true });
+
+        Assert.Equal("Kept", cut.Find("[data-kept-badge]").TextContent.Trim());
+        Assert.Empty(cut.FindAll("[data-details-expiry]"));
+        var item = MoreActions.Item(context, cut, "data-keep");
+        Assert.Contains("Don't keep", item.TextContent);
+        item.Click();
+
+        Assert.False(Assert.Single(admin.Keeps).Kept);
+    }
+
+    [Fact]
+    public async Task A_signed_out_viewer_sees_the_kept_badge()
+    {
+        await using BunitContext context = CreateContext(out _, signedIn: false);
+
+        var cut = RenderDetails(context, Recording() with { IsKept = true });
+
+        Assert.Equal("Kept", cut.Find("[data-kept-badge]").TextContent.Trim());
+    }
+
+    [Fact]
+    public async Task An_unkept_recording_shows_no_badge()
+    {
+        await using BunitContext context = CreateContext(out _, signedIn: true);
+
+        Assert.Empty(RenderDetails(context, Recording()).FindAll("[data-kept-badge]"));
+    }
+
+    [Fact]
+    public async Task Keep_is_offered_on_an_open_session_where_delete_is_not()
+    {
+        await using BunitContext context = CreateContext(out TestRecordingAdmin admin, signedIn: true);
+        context.Render<MudBlazor.MudDialogProvider>();
+        var popovers = context.Render<MudBlazor.MudPopoverProvider>();
+        var cut = RenderDetails(context, Recording(RecordingState.Recording));
+
+        Assert.Equal("true", MoreActions.Item(context, cut, "data-delete", popovers).GetAttribute("aria-disabled"));
+        var keep = MoreActions.Item(context, cut, "data-keep", popovers);
+        Assert.Equal("false", keep.GetAttribute("aria-disabled"));
+        keep.Click();
+
+        Assert.True(Assert.Single(admin.Keeps).Kept);
+    }
+
+    [Fact]
+    public async Task A_failed_keep_says_so_and_a_session_that_ended_asks_to_reconnect()
+    {
+        await using BunitContext context = CreateContext(
+            out TestRecordingAdmin admin, out MudBlazor.ISnackbar snackbars, signedIn: true);
+        context.Render<MudBlazor.MudDialogProvider>();
+        var cut = RenderDetails(context, Recording());
+        admin.KeepFailure = new UnauthorizedAccessException();
+
+        MoreActions.Item(context, cut, "data-keep").Click();
+
+        Assert.Contains("Reconnect", snackbars.CurrentMessage());
+    }
+
+    [Fact]
+    public async Task Deleting_a_kept_recording_says_it_is_kept_and_deletion_stays_possible()
+    {
+        await using BunitContext context = CreateContext(out _, signedIn: true);
+        var dialogs = context.Render<MudBlazor.MudDialogProvider>();
+        var cut = RenderDetails(context, Recording() with { IsKept = true });
+
+        MoreActions.Item(context, cut, "data-delete").Click();
+
+        dialogs.WaitForAssertion(() => Assert.True(dialogs.HasOpenDialog("Delete recording?")));
+        Assert.Equal(
+            "This recording is kept; deleting it still removes it permanently.",
+            dialogs.Find("[data-delete-kept]").TextContent.Trim());
+        Assert.Null(dialogs.Find("[data-delete-confirm]").GetAttribute("disabled"));
+    }
+
+    [Fact]
+    public async Task The_delete_dialog_for_an_unkept_recording_has_no_kept_note()
+    {
+        await using BunitContext context = CreateContext(out _, signedIn: true);
+        var dialogs = context.Render<MudBlazor.MudDialogProvider>();
+        var cut = RenderDetails(context, Recording());
+
+        MoreActions.Item(context, cut, "data-delete").Click();
+
+        dialogs.WaitForAssertion(() => Assert.True(dialogs.HasOpenDialog("Delete recording?")));
+        Assert.Empty(dialogs.FindAll("[data-delete-kept]"));
+    }
+
+    [Fact]
+    public async Task A_row_shows_the_badge_to_everyone_and_the_keep_button_only_when_allowed()
+    {
+        await using BunitContext context = CreateContext(out _, signedIn: false);
+        RecordingView kept = Recording() with { IsKept = true };
+
+        var viewer = RenderRow(context, kept, canKeep: false);
+        var admin = RenderRow(context, kept, canKeep: true);
+        var unkept = RenderRow(context, Recording(), canKeep: true);
+
+        Assert.Equal("Kept", viewer.Find("[data-kept-badge]").TextContent.Trim());
+        Assert.Empty(viewer.FindAll("[data-row-keep]"));
+        Assert.Equal("Don't keep recording: Title", admin.Find("[data-row-keep]").GetAttribute("aria-label"));
+        Assert.Equal("true", admin.Find("[data-row-keep]").GetAttribute("aria-pressed"));
+        Assert.Equal("Keep recording: Title", unkept.Find("[data-row-keep]").GetAttribute("aria-label"));
+        Assert.Equal("false", unkept.Find("[data-row-keep]").GetAttribute("aria-pressed"));
+        Assert.Empty(unkept.FindAll("[data-kept-badge]"));
+    }
+
+    [Fact]
+    public async Task A_row_keep_button_asks_the_host_to_toggle_and_stays_available_on_an_open_session()
+    {
+        await using BunitContext context = CreateContext(out _, signedIn: true);
+        var toggled = new List<RecordingView>();
+        RecordingView open = Recording(RecordingState.Recording);
+
+        var cut = context.Render<RecordingRow>(parameters => parameters
+            .Add(row => row.Recording, open)
+            .Add(row => row.CanKeep, true)
+            .Add(row => row.DeleteBlockedReason, RecordingDelete.WhileLive)
+            .Add(row => row.OnToggleKeep, view => toggled.Add(view)));
+        cut.Find("[data-row-keep]").Click();
+
+        Assert.Same(open, Assert.Single(toggled));
+    }
+
+    [Fact]
+    public async Task A_card_shows_the_kept_badge()
+    {
+        await using BunitContext context = CreateContext(out _, signedIn: false);
+
+        var kept = context.Render<RecordingCard>(parameters => parameters
+            .Add(card => card.Recording, Recording() with { IsKept = true })
+            .Add(card => card.StreamerName, "Ann")
+            .Add(card => card.Now, Now));
+        var plain = context.Render<RecordingCard>(parameters => parameters
+            .Add(card => card.Recording, Recording())
+            .Add(card => card.StreamerName, "Ann")
+            .Add(card => card.Now, Now));
+
+        Assert.Equal("Kept", kept.Find("[data-kept-badge]").TextContent.Trim());
+        Assert.Contains("kept", kept.Find("a").TextContent);
+        Assert.Empty(plain.FindAll("[data-kept-badge]"));
+    }
+
+    private static BunitContext CreateContext(out TestRecordingAdmin admin, bool signedIn) =>
+        CreateContext(out admin, out _, signedIn);
+
+    private static BunitContext CreateContext(
+        out TestRecordingAdmin admin,
+        out MudBlazor.ISnackbar snackbars,
+        bool signedIn)
+    {
+        var context = new BunitContext();
+        context.Services.AddStreamKeeprMudServices();
+        context.JSInterop.Mode = JSRuntimeMode.Loose;
+        context.Services.AddLogging();
+        context.Services.AddSingleton<IClientStateStore>(new TestClientStateStore());
+        context.Services.AddSingleton<TimeProvider>(new FakeTimeProvider(Now));
+        context.Services.AddScoped<ViewerClock>();
+        context.Services.AddScoped<UiPreferences>();
+        context.Services.AddScoped<ViewerPanelState>();
+        context.Services.AddScoped<StreamKeepr.Components.Features.Player.PlayerBridge>();
+        context.Services.AddSingleton<IExportService>(new TestExportService());
+        admin = new TestRecordingAdmin();
+        context.Services.AddSingleton<IRecordingAdmin>(admin);
+        context.Services.AddSingleton<IChannelsView>(new TestChannelsView());
+        BunitAuthorizationContext auth = context.AddAuthorization();
+        if (signedIn)
+            auth.SetAuthorized("mock_admin");
+        else
+            auth.SetNotAuthorized();
+        snackbars = context.Services.GetRequiredService<MudBlazor.ISnackbar>();
+        return context;
+    }
+
+    private static IRenderedComponent<RecordingDetails> RenderDetails(
+        BunitContext context, RecordingView recording) =>
+        context.Render<RecordingDetails>(parameters =>
+            parameters.Add(component => component.Recording, recording));
+
+    private static IRenderedComponent<RecordingRow> RenderRow(
+        BunitContext context, RecordingView recording, bool canKeep) =>
+        context.Render<RecordingRow>(parameters => parameters
+            .Add(row => row.Recording, recording)
+            .Add(row => row.CanKeep, canKeep));
+
+    private static RecordingView Recording(RecordingState state = RecordingState.Saved) =>
+        new(
+            "r1",
+            "ann",
+            "Title",
+            "Food",
+            new DateTimeOffset(2026, 11, 11, 12, 0, 0, TimeSpan.Zero),
+            new DateTimeOffset(2026, 11, 11, 14, 0, 0, TimeSpan.Zero),
+            8047,
+            state,
+            SegmentCount: 1342,
+            PartCount: 1,
+            SizeBytes: 10_522_669_875,
+            ThumbnailUrl: null,
+            PlaylistUrl: "/media/ann/r1/index.m3u8",
+            ResumeSec: null,
+            Chapters: []);
+}

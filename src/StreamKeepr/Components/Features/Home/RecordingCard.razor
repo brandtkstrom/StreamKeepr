@@ -43,8 +43,12 @@
         <span class="sk-card-text">
             <MudBlazor.MudText Typo="@(Size == RecordingCardSize.Large ? MudBlazor.Typo.subtitle1 : MudBlazor.Typo.subtitle2)"
                                HtmlTag="span"
-                               Class="sk-card-title">@Recording.Title<span class="sk-visually-hidden">, @StreamerName, @StateWord</span></MudBlazor.MudText>
+                               Class="sk-card-title">@Recording.Title<span class="sk-visually-hidden">, @StreamerName, @StateWord@(Recording.IsKept ? ", kept" : "")</span></MudBlazor.MudText>
             <span class="sk-card-meta" id="@MetaId" aria-hidden="true" data-card-meta>@Meta</span>
+            @if (Recording.IsKept)
+            {
+                <span class="sk-card-state" aria-hidden="true"><KeptBadge /></span>
+            }
             @if (Recording.State == RecordingState.Partial)
             {
                 <span class="sk-card-state" aria-hidden="true" data-meta-state><StatusChip Status="StatusChipKind.Partial" /></span>
@@ -62,6 +66,9 @@
     [Parameter] public string? AvatarUrl { get; set; }
 
     [Parameter] public RecordingCardSize Size { get; set; }
+
+    /// <summary>The Expiring soon row: the meta line counts down to the expiry instead of dating the recording.</summary>
+    [Parameter] public bool ShowExpiry { get; set; }
 
     [Parameter] public TimeZoneInfo TimeZone { get; set; } = TimeZoneInfo.Utc;
 
@@ -104,6 +111,9 @@
                     ? $"{StreamerName} · {category} · Started {time}"
                     : $"{StreamerName} · Started {time}";
             }
+
+            if (ShowExpiry && Recording.ExpiresAt is { } expiresAt)
+                return $"{StreamerName} · {ExpiringSoon.Countdown(expiresAt, Now)}";
 
             return $"{StreamerName} · {Format.DayHeader(Recording.StartedAt, Now, TimeZone)}, {time}";
         }

@@ -291,6 +291,17 @@ body[data-sk-reconnect="show"] .sk-drawer-note.mud-alert, body[data-sk-reconnect
 .sk-rec-col-head .meta { color: var(--text-secondary); }
 .sk-rec-col-body { flex: 1; min-height: 0; overflow-y: auto; padding: 0 var(--space-2) var(--space-4); scrollbar-width: thin; scrollbar-color: var(--lines-default) transparent; }
 
+/* Keep on an Expiring soon card: over the thumbnail's top-left corner, beside the card link. */
+.sk-card-item { position: relative; }
+.sk-card-keep {
+  position: absolute; top: var(--space-1); left: var(--space-1); z-index: 1; display: inline-flex; align-items: center; gap: var(--space-1);
+  height: 28px; padding: 0 var(--space-2); border: 0; border-radius: var(--radius-full);
+  background: var(--player-scrim); color: var(--player-text); font: var(--text-caption); cursor: pointer;
+}
+.sk-card-keep svg[data-icon] { width: 16px; height: 16px; fill: currentColor; }
+.sk-card-keep:hover { background: color-mix(in srgb, var(--primary) 70%, var(--player-scrim)); }
+.sk-card-keep:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+
 /* A recording row: the link, and its Delete button at the top right. The link reserves the
    button's width, so titles never run under it. */
 .sk-row-item { position: relative; margin-bottom: 2px; content-visibility: auto; contain-intrinsic-size: auto 80px; }
@@ -323,6 +334,22 @@ body[data-sk-reconnect="show"] .sk-drawer-note.mud-alert, body[data-sk-reconnect
   opacity: 0; transition: opacity 120ms;
 }
 .sk-row-del:is(:hover, :focus-visible)::after { opacity: 1; }
+.sk-row-item:has(.sk-row-keep) .sk-row { padding-right: 76px; } /* room for Keep and Delete */
+/* Keep sits left of Delete. Pressed (kept) it stays visible in the primary colour. */
+.sk-row-keep {
+  position: absolute; top: var(--space-1); right: calc(var(--space-1) + 32px); display: grid; place-items: center; width: 32px; height: 32px; padding: 0;
+  border: 0; border-radius: var(--radius-full); background: transparent; color: var(--action-default); cursor: pointer;
+}
+.sk-row-keep svg[data-icon] { width: 20px; height: 20px; fill: currentColor; }
+.sk-row-keep[aria-pressed="true"] { color: var(--primary); }
+.sk-row-keep:hover { background: color-mix(in srgb, var(--primary) 12%, transparent); }
+.sk-row-keep:focus-visible { outline: 2px solid var(--primary); outline-offset: -2px; }
+.sk-row-keep::after {
+  content: attr(data-tip); position: absolute; z-index: 2; right: 0; top: calc(100% + 4px); padding: 4px 8px; border-radius: var(--radius-sm);
+  background: var(--tooltip-background); color: var(--tooltip-text); font: var(--text-caption); white-space: nowrap; pointer-events: none;
+  opacity: 0; transition: opacity 120ms;
+}
+.sk-row-keep:is(:hover, :focus-visible)::after { opacity: 1; }
 .sk-row-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; padding-top: 1px; }
 .sk-row-title { font: var(--text-subtitle2); letter-spacing: var(--text-subtitle2-letter-spacing); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 /* One meta line for drawer rows and Home cards. */
@@ -861,6 +888,16 @@ mark.sk-mark { background: var(--highlight); color: var(--highlight-contrast-tex
 .sk-chat-badges > svg[data-icon] { flex: none; width: 20px; height: 20px; color: var(--action-default); }
 .sk-chat-badges-input { flex: none; inline-size: 18px; block-size: 18px; margin: 0; accent-color: var(--primary); cursor: pointer; }
 .sk-chat-emotes { margin-top: var(--space-4); }
+/* Recordings settings: the retention days field sits on the same 40px row rhythm as the chat toggles. */
+.sk-retention { display: flex; flex-direction: column; align-items: flex-start; gap: var(--space-2); max-width: 420px; }
+.sk-retention-days { display: flex; align-items: center; gap: var(--space-3); min-height: 40px; color: var(--text-primary); font: var(--text-label); letter-spacing: var(--text-label-letter-spacing); }
+.sk-retention-days-input {
+  inline-size: 88px; block-size: 40px; padding: 0 var(--space-3); border: 1px solid var(--lines-default); border-radius: var(--radius-md);
+  background: var(--surface-raised); color: var(--text-primary); font: var(--text-body2); font-variant-numeric: tabular-nums;
+}
+.sk-retention-days-input:focus-visible { outline: 2px solid var(--primary); outline-offset: 1px; }
+.sk-retention-days-input[aria-invalid="true"] { border-color: var(--error); }
+.sk-retention-value { margin: 0; color: var(--text-primary); font: var(--text-body2); }
 .sk-chat-emotes-label { margin: 0; color: var(--text-secondary); font: var(--text-label); letter-spacing: var(--text-label-letter-spacing); }
 .sk-chat-emote { margin-top: 0; }
 .sk-chat-badges-input:disabled, .sk-chat-badges:has(.sk-chat-badges-input:disabled) { cursor: not-allowed; }

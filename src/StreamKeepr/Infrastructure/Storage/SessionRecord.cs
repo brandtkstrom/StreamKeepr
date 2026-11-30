@@ -28,4 +28,5 @@ public sealed record SessionRecord(
     int? PartCount = null,
     int? SegmentCount = null,
     bool HasThumbnail = false,
-    bool HasChatSession = false);
+    bool HasChatSession = false,
+    bool IsKept = false);

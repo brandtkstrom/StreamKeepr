@@ -18,7 +18,8 @@ public sealed record RecordingSummary(
     int SegmentCount,
     bool HasThumbnail,
     IReadOnlyList<Chapter> Chapters,
-    bool HasChat = false)
+    bool HasChat = false,
+    bool IsKept = false)
 {
     public string PlaylistUrl => $"/media/{Channel}/{Id}/index.m3u8";
 

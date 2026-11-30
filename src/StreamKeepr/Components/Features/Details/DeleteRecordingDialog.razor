@@ -25,10 +25,17 @@
                         data-delete-banner>
         <b>@Recording?.Title — @Recording?.StreamerLogin</b><br />
         @(_error ?? "The files and watch progress are removed permanently.")
+        @if (Recording?.IsKept == true)
+        {
+            @* Keeping never blocks Delete (ADR-0017); the dialog only says so. *@
+            <br /><span data-delete-kept>@KeptNote</span>
+        }
     </MudBlazor.MudAlert>
 </ConfirmDialog>
 
 @code {
+    public const string KeptNote = "This recording is kept; deleting it still removes it permanently.";
+
     public const string SessionEnded = "Your Twitch session ended. Reconnect to delete recordings.";
 
     private bool _deleting;

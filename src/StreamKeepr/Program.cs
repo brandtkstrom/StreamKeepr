@@ -249,7 +249,11 @@ try
     builder.Services.AddSingleton<EmoteCatalogService>();
     builder.Services.AddSingleton<BadgeCatalogService>();
     builder.Services.AddSingleton<IExportLeaseRegistry, ExportLeaseRegistry>();
-    builder.Services.AddSingleton<IRecordingAdmin, RecordingAdmin>();
+    // One RecordingAdmin serves the authorized admin actions and, as IRecordingDeleter, the
+    // retention sweep's unauthenticated delete core. Only the sweep injects IRecordingDeleter.
+    builder.Services.AddSingleton<RecordingAdmin>();
+    builder.Services.AddSingleton<IRecordingAdmin>(services => services.GetRequiredService<RecordingAdmin>());
+    builder.Services.AddSingleton<IRecordingDeleter>(services => services.GetRequiredService<RecordingAdmin>());
     builder.Services.AddSingleton<ExportService>();
     builder.Services.AddSingleton<IExportService>(services => services.GetRequiredService<ExportService>());
     builder.Services.AddSingleton<IProgressStore>(services => services.GetRequiredService<ProgressStore>());
@@ -340,6 +344,7 @@ try
     builder.Services.AddHostedService(services => services.GetRequiredService<EmoteProviderSettingsStore>());
     // Seeds the retention period once, then loads it.
     builder.Services.AddHostedService(services => services.GetRequiredService<RetentionStore>());
+    builder.Services.AddHostedService<ExpiredRecordingSweep>();
     // One FFmpeg export at a time, independent of any circuit.
     builder.Services.AddHostedService(services => services.GetRequiredService<ExportService>());
 

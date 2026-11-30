@@ -44,6 +44,8 @@
                           ViewQuery="@ViewQuery"
                           TimeZone="TimeZone"
                           DeleteBlockedReason="@DeleteBlockedReason(recording)"
+                          CanKeep="CanKeep"
+                          OnToggleKeep="OnToggleKeep"
                           OnDelete="OnDelete" />
         }
     </div>
@@ -70,6 +72,10 @@
     [Parameter] public Func<RecordingView, string?> DeleteBlockedReason { get; set; } = _ => null;
 
     [Parameter] public EventCallback<RecordingView> OnDelete { get; set; }
+
+    [Parameter] public bool CanKeep { get; set; }
+
+    [Parameter] public EventCallback<RecordingView> OnToggleKeep { get; set; }
 
     [Parameter] public EventCallback OnClose { get; set; }
 

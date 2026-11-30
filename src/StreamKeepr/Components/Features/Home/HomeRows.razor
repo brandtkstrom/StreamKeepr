@@ -1,13 +1,18 @@
+@using StreamKeepr.Infrastructure.Storage
 @implements IAsyncDisposable
 @inject ILibraryView Library
 @inject ViewerClock Clock
 @inject NavigationManager Navigation
 @inject IJSRuntime JS
 @inject ILogger<HomeRows> Logger
+@inject IRecordingAdmin Admin
+@inject MudBlazor.ISnackbar Snackbars
+@inject TimeProvider TimeSource
 
 @* Home at "/" with no recording open (design system: Home): every open session in the first row,
    the 20 newest complete sessions in the second, both newest first. The rows are the library's
-   Recording and Saved filters, so a session moves rows on the Changed that completes it. *@
+   Recording and Saved filters, so a session moves rows on the Changed that completes it. A third
+   row, Expiring soon, appears only while some session expires within a day (ADR-0017). *@
 @if (!Library.IsLoaded || _open.Count > 0 || _recent.Count > 0)
 {
     <div class="sk-home" data-home-rows>
@@ -81,6 +86,35 @@
                 </ul>
             }
         </section>
+
+        @if (_expiring.Count > 0)
+        {
+            <section class="sk-shelf" aria-labelledby="@ExpiringHeadingId" data-expiring-row>
+                <div class="sk-shelf-head">
+                    <MudBlazor.MudIcon Icon="@MudBlazor.Icons.Material.Rounded.HourglassBottom" Class="sk-shelf-icon" aria-hidden="true" />
+                    <MudBlazor.MudText Typo="MudBlazor.Typo.h6" HtmlTag="h2" id="@ExpiringHeadingId">Expiring soon</MudBlazor.MudText>
+                    <MudBlazor.MudText Typo="MudBlazor.Typo.caption" HtmlTag="span" Class="sk-shelf-caption">Soonest first</MudBlazor.MudText>
+                </div>
+                <ul class="sk-shelf-row" aria-labelledby="@ExpiringHeadingId">
+                    @foreach (RecordingView recording in _expiring)
+                    {
+                        <li @key="recording.Id" class="sk-card-item">
+                            @Card(recording, RecordingCardSize.Default, showExpiry: true)
+                            @if (_signedIn)
+                            {
+                                @* Beside the card link, never inside it: Keep is its own control. The library's
+                                   change then drops the card from every open circuit. *@
+                                <button type="button"
+                                        class="sk-card-keep"
+                                        aria-label="@($"Keep recording: {recording.Title}")"
+                                        data-card-keep
+                                        @onclick="() => KeepAsync(recording)">@IslandIcon.Svg("PushPin")<span>Keep</span></button>
+                            }
+                        </li>
+                    }
+                </ul>
+            </section>
+        }
     </div>
 }
 
@@ -92,18 +126,28 @@
 
     private const string NowHeadingId = "sk-now";
     private const string RecentHeadingId = "sk-recent";
+    private const string ExpiringHeadingId = "sk-expiring";
+
+    /// <summary>How often the row re-checks which sessions have come within the window.</summary>
+    private static readonly TimeSpan ExpiryCheckInterval = TimeSpan.FromMinutes(1);
 
     private static readonly LibraryQuery OpenSessions = new(State: "recording");
     private static readonly LibraryQuery CompleteSessions = new(State: "saved");
 
     private IReadOnlyList<RecordingView> _open = [];
     private IReadOnlyList<RecordingView> _recent = [];
+    private IReadOnlyList<RecordingView> _expiring = [];
+    private readonly CancellationTokenSource _stopping = new();
+    private Task<AuthenticationState>? _authState;
+    private bool _signedIn;
     private Dictionary<string, StreamerView> _streamers = new(StringComparer.Ordinal);
     private ElementReference _recentRow;
     private IJSObjectReference? _module;
 
     /// <summary>The shell, when Home renders inside it: it owns the drawer that "Show all" opens.</summary>
     [CascadingParameter] public AppShell? Shell { get; set; }
+
+    [CascadingParameter] private Task<AuthenticationState>? AuthenticationState { get; set; }
 
     protected override void OnInitialized()
     {
@@ -112,21 +156,76 @@
         Refresh();
     }
 
+    // Read the sign-in only when the state itself changes, as the drawer does.
+    protected override async Task OnParametersSetAsync()
+    {
+        if (ReferenceEquals(_authState, AuthenticationState))
+            return;
+
+        _authState = AuthenticationState;
+        _signedIn = AuthenticationState is not null
+            && (await AuthenticationState).User.Identity?.IsAuthenticated == true;
+    }
+
+    // Started once the circuit is interactive, so a prerender never leaves a timer behind.
+    protected override void OnAfterRender(bool firstRender)
+    {
+        if (firstRender)
+            _ = WatchExpiryAsync(_stopping.Token);
+    }
+
+    /// <summary>
+    /// Time alone moves a session across the 24-hour edge, with no library change to say so, and
+    /// moves every countdown. A tick re-derives the row from the same view.
+    /// </summary>
+    // Disposal cancels this mid-tick; the catches below treat that as expected, not as a failure.
+    private async Task WatchExpiryAsync(CancellationToken ct)
+    {
+        using var timer = new PeriodicTimer(ExpiryCheckInterval, TimeSource);
+        try
+        {
+            while (await timer.WaitForNextTickAsync(ct))
+            {
+                await InvokeAsync(() =>
+                {
+                    Refresh();
+                    StateHasChanged();
+                });
+            }
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            // The component is gone.
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested)
+        {
+            // A torn-down circuit or a failed refresh ends the periodic check; say so, since
+            // nothing awaits this loop. The library's own changes still refresh the row.
+            Logger.LogWarning(ex, "The Expiring soon row stopped checking for expiries.");
+        }
+    }
+
+    private Task KeepAsync(RecordingView recording) =>
+        RecordingKeep.ToggleAsync(Admin, _authState, recording, Snackbars, Logger);
+
     private void Refresh()
     {
         _open = Library.AllRecordings(OpenSessions);
-        _recent = [.. Library.AllRecordings(CompleteSessions).Take(RecentLimit)];
+        IReadOnlyList<RecordingView> complete = Library.AllRecordings(CompleteSessions);
+        _recent = [.. complete.Take(RecentLimit)];
+        _expiring = [.. ExpiringSoon.Within(complete, Clock.Now)];
         _streamers = Library.Streamers(new LibraryQuery())
             .ToDictionary(streamer => streamer.Login, StringComparer.Ordinal);
     }
 
-    private RenderFragment Card(RecordingView recording, RecordingCardSize size) => __builder =>
+    private RenderFragment Card(RecordingView recording, RecordingCardSize size, bool showExpiry = false) => __builder =>
     {
         StreamerView? streamer = _streamers.GetValueOrDefault(recording.StreamerLogin);
         <RecordingCard Recording="recording"
                        StreamerName="@(streamer?.DisplayName ?? recording.StreamerLogin)"
                        AvatarUrl="@streamer?.AvatarUrl"
                        Size="size"
+                       ShowExpiry="showExpiry"
                        TimeZone="@Clock.TimeZone"
                        Now="@Clock.Now" />
     };
@@ -168,6 +267,8 @@
 
     public async ValueTask DisposeAsync()
     {
+        _stopping.Cancel();
+        _stopping.Dispose();
         Library.Changed -= OnLibraryChanged;
         Clock.Changed -= OnClockChanged;
 

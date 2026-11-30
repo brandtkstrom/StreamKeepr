@@ -137,7 +137,7 @@ public sealed class RecordingDetailsLayoutTests
 
         cut.Find("button[aria-label='More actions']").Click();
 
-        popovers.WaitForAssertion(() => Assert.Equal(4, popovers.FindAll("[role='menuitem']").Count));
+        popovers.WaitForAssertion(() => Assert.Equal(5, popovers.FindAll("[role='menuitem']").Count));
         IElement export = MenuItem(popovers, "Export MP4");
         Assert.Equal("true", export.GetAttribute("aria-disabled"));
         Assert.Contains("Available when the recording finishes", export.TextContent);
@@ -159,7 +159,7 @@ public sealed class RecordingDetailsLayoutTests
 
         cut.Find("button[aria-label='More actions']").Click();
 
-        popovers.WaitForAssertion(() => Assert.Equal(3, popovers.FindAll("[role='menuitem']").Count));
+        popovers.WaitForAssertion(() => Assert.Equal(4, popovers.FindAll("[role='menuitem']").Count));
         MenuItem(popovers, "Delete recording").Click();
         dialogs.WaitForAssertion(() => Assert.True(dialogs.HasOpenDialog("Delete recording?")));
     }
@@ -236,16 +236,18 @@ public sealed class RecordingDetailsLayoutTests
 
         more.Click();
 
-        popovers.WaitForAssertion(() => Assert.Equal(4, popovers.FindAll("[role='menuitem']").Count));
+        popovers.WaitForAssertion(() => Assert.Equal(5, popovers.FindAll("[role='menuitem']").Count));
         IReadOnlyList<IElement> items = popovers.FindAll("[role='menuitem']");
         Assert.StartsWith("Copy playlist URL", items[0].TextContent.Trim(), StringComparison.Ordinal);
         Assert.StartsWith("Export MP4", items[1].TextContent.Trim(), StringComparison.Ordinal);
-        Assert.StartsWith("Stop recording", items[2].TextContent.Trim(), StringComparison.Ordinal);
-        Assert.StartsWith("Delete recording", items[3].TextContent.Trim(), StringComparison.Ordinal);
+        Assert.StartsWith("Keep", items[2].TextContent.Trim(), StringComparison.Ordinal);
+        Assert.StartsWith("Stop recording", items[3].TextContent.Trim(), StringComparison.Ordinal);
+        Assert.StartsWith("Delete recording", items[4].TextContent.Trim(), StringComparison.Ordinal);
         Assert.Equal("false", items[0].GetAttribute("aria-disabled"));
         Assert.Equal("true", items[1].GetAttribute("aria-disabled"));
         Assert.Contains("finishes", items[1].TextContent);
-        Assert.Equal("true", items[3].GetAttribute("aria-disabled"));
+        Assert.Equal("false", items[2].GetAttribute("aria-disabled"));
+        Assert.Equal("true", items[4].GetAttribute("aria-disabled"));
     }
 
     [Fact]

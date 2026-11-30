@@ -173,6 +173,112 @@ public sealed class HomeRowsTests
         Assert.Empty(cut.FindAll("[data-home-rows]"));
     }
 
+    [Fact]
+    public async Task Expiring_sessions_get_a_third_row_soonest_first_with_a_countdown_instead_of_the_date()
+    {
+        await using BunitContext context = HomePlayerTests.CreateContext(out _, out TestLibraryView view);
+        Seed(view,
+            Card("ann-fresh", "ann", RecordingState.Saved, hoursAgo: 5),
+            Expiring("ann-late", "ann", hoursUntil: 23),
+            Expiring("bob-soon", "bob", hoursUntil: 5),
+            Expiring("ann-over", "ann", hoursUntil: -2),
+            Expiring("ann-far", "ann", hoursUntil: 25));
+
+        IRenderedComponent<Home> cut = context.Render<Home>();
+
+        Assert.Equal(["ann-over", "bob-soon", "ann-late"], CardIds(cut, "Expiring soon"));
+        IReadOnlyList<string> headings = [.. cut.FindAll("h2").Select(heading => heading.TextContent.Trim())];
+        Assert.Equal(["Recording now", "Recent recordings", "Expiring soon"], headings);
+        string[] meta = [.. Cards(cut, "Expiring soon").Select(card => card.QuerySelector("[data-card-meta]")!.TextContent)];
+        Assert.Equal(
+            ["Ann A · Deleting soon", "Bob B · Expires in 5 h", "Ann A · Expires in 23 h"],
+            meta);
+        // The Recent row keeps the usual date meta.
+        Assert.DoesNotContain("Expires", Cards(cut, "Recent recordings")[0].QuerySelector("[data-card-meta]")!.TextContent);
+    }
+
+    [Fact]
+    public async Task With_nothing_expiring_there_is_no_row_and_no_heading()
+    {
+        await using BunitContext context = HomePlayerTests.CreateContext(out _, out TestLibraryView view);
+        Seed(view, Card("ann-saved", "ann", RecordingState.Saved, hoursAgo: 5));
+
+        IRenderedComponent<Home> cut = context.Render<Home>();
+
+        Assert.Null(Heading(cut, "Expiring soon"));
+        Assert.Empty(cut.FindAll("[data-expiring-row]"));
+    }
+
+    [Fact]
+    public async Task A_kept_or_open_session_never_joins_the_row()
+    {
+        await using BunitContext context = HomePlayerTests.CreateContext(out _, out TestLibraryView view);
+        Seed(view,
+            Expiring("ann-kept", "ann", hoursUntil: 3) with { ExpiresAt = null, IsKept = true },
+            Card("ann-live", "ann", RecordingState.Recording, hoursAgo: 40));
+
+        IRenderedComponent<Home> cut = context.Render<Home>();
+
+        Assert.Null(Heading(cut, "Expiring soon"));
+    }
+
+    [Fact]
+    public async Task A_viewer_gets_no_keep_button_and_an_admin_keeps_from_the_card()
+    {
+        await using BunitContext viewer = HomePlayerTests.CreateContext(out _, out TestLibraryView viewerView);
+        Seed(viewerView, Expiring("ann-soon", "ann", hoursUntil: 3));
+        Assert.Empty(viewer.Render<Home>().FindAll("[data-card-keep]"));
+
+        await using BunitContext admin = HomePlayerTests.CreateContext(
+            out _, out TestLibraryView adminView, signedIn: true);
+        var recordingAdmin = (TestRecordingAdmin)admin.Services
+            .GetRequiredService<StreamKeepr.Infrastructure.Storage.IRecordingAdmin>();
+        Seed(adminView, Expiring("ann-soon", "ann", hoursUntil: 3));
+        IRenderedComponent<Home> cut = admin.Render<Home>();
+
+        IElement keep = cut.Find("[data-card-keep]");
+        Assert.Equal("Keep recording: Recording", keep.GetAttribute("aria-label"));
+        // The button sits beside the card link, never inside it.
+        Assert.Null(keep.Closest("a"));
+        keep.Click();
+
+        var (id, kept, user) = Assert.Single(recordingAdmin.Keeps);
+        Assert.Equal("ann-soon", id);
+        Assert.True(kept);
+        Assert.True(user.Identity!.IsAuthenticated);
+    }
+
+    [Fact]
+    public async Task A_keep_made_elsewhere_removes_the_card_on_the_librarys_change()
+    {
+        await using BunitContext context = HomePlayerTests.CreateContext(out _, out TestLibraryView view);
+        Seed(view, Expiring("ann-soon", "ann", hoursUntil: 3), Expiring("bob-soon", "bob", hoursUntil: 4));
+        IRenderedComponent<Home> cut = context.Render<Home>();
+        Assert.Equal(["ann-soon", "bob-soon"], CardIds(cut, "Expiring soon"));
+
+        Seed(view, Expiring("ann-soon", "ann", hoursUntil: 3) with { ExpiresAt = null, IsKept = true },
+            Expiring("bob-soon", "bob", hoursUntil: 4));
+        view.RaiseChanged();
+
+        cut.WaitForAssertion(() => Assert.Equal(["bob-soon"], CardIds(cut, "Expiring soon")));
+    }
+
+    [Fact]
+    public async Task A_session_joins_the_row_as_its_expiry_crosses_the_24_hour_edge_and_the_countdown_follows()
+    {
+        await using BunitContext context = HomePlayerTests.CreateContext(out _, out TestLibraryView view);
+        var clock = (Microsoft.Extensions.Time.Testing.FakeTimeProvider)context.Services.GetRequiredService<TimeProvider>();
+        Seed(view, Expiring("ann-soon", "ann", hoursUntil: 24, minutes: 30));
+        IRenderedComponent<Home> cut = context.Render<Home>();
+        Assert.Null(Heading(cut, "Expiring soon"));
+
+        clock.Advance(TimeSpan.FromMinutes(31));
+
+        cut.WaitForAssertion(() => Assert.Equal(["ann-soon"], CardIds(cut, "Expiring soon")));
+        Assert.Equal("Ann A · Expires in 23 h",
+            Cards(cut, "Expiring soon")[0].QuerySelector("[data-card-meta]")!.TextContent);
+    }
+
     private static IElement? Heading(IRenderedComponent<Home> cut, string name) =>
         cut.FindAll("h2").SingleOrDefault(heading => heading.TextContent.Trim() == name);
 
@@ -197,6 +303,13 @@ public sealed class HomeRowsTests
         foreach (IGrouping<string, RecordingView> group in recordings.GroupBy(recording => recording.StreamerLogin))
             view.RecordingsByLogin[group.Key] = [.. group];
     }
+
+    private static RecordingView Expiring(string id, string login, int hoursUntil, int minutes = 0) =>
+        Card(id, login, RecordingState.Saved, hoursAgo: 60) with
+        {
+            EndedAt = Now.AddHours(-58),
+            ExpiresAt = Now.AddHours(hoursUntil).AddMinutes(minutes),
+        };
 
     private static RecordingView Card(string id, string login, RecordingState state, int hoursAgo) =>
         RecordingCardTests.Recording(id, state, startedAt: Now.AddHours(-hoursAgo), login: login);

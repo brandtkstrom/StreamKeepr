@@ -12,13 +12,40 @@ public interface IRecordingAdmin
 {
     /// <summary>Permanently deletes a complete recording and its folder.</summary>
     Task DeleteAsync(string recordingId, ClaimsPrincipal user, CancellationToken ct);
+
+    /// <summary>
+    /// Marks a session Kept (it never expires) or gives its expiry back. Any session can be
+    /// kept, open or complete. Keeping never blocks <see cref="DeleteAsync"/>.
+    /// </summary>
+    Task SetKeptAsync(string recordingId, bool kept, ClaimsPrincipal user, CancellationToken ct);
 }
 
 /// <summary>
-/// Deletes one complete session: checks authorization and the export lease, holds the session
-/// lock, re-reads the session record, then removes the library entry, the record with every
-/// row that cascades from it, the folder (best effort), and the cached watch progress. Export
-/// files live outside the session folder and are kept.
+/// The delete itself, with no authorization check: for callers that act without a user, such as
+/// the retention sweep. A caller that acts for a user goes through <see cref="IRecordingAdmin"/>.
+/// </summary>
+public interface IRecordingDeleter
+{
+    /// <summary>
+    /// Permanently deletes a complete recording and its folder. Returns false, deleting nothing,
+    /// while an export or another delete holds the recording, or when <paramref name="stillEligible"/>
+    /// says no; a later attempt can succeed. <paramref name="stillEligible"/> sees the library's
+    /// entry, with the kept flag taken from the stored record, once the session lock is held, so a
+    /// change made by another admin action (such as Keep) after the caller chose the recording
+    /// is honoured even if the library has not caught up.
+    /// </summary>
+    /// <exception cref="KeyNotFoundException">The recording is not in the library, or was already deleted.</exception>
+    /// <exception cref="InvalidOperationException">The recording is still being captured or cannot be resolved.</exception>
+    Task<bool> TryDeleteAsync(
+        string recordingId, CancellationToken ct, Func<RecordingSummary, bool>? stillEligible = null);
+}
+
+/// <summary>
+/// Administers one session. A user's delete authorizes, then runs the shared delete core
+/// (<see cref="IRecordingDeleter"/>): it checks the export lease, holds the session lock,
+/// re-reads the session record, then removes the library entry, the record with every row that
+/// cascades from it, the folder (best effort), and the cached watch progress. Export files live
+/// outside the session folder and are kept.
 /// </summary>
 public sealed class RecordingAdmin(
     RecordingLibrary library,
@@ -27,35 +54,40 @@ public sealed class RecordingAdmin(
     IExportLeaseRegistry leases,
     IStorageMonitor storage,
     IOptions<StorageOptions> storageOptions,
-    ILogger<RecordingAdmin> logger) : IRecordingAdmin
+    ILogger<RecordingAdmin> logger) : IRecordingAdmin, IRecordingDeleter
 {
+    public async Task SetKeptAsync(
+        string recordingId,
+        bool kept,
+        ClaimsPrincipal user,
+        CancellationToken ct)
+    {
+        Authorize(recordingId, user, "keep");
+        (_, string directory) = Locate(recordingId, "keep");
+
+        await sessions.SetKeptAsync(directory, kept, ct).ConfigureAwait(false);
+    }
+
     public async Task DeleteAsync(
         string recordingId,
         ClaimsPrincipal user,
         CancellationToken ct)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(recordingId);
-        ArgumentNullException.ThrowIfNull(user);
-        if (user.Identity?.IsAuthenticated != true)
-            throw new UnauthorizedAccessException("Connect Twitch to delete recordings.");
+        Authorize(recordingId, user, "delete");
+        if (!await TryDeleteAsync(recordingId, ct).ConfigureAwait(false))
+            throw new InvalidOperationException("That recording is being deleted or exported.");
+    }
 
-        RecordingSummary summary = library.Find(recordingId)
-            ?? throw new KeyNotFoundException("That recording is not in the library.");
-
-        if (!Session.IsValidId(summary.Id) ||
-            !RecordingsPath.TryResolve(
-                storageOptions.Value.RecordingsRoot,
-                [summary.Channel, summary.Id],
-                out string directory))
-        {
-            throw new InvalidOperationException("That recording cannot be deleted.");
-        }
+    public async Task<bool> TryDeleteAsync(
+        string recordingId, CancellationToken ct, Func<RecordingSummary, bool>? stillEligible = null)
+    {
+        (RecordingSummary summary, string directory) = Locate(recordingId, "delete");
 
         // The guard closes the check-then-delete race with ExportService.Start: once it is
         // held, no new export can acquire the recording until the folder is gone.
-        using IDisposable delete = leases.TryBeginDelete(recordingId)
-            ?? throw new InvalidOperationException(
-                "That recording is being deleted or exported.");
+        using IDisposable? delete = leases.TryBeginDelete(recordingId);
+        if (delete is null)
+            return false;
 
         SemaphoreSlim gate = sessions.LockFor(directory);
         await gate.WaitAsync(ct).ConfigureAwait(false);
@@ -71,6 +103,16 @@ public sealed class RecordingAdmin(
 
             if (record.Status != SessionStatus.Complete)
                 throw new InvalidOperationException("That recording is still being captured.");
+
+            // Keep takes this same lock, so the record just read is current. The library entry can
+            // lag it (a failed projection is only logged), so the stored kept flag wins.
+            if (stillEligible is not null)
+            {
+                RecordingSummary current = library.Find(recordingId)
+                    ?? throw new KeyNotFoundException("That recording was already deleted.");
+                if (!stillEligible(current with { IsKept = record.IsKept }))
+                    return false;
+            }
 
             // The library entry goes first so reads return 404 at once. The record goes before
             // the folder so a deleted recording never returns on restart: the library is built
@@ -105,6 +147,38 @@ public sealed class RecordingAdmin(
 
         if (deleted)
             sessions.ForgetLock(directory);
+
+        return true;
+    }
+
+    /// <summary>The caller must name a recording and be an authenticated admin.</summary>
+    private static void Authorize(string recordingId, ClaimsPrincipal user, string verb)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(recordingId);
+        ArgumentNullException.ThrowIfNull(user);
+        if (user.Identity?.IsAuthenticated != true)
+            throw new UnauthorizedAccessException($"Connect Twitch to {verb} recordings.");
+    }
+
+    /// <summary>A recording in the library whose folder resolves inside the recordings root.</summary>
+    private (RecordingSummary Summary, string Directory) Locate(string recordingId, string verb)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(recordingId);
+
+        RecordingSummary summary = library.Find(recordingId)
+            ?? throw new KeyNotFoundException("That recording is not in the library.");
+
+        if (!Session.IsValidId(summary.Id) ||
+            !RecordingsPath.TryResolve(
+                storageOptions.Value.RecordingsRoot,
+                [summary.Channel, summary.Id],
+                out string directory))
+        {
+            throw new InvalidOperationException(
+                $"That recording cannot be {(verb == "keep" ? "kept" : "deleted")}.");
+        }
+
+        return (summary, directory);
     }
 
     /// <summary>

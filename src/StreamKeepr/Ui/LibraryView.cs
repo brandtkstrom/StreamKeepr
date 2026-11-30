@@ -327,7 +327,8 @@ public sealed class LibraryView : ILibraryView
             ResumeSec: progress.Get(summary.Id),
             summary.Chapters,
             summary.HasChat,
-            retention.ExpiryOf(summary));
+            retention.ExpiryOf(summary),
+            summary.IsKept);
     }
 
     private static StreamerView BuildStreamer(
@@ -470,6 +471,7 @@ public sealed class LibraryView : ILibraryView
         left.PlaylistUrl == right.PlaylistUrl &&
         left.ResumeSec == right.ResumeSec &&
         left.ExpiresAt == right.ExpiresAt &&
+        left.IsKept == right.IsKept &&
         left.Chapters.SequenceEqual(right.Chapters);
 
     private bool SameRecordings(Dictionary<string, RecordingView> next)

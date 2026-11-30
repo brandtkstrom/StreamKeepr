@@ -25,7 +25,8 @@ public sealed record RecordingView(
     DateTimeOffset StartedAt, DateTimeOffset? EndedAt, double DurationSec,
     RecordingState State, int SegmentCount, int PartCount, long? SizeBytes,
     string? ThumbnailUrl, string PlaylistUrl, double? ResumeSec,
-    IReadOnlyList<Chapter> Chapters, bool HasChat = false);
+    IReadOnlyList<Chapter> Chapters, bool HasChat = false,
+    DateTimeOffset? ExpiresAt = null, bool IsKept = false);
 
 public sealed record StorageView(long FreeBytes, long TotalBytes);
 
@@ -223,6 +224,15 @@ public interface IExportService
 public interface IRecordingAdmin
 {
     Task DeleteAsync(string recordingId, ClaimsPrincipal user, CancellationToken ct);
+    Task SetKeptAsync(string recordingId, bool kept, ClaimsPrincipal user, CancellationToken ct);
+}
+
+// The delete core with no authorization check, for callers that act without a user (the
+// retention sweep). Only the sweep injects it.
+public interface IRecordingDeleter
+{
+    Task<bool> TryDeleteAsync(string recordingId, CancellationToken ct,
+        Func<RecordingSummary, bool>? stillEligible = null);
 }
 
 public interface IStorageMonitor
@@ -234,6 +244,8 @@ public interface IStorageMonitor
 ```
 
 - `DeleteAsync` requires an authenticated admin, only Complete sessions, takes `SessionStore.LockFor`, refuses while an export lease exists, removes the library entry, deletes the session record (its rows cascade; see the session-store contract §7), deletes the folder (best effort; an orphan is logged), clears progress, and releases the lease entry. A failed record delete restores the library entry and resume position and rethrows. Recording/Reconnecting throws `InvalidOperationException`; unknown id throws `KeyNotFoundException`.
+- `DeleteAsync` authorizes, then runs `IRecordingDeleter.TryDeleteAsync`, which returns false (deleting nothing) while an export or another delete holds the recording, or when `stillEligible` says no; `DeleteAsync` turns that false into the same `InvalidOperationException`. `stillEligible` sees the library entry with the kept flag read from the stored record under the session lock.
+- `SetKeptAsync` requires an authenticated caller, accepts any session in the library (open or complete), is a no-op when the flag already has that value, and updates the library entry so every circuit sees it through `ILibraryView.Changed`. Unknown id throws `KeyNotFoundException`. `RecordingView.ExpiresAt` is the session's expiry (null while retention is Off, for open sessions and for kept ones); `IsKept` drives the Kept badge.
 - `StorageMonitor` samples `DiskGuard` every 60 s and after finalize/delete/export. `StorageView` is `(FreeBytes, TotalBytes)`; add `TotalBytes` to `DiskGuard` from `DriveInfo.TotalSize`. `Current` returns the latest successful sample, while `Changed` fires only when free space moves by more than 1% of total (or the total changes); sub-threshold samples still update `Current`. `IStorageMonitor.Refresh()` is an additive public method for post-finalize/delete/export sampling. Sampling and commit are serialized under one lock. Each sample is also judged against `Storage:MinFreeGb` with `DiskGuard.HasRoom`: crossing below logs one `Warning` and recovering logs one `Information`, each with `FreeGb`, `MinFreeGb` and `TotalGb` (#203). The state starts as "has room", so a first sample that is already low logs the warning once; repeated low samples log nothing.
 - `ILibraryView.Storage` reads `StorageMonitor.Current`.
 
@@ -246,7 +258,8 @@ public interface IStorageMonitor
 | `IChannelsView` | Signed-in for read and mutation |
 | `IExportService.Start/Cancel` | Signed-in; `ClaimsPrincipal` parameter |
 | `IExportService.Find/FindByRecording` | Public read of job metadata; the download itself stays signed-in |
-| `IRecordingAdmin.DeleteAsync` | Signed-in; `ClaimsPrincipal` parameter |
+| `IRecordingAdmin.DeleteAsync` / `SetKeptAsync` | Signed-in; `ClaimsPrincipal` parameter |
+| `IRecordingDeleter.TryDeleteAsync` | No user: internal, injected only by the retention sweep |
 | Export download endpoint | Signed-in |
 | Media/health/static assets | Public |
 | Settings page/components | Signed-in via `AuthorizeView`/`RequiresTwitch` |

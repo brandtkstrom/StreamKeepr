@@ -9,6 +9,7 @@
 @inject NavigationManager Navigation
 @inject IExportService Exports
 @inject MudBlazor.ISnackbar Snackbars
+@inject IRecordingAdmin Admin
 
 @* The layout owns the drawer, so it survives navigation and keeps its scroll position. *@
 @if (Rail)
@@ -242,6 +243,8 @@ else
                           Now="@Clock.Now"
                           Compact="@Compact"
                           DeleteBlockedReason="DeleteBlockedReason"
+                          CanKeep="_signedIn"
+                          OnToggleKeep="ToggleKeepAsync"
                           OnDelete="OpenDelete"
                           OnClose="ClosePaneAsync" />
     }
@@ -477,6 +480,9 @@ else
     private string? DeleteBlockedReason(RecordingView recording) =>
         !_signedIn ? RequiresTwitch.SignedOutMessage
         : RecordingDelete.BlockedReason(recording, Exports.FindByRecording(recording.Id) is { IsActive: true });
+
+    private Task ToggleKeepAsync(RecordingView recording) =>
+        RecordingKeep.ToggleAsync(Admin, _authState, recording, Snackbars, Logger);
 
     private async Task OpenDelete(RecordingView recording)
     {

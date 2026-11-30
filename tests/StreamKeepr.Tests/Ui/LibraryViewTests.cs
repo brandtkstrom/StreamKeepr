@@ -351,6 +351,24 @@ public sealed class LibraryViewTests
     }
 
     [Fact]
+    public async Task A_kept_session_projects_as_kept_with_no_expiry_and_un_keeping_gives_it_back()
+    {
+        using Harness harness = await Harness.CreateAsync("alpha");
+        harness.Add(Summary("a", "alpha", Now.AddDays(-2)) with { IsKept = true });
+        await harness.Retention.SetDaysAsync(5, default);
+        harness.Clock.Advance(TimeSpan.FromSeconds(1));
+
+        Assert.True(harness.View.Find("a")!.IsKept);
+        Assert.Null(harness.View.Find("a")!.ExpiresAt);
+
+        harness.Add(Summary("a", "alpha", Now.AddDays(-2)));
+        harness.Clock.Advance(TimeSpan.FromSeconds(1));
+
+        Assert.False(harness.View.Find("a")!.IsKept);
+        Assert.NotNull(harness.View.Find("a")!.ExpiresAt);
+    }
+
+    [Fact]
     public async Task Changing_the_period_moves_every_displayed_expiry_without_a_restart()
     {
         using Harness harness = await Harness.CreateAsync("alpha");

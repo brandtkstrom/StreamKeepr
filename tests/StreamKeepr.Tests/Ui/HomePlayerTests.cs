@@ -256,7 +256,8 @@ public sealed class HomePlayerTests
     internal static BunitContext CreateContext(
         out BunitJSModuleInterop module,
         out TestLibraryView view,
-        string? statsCookie = null)
+        string? statsCookie = null,
+        bool signedIn = false)
     {
         view = new TestLibraryView();
         view.FindById["r1"] = VideoPlayerTests.Recording("r1", "First");
@@ -286,7 +287,10 @@ public sealed class HomePlayerTests
         context.Services.AddSingleton<IEmoteProviderSettings>(new FakeEmoteProviderSettings());
         context.Services.AddScoped<IEmoteSettingsView, EmoteSettingsView>();
         context.Services.AddSingleton<IRecordingAdmin>(new TestRecordingAdmin());
-        context.AddAuthorization().SetNotAuthorized();
+        if (signedIn)
+            context.AddAuthorization().SetAuthorized("mock_admin");
+        else
+            context.AddAuthorization().SetNotAuthorized();
         context.Services.AddSingleton<IProgressStore>(new TestProgressStore());
         context.Services.AddSingleton<ILibraryView>(view);
 

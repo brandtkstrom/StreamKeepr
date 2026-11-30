@@ -252,7 +252,9 @@ public sealed record RecordingSummary(
 - `DiskGuard.FreeBytes` reads `DriveInfo.AvailableFreeSpace` for `RecordingsRoot`; the root must exist (the host creates it). `DatabaseFreeBytes` reads it for the directory that holds `DatabasePath`.
 - `HasRoomToRecord()` is `FreeBytes >= MinFreeGb * 1 GiB` and `DatabaseFreeBytes >= DatabaseMinFreeGb * 1 GiB`: a part's session, chat and viewer rows need the database volume as much as its media needs the recordings volume. The storage meter and its threshold log still describe the recordings volume only.
 - The coordinator checks it before every part; a full disk ends the part, then the normal retry/cooldown path applies.
-- **Retention is a non-goal** (`ADR-0004`). The spec omits `RetentionDays`/`MaxTotalGb` and any hourly service. Recordings are kept until manually deleted through the recording admin.
+- **Retention is day-based and starts Off** (`ADR-0017`, which supersedes `ADR-0004`). The retention period is an app setting in the record store (Off, or 1-365 days; `Retention:Days` only seeds it once). A session's expiry is its end time plus the period, computed and never stored; open and kept sessions have none. `MaxTotalGb` stays out of scope.
+- **The sweep** (`ExpiredRecordingSweep`, a hosted service) waits for `RecordingLibrary.IsLoaded`, then runs once and every hour. It deletes each complete, non-kept session whose expiry has passed through the same delete core as a manual Delete (`IRecordingDeleter.TryDeleteAsync`): a held export lease skips the session until the next run, a failed delete is logged and leaves the session listed, and eligibility is re-checked under the session lock against the stored record. It does nothing while retention is Off.
+- A session's **kept flag** is a column on its `Sessions` row. `MarkRecordingAsync` and `MarkCompleteAsync` never touch it, so a kept session stays kept across reopen and complete. Keeping never blocks a manual delete.
 
 ## 10. Failure modes
 
@@ -352,7 +354,7 @@ Library and disk:
 - `Changed` on upsert/remove/loaded; `IsLoaded` transition.
 - Zero-recording streamers and nullable `EndedAt`.
 - Concurrent `Changed` subscribers.
-- `DiskGuard` below/above `MinFreeGb`; no retention service.
+- `DiskGuard` below/above `MinFreeGb`; the retention sweep with retention Off, a held export lease, a failing delete, and a session kept after the sweep chose it.
 
 End-to-end:
 
@@ -362,7 +364,7 @@ End-to-end:
 
 ## 12. Binding versus implementation freedom
 
-Binding: session record schema and status, derived summary fields, atomic-write rule, lock coverage, stitching rules, target-duration policy, chapter rule, recovery algorithm, library event/`IsLoaded` contract, disk guard, retention non-goal, and part-number bound.
+Binding: session record schema and status, derived summary fields, atomic-write rule, lock coverage, stitching rules, target-duration policy, chapter rule, recovery algorithm, library event/`IsLoaded` contract, disk guard, retention rules (ADR-0017), and part-number bound.
 
 Freedom: `SemaphoreSlim` dictionary details, JSON serializer options, part-set implementation, file enumeration, logging, and test framework.
 
@@ -371,4 +373,4 @@ Freedom: `SemaphoreSlim` dictionary details, JSON serializer options, part-set i
 - `docs/domain-model.md` for `Session`, `Resumable`, `RecordingLibrary` inputs.
 - `docs/recorder-contract.md` for part files and finalize behaviour.
 - `docs/reviews/implementation-plan-amendments.md` (A-02, A-03, A-08, A-09).
-- `docs/adr/0004-retention-non-goal.md`.
+- `docs/adr/0017-day-based-recording-retention.md` (supersedes `docs/adr/0004-retention-non-goal.md`).

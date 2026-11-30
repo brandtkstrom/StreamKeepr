@@ -442,6 +442,31 @@ public sealed class SessionStore(
         await _records.FindAsync(sessionId, ct)
             ?? throw new InvalidDataException($"Session {sessionId} has no record.");
 
+    /// <summary>
+    /// Sets the session's Kept flag and refreshes its library entry. Nothing is written when the
+    /// flag already has that value. Open sessions can be kept too; the flag is not part of the
+    /// reopen or finalize writes, so it survives both.
+    /// </summary>
+    public async Task SetKeptAsync(string sessionDir, bool kept, CancellationToken ct)
+    {
+        string directory = Normalize(sessionDir);
+        var gate = LockFor(directory);
+        await gate.WaitAsync(ct);
+        try
+        {
+            SessionRecord record = await RequireRecordAsync(SessionIdOf(directory), ct);
+            if (record.IsKept == kept)
+                return;
+
+            await _records.MarkKeptAsync(record.Id, kept, ct);
+            await UpsertLibraryAsync(directory, record with { IsKept = kept }, ct);
+        }
+        finally
+        {
+            gate.Release();
+        }
+    }
+
     private async Task RecordThumbnailAsync(string directory, SessionRecord record, CancellationToken ct)
     {
         await _records.MarkThumbnailAsync(record.Id, ct);
@@ -508,7 +533,8 @@ public sealed class SessionStore(
             segmentCount,
             record.HasThumbnail,
             chapters,
-            HasChat: record.HasChatSession);
+            HasChat: record.HasChatSession,
+            IsKept: record.IsKept);
     }
 
     private async Task UpsertLibraryAsync(string directory, SessionRecord record, CancellationToken ct)
