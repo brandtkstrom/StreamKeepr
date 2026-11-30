@@ -61,9 +61,9 @@
 {
     <button type="button"
             class="sk-row-keep"
-            aria-label="@($"{RecordingKeep.MenuLabel(Recording)} recording: {Recording.Title}")"
+            aria-label="@($"{RecordingKeep.ActionLabel(Recording)} recording: {Recording.Title}")"
             aria-pressed="@(Recording.IsKept ? "true" : "false")"
-            data-tip="@RecordingKeep.MenuLabel(Recording)"
+            data-tip="@RecordingKeep.ActionLabel(Recording)"
             data-row-keep
             @onclick="() => OnToggleKeep.InvokeAsync(Recording)">@IslandIcon.Svg("PushPin")</button>
 }

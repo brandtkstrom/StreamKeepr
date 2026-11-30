@@ -12,7 +12,7 @@ public static class RecordingKeep
 {
     public const string SessionEnded = "Your Twitch session ended. Reconnect to keep recordings.";
 
-    public static string MenuLabel(RecordingView recording) => recording.IsKept ? "Don't keep" : "Keep";
+    public static string ActionLabel(RecordingView recording) => recording.IsKept ? "Don't keep" : "Keep";
 
     /// <summary>Flips <paramref name="recording"/>'s kept flag and reports the outcome.</summary>
     public static async Task ToggleAsync(

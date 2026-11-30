@@ -41,22 +41,7 @@ public sealed class RecordingAdmin(
         ClaimsPrincipal user,
         CancellationToken ct)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(recordingId);
-        ArgumentNullException.ThrowIfNull(user);
-        if (user.Identity?.IsAuthenticated != true)
-            throw new UnauthorizedAccessException("Connect Twitch to keep recordings.");
-
-        RecordingSummary summary = library.Find(recordingId)
-            ?? throw new KeyNotFoundException("That recording is not in the library.");
-
-        if (!Session.IsValidId(summary.Id) ||
-            !RecordingsPath.TryResolve(
-                storageOptions.Value.RecordingsRoot,
-                [summary.Channel, summary.Id],
-                out string directory))
-        {
-            throw new InvalidOperationException("That recording cannot be kept.");
-        }
+        (_, string directory) = Resolve(recordingId, user, "keep");
 
         await sessions.SetKeptAsync(directory, kept, ct).ConfigureAwait(false);
     }
@@ -66,22 +51,7 @@ public sealed class RecordingAdmin(
         ClaimsPrincipal user,
         CancellationToken ct)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(recordingId);
-        ArgumentNullException.ThrowIfNull(user);
-        if (user.Identity?.IsAuthenticated != true)
-            throw new UnauthorizedAccessException("Connect Twitch to delete recordings.");
-
-        RecordingSummary summary = library.Find(recordingId)
-            ?? throw new KeyNotFoundException("That recording is not in the library.");
-
-        if (!Session.IsValidId(summary.Id) ||
-            !RecordingsPath.TryResolve(
-                storageOptions.Value.RecordingsRoot,
-                [summary.Channel, summary.Id],
-                out string directory))
-        {
-            throw new InvalidOperationException("That recording cannot be deleted.");
-        }
+        (RecordingSummary summary, string directory) = Resolve(recordingId, user, "delete");
 
         // The guard closes the check-then-delete race with ExportService.Start: once it is
         // held, no new export can acquire the recording until the folder is gone.
@@ -137,6 +107,34 @@ public sealed class RecordingAdmin(
 
         if (deleted)
             sessions.ForgetLock(directory);
+    }
+
+    /// <summary>
+    /// The shared front of every admin operation: an authenticated caller, a recording in the
+    /// library, and a folder that resolves inside the recordings root.
+    /// </summary>
+    private (RecordingSummary Summary, string Directory) Resolve(
+        string recordingId, ClaimsPrincipal user, string verb)
+    {
+        string pastTense = verb == "keep" ? "kept" : "deleted";
+        ArgumentException.ThrowIfNullOrWhiteSpace(recordingId);
+        ArgumentNullException.ThrowIfNull(user);
+        if (user.Identity?.IsAuthenticated != true)
+            throw new UnauthorizedAccessException($"Connect Twitch to {verb} recordings.");
+
+        RecordingSummary summary = library.Find(recordingId)
+            ?? throw new KeyNotFoundException("That recording is not in the library.");
+
+        if (!Session.IsValidId(summary.Id) ||
+            !RecordingsPath.TryResolve(
+                storageOptions.Value.RecordingsRoot,
+                [summary.Channel, summary.Id],
+                out string directory))
+        {
+            throw new InvalidOperationException($"That recording cannot be {pastTense}.");
+        }
+
+        return (summary, directory);
     }
 
     /// <summary>
