@@ -12,6 +12,12 @@ public interface IRecordingAdmin
 {
     /// <summary>Permanently deletes a complete recording and its folder.</summary>
     Task DeleteAsync(string recordingId, ClaimsPrincipal user, CancellationToken ct);
+
+    /// <summary>
+    /// Marks a session Kept (it never expires) or gives its expiry back. Any session can be
+    /// kept, open or complete. Keeping never blocks <see cref="DeleteAsync"/>.
+    /// </summary>
+    Task SetKeptAsync(string recordingId, bool kept, ClaimsPrincipal user, CancellationToken ct);
 }
 
 /// <summary>
@@ -29,6 +35,32 @@ public sealed class RecordingAdmin(
     IOptions<StorageOptions> storageOptions,
     ILogger<RecordingAdmin> logger) : IRecordingAdmin
 {
+    public async Task SetKeptAsync(
+        string recordingId,
+        bool kept,
+        ClaimsPrincipal user,
+        CancellationToken ct)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(recordingId);
+        ArgumentNullException.ThrowIfNull(user);
+        if (user.Identity?.IsAuthenticated != true)
+            throw new UnauthorizedAccessException("Connect Twitch to keep recordings.");
+
+        RecordingSummary summary = library.Find(recordingId)
+            ?? throw new KeyNotFoundException("That recording is not in the library.");
+
+        if (!Session.IsValidId(summary.Id) ||
+            !RecordingsPath.TryResolve(
+                storageOptions.Value.RecordingsRoot,
+                [summary.Channel, summary.Id],
+                out string directory))
+        {
+            throw new InvalidOperationException("That recording cannot be kept.");
+        }
+
+        await sessions.SetKeptAsync(directory, kept, ct).ConfigureAwait(false);
+    }
+
     public async Task DeleteAsync(
         string recordingId,
         ClaimsPrincipal user,

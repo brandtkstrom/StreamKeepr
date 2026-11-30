@@ -365,6 +365,102 @@ public sealed class RecordingAdminTests
             Assert.Null(leases.TryBeginDelete("recording"));
     }
 
+    [Fact]
+    public async Task Keep_requires_an_authenticated_admin()
+    {
+        using var context = new SessionStoreTestContext();
+        RecordingAdmin admin = CreateAdmin(context, out _, out _, out _);
+        await SeedCompleteAsync(context);
+
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() =>
+            admin.SetKeptAsync(context.Session.Id, true, Anonymous, Ct));
+
+        Assert.False(context.Library.Find(context.Session.Id)!.IsKept);
+    }
+
+    [Fact]
+    public async Task Keep_and_unkeep_update_the_library_once_each_and_a_no_op_announces_nothing()
+    {
+        using var context = new SessionStoreTestContext();
+        RecordingAdmin admin = CreateAdmin(context, out _, out _, out _);
+        await SeedCompleteAsync(context);
+        int changes = 0;
+        context.Library.Changed += () => changes++;
+
+        await admin.SetKeptAsync(context.Session.Id, true, Admin, Ct);
+        Assert.True(context.Library.Find(context.Session.Id)!.IsKept);
+        await admin.SetKeptAsync(context.Session.Id, true, Admin, Ct);
+        await admin.SetKeptAsync(context.Session.Id, false, Admin, Ct);
+
+        Assert.False(context.Library.Find(context.Session.Id)!.IsKept);
+        Assert.Equal(2, changes);
+    }
+
+    [Fact]
+    public async Task Keeping_an_unknown_recording_is_not_found()
+    {
+        using var context = new SessionStoreTestContext();
+        RecordingAdmin admin = CreateAdmin(context, out _, out _, out _);
+
+        await Assert.ThrowsAsync<KeyNotFoundException>(() =>
+            admin.SetKeptAsync("no-such-session", true, Admin, Ct));
+    }
+
+    [Fact]
+    public async Task A_kept_flag_is_stored_with_the_record()
+    {
+        using var context = new SessionStoreTestContext();
+        RecordingAdmin admin = CreateAdmin(context, out _, out _, out _);
+        await SeedCompleteAsync(context);
+
+        await admin.SetKeptAsync(context.Session.Id, true, Admin, Ct);
+
+        RecordingSummary? stored = await context.Store.SummarizeAsync(context.Directory, Ct);
+        Assert.True(stored!.IsKept);
+    }
+
+    [Fact]
+    public async Task An_open_session_can_be_kept_and_stays_kept_through_complete_reopen_and_complete_again()
+    {
+        using var context = new SessionStoreTestContext();
+        RecordingAdmin admin = CreateAdmin(context, out _, out _, out _);
+        context.WritePart(
+            1,
+            PlaylistTestData.Segment("p001_00001.m4s", "2026-11-10T16:35:00Z", 60));
+        context.WriteSegment(1, 1, 10);
+        await context.Store.OpenAsync(context.Session, context.Live, Ct);
+        Assert.True(context.Library.Find(context.Session.Id)!.IsRecording);
+
+        await admin.SetKeptAsync(context.Session.Id, true, Admin, Ct);
+        Assert.True(context.Library.Find(context.Session.Id)!.IsKept);
+
+        context.Clock.Advance(TimeSpan.FromMinutes(1));
+        await context.Store.FinalizeAsync(context.Session, Ct);
+        Assert.True(context.Library.Find(context.Session.Id)!.IsKept);
+
+        await context.Store.ReopenAsync(context.Session, Ct);
+        Assert.True(context.Library.Find(context.Session.Id)!.IsKept);
+
+        await context.Store.FinalizeAsync(context.Session, Ct);
+        Assert.False(context.Library.Find(context.Session.Id)!.IsRecording);
+        Assert.True(context.Library.Find(context.Session.Id)!.IsKept);
+        Assert.True((await context.Store.SummarizeAsync(context.Directory, Ct))!.IsKept);
+    }
+
+    [Fact]
+    public async Task A_kept_recording_can_still_be_deleted()
+    {
+        using var context = new SessionStoreTestContext();
+        RecordingAdmin admin = CreateAdmin(context, out _, out _, out _);
+        await SeedCompleteAsync(context);
+        await admin.SetKeptAsync(context.Session.Id, true, Admin, Ct);
+
+        await admin.DeleteAsync(context.Session.Id, Admin, Ct);
+
+        Assert.Null(context.Library.Find(context.Session.Id));
+        Assert.False(Directory.Exists(context.Directory));
+    }
+
     private static RecordingAdmin CreateAdmin(
         SessionStoreTestContext context,
         out TestStorageMonitor storage,

@@ -32,8 +32,8 @@ public interface IRetention
     TimeSpan? PeriodFor(RecordingSummary session);
 
     /// <summary>
-    /// The session's end time plus its period. Null while retention is Off and for an open
-    /// session, which has no end.
+    /// The session's end time plus its period. Null while retention is Off, for an open
+    /// session (which has no end), and for a Kept session (which never expires).
     /// </summary>
     DateTimeOffset? ExpiryOf(RecordingSummary session);
 
@@ -164,5 +164,7 @@ internal sealed class RetentionStore(
         ExpiryOf(session, period) is { } expiry && now >= expiry;
 
     private static DateTimeOffset? ExpiryOf(RecordingSummary session, TimeSpan? period) =>
-        period is { } span && !session.IsRecording && session.EndedAt is { } ended ? ended + span : null;
+        period is { } span && !session.IsKept && !session.IsRecording && session.EndedAt is { } ended
+            ? ended + span
+            : null;
 }

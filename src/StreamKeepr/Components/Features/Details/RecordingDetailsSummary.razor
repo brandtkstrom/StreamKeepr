@@ -64,6 +64,10 @@
             {
                 <StatusChip Status="@liveChip" />
             }
+            @if (Recording.IsKept)
+            {
+                <KeptBadge />
+            }
         </div>
 
         @* A labelled slate under the title: the facts a viewer chooses a recording by.
@@ -184,6 +188,13 @@
                     {
                         @SignedOutItem(MudBlazor.Icons.Material.Rounded.Output, "Export MP4", "data-export")
                     }
+                    @* Keep is for signed-in admins only and, unlike Delete, works on an open session. *@
+                    @if (_signedIn)
+                    {
+                        <MudBlazor.MudMenuItem Icon="@MudBlazor.Icons.Material.Rounded.PushPin"
+                                               OnClick="ToggleKeepAsync"
+                                               data-keep="true">@RecordingKeep.MenuLabel(Recording)</MudBlazor.MudMenuItem>
+                    }
                     <MudBlazor.MudDivider />
                     @if (IsLive)
                     {
@@ -300,6 +311,9 @@
 
     // The reason under Export in the menu; null when the item is live.
     private string? ExportReason => ExportActive ? "Exporting…" : ExportBlockedReason;
+
+    private Task ToggleKeepAsync() =>
+        RecordingKeep.ToggleAsync(Admin, AuthenticationState, Recording, Snackbars, Logger);
 
     private bool ExportActive => Exports.FindByRecording(Recording.Id) is { IsActive: true };
 

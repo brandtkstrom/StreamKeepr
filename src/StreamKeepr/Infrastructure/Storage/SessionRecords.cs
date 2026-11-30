@@ -137,6 +137,15 @@ internal sealed class SessionRecords(IDbContextFactory<RecordStoreDbContext> con
         EnsureUpdated(updated, sessionId);
     }
 
+    public async Task MarkKeptAsync(string sessionId, bool kept, CancellationToken ct)
+    {
+        await using RecordStoreDbContext db = await contexts.CreateDbContextAsync(ct);
+        int updated = await db.Sessions
+            .Where(session => session.Id == sessionId)
+            .ExecuteUpdateAsync(set => set.SetProperty(session => session.IsKept, kept), ct);
+        EnsureUpdated(updated, sessionId);
+    }
+
     /// <summary>Deletes the session row; its metadata and other dependent rows cascade.</summary>
     public async Task DeleteAsync(string sessionId, CancellationToken ct)
     {
@@ -186,6 +195,7 @@ internal sealed class SessionRecords(IDbContextFactory<RecordStoreDbContext> con
             row.PartCount,
             row.SegmentCount,
             row.HasThumbnail,
-            hasChat);
+            hasChat,
+            row.IsKept);
     }
 }

@@ -173,6 +173,35 @@ public sealed class RetentionStoreTests : IDisposable
         Assert.Equal(0, store.CountExpiredUnder(null));
     }
 
+    [Fact]
+    public async Task A_kept_session_has_no_expiry_and_giving_it_back_expires_it_at_once_when_the_time_has_passed()
+    {
+        var clock = new FakeTimeProvider(Now);
+        RetentionStore store = await _records.LoadRetentionAsync(seed: 5, clock);
+        RecordingSummary old = Complete(Now.AddDays(-30));
+        RecordingSummary kept = old with { IsKept = true };
+
+        Assert.Null(store.ExpiryOf(kept));
+        Assert.False(store.IsExpired(kept));
+        Assert.Equal(TimeSpan.FromDays(5), store.PeriodFor(kept));
+
+        RecordingSummary unkept = kept with { IsKept = false };
+        Assert.Equal(Now.AddDays(-25), store.ExpiryOf(unkept));
+        Assert.True(store.IsExpired(unkept));
+    }
+
+    [Fact]
+    public async Task The_preview_does_not_count_kept_sessions()
+    {
+        var clock = new FakeTimeProvider(Now);
+        var library = new RecordingLibrary(clock, NullLogger<RecordingLibrary>.Instance);
+        library.Upsert(Complete(Now.AddDays(-10), id: "plain"));
+        library.Upsert(Complete(Now.AddDays(-10), id: "kept") with { IsKept = true });
+        RetentionStore store = await _records.LoadRetentionAsync(seed: null, clock, library);
+
+        Assert.Equal(1, store.CountExpiredUnder(5));
+    }
+
     private static RecordingSummary Complete(DateTimeOffset endedAt, string id = "s1") =>
         new(
             id,

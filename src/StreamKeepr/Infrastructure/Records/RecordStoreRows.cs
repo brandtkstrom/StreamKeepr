@@ -82,6 +82,9 @@ public sealed class SessionRow
     public int? SegmentCount { get; set; }
 
     public bool HasThumbnail { get; set; }
+
+    /// <summary>An admin marked the session Kept: it never expires (ADR-0017). Survives reopen and complete.</summary>
+    public bool IsKept { get; set; }
 }
 
 /// <summary>A title or game change observed while a session recorded.</summary>
