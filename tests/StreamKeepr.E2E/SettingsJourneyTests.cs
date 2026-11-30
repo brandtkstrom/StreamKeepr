@@ -215,7 +215,7 @@ public sealed class SettingsJourneyTests(MockAppFixture app)
     [Theory]
     [InlineData(375, 812)]
     [InlineData(440, 900)]
-    public async Task Channel_rows_keep_two_lines_at_phone_and_sheet_widths(int width, int height)
+    public async Task Channel_rows_keep_two_lines_at_phone_and_narrow_widths(int width, int height)
     {
         await using Journey session = await OpenAsync(app, "/settings");
         IPage page = session.Page;

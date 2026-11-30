@@ -22,7 +22,7 @@ Settings › Chat: viewer preferences for the chat replay — a live preview, on
 
 ## Compact presentation (chat-preferences popover, #380)
 
-`ChatSettings` has a second presentation, `Compact`, used by the chat pane's preferences popover (`ChatPane` card). It is the same component and the same controls, never a copy: Chat sync, Show badges, Chat font size and Chat font weight (and the emote toggles once they exist), persisted through `UiPreferences` exactly as on the Settings page. It differs only in chrome: no `SettingsSection` card, icon or heading (the popover supplies its title "Chat preferences"), and the per-control help lines are hidden because the popover's own note, "Applies to every recording." with a link to Settings › Chat (`/settings#chat`), replaces them. `[data-chat-settings]` stays on the root.
+`ChatSettings` has a second presentation, `Compact`, used by the chat pane's preferences popover (`ChatPane` card). It is the same component and the same controls, never a copy: Chat sync, Show badges, Chat font size and Chat font weight (and the emote toggles), persisted through `UiPreferences` exactly as on the Settings page. It differs only in chrome: no `SettingsSection` card, icon or heading (the popover supplies its title "Chat preferences"), and the per-control help lines are hidden because the popover's own note, "Applies to every recording." with a link to Settings › Chat (`/settings#chat`), replaces them. `[data-chat-settings]` stays on the root.
 
 ## Rules
 

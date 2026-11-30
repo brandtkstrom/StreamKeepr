@@ -106,7 +106,7 @@ public sealed class EmoteJourneyTests(MockAppFixture app)
 
         // The image height is 2em of the default chat font size.
         Assert.InRange(await kekw.EvaluateAsync<double>("el => el.getBoundingClientRect().height"), 27.9, 28.1);
-        // Scaling with the viewer's chat font size, live, was driven through the settings sheet;
+        // Scaling with the viewer's chat font size, live, was driven through Settings;
         // the chat-preferences popover (#380) owns that check now.
 
         Assert.Empty(betterTvRequests);
