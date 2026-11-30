@@ -28,11 +28,15 @@ public interface IRecordingDeleter
 {
     /// <summary>
     /// Permanently deletes a complete recording and its folder. Returns false, deleting nothing,
-    /// while an export or another delete holds the recording; a later attempt can succeed.
+    /// while an export or another delete holds the recording, or when <paramref name="stillEligible"/>
+    /// says no; a later attempt can succeed. <paramref name="stillEligible"/> sees the library's
+    /// current entry once the session lock is held, so a change made by another admin action
+    /// (such as Keep) after the caller chose the recording is honoured.
     /// </summary>
     /// <exception cref="KeyNotFoundException">The recording is not in the library, or was already deleted.</exception>
     /// <exception cref="InvalidOperationException">The recording is still being captured or cannot be resolved.</exception>
-    Task<bool> TryDeleteAsync(string recordingId, CancellationToken ct);
+    Task<bool> TryDeleteAsync(
+        string recordingId, CancellationToken ct, Func<RecordingSummary, bool>? stillEligible = null);
 }
 
 /// <summary>
@@ -73,7 +77,8 @@ public sealed class RecordingAdmin(
             throw new InvalidOperationException("That recording is being deleted or exported.");
     }
 
-    public async Task<bool> TryDeleteAsync(string recordingId, CancellationToken ct)
+    public async Task<bool> TryDeleteAsync(
+        string recordingId, CancellationToken ct, Func<RecordingSummary, bool>? stillEligible = null)
     {
         (RecordingSummary summary, string directory) = Locate(recordingId, "delete");
 
@@ -97,6 +102,12 @@ public sealed class RecordingAdmin(
 
             if (record.Status != SessionStatus.Complete)
                 throw new InvalidOperationException("That recording is still being captured.");
+
+            // Keep takes this same lock before it changes the entry, so this read is current.
+            if (stillEligible is not null && library.Find(recordingId) is not { } current)
+                throw new KeyNotFoundException("That recording was already deleted.");
+            if (stillEligible is not null && !stillEligible(library.Find(recordingId)!))
+                return false;
 
             // The library entry goes first so reads return 404 at once. The record goes before
             // the folder so a deleted recording never returns on restart: the library is built

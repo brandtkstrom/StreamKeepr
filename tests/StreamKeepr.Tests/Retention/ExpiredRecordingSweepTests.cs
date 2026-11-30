@@ -109,6 +109,20 @@ public sealed class ExpiredRecordingSweepTests : IDisposable
     }
 
     [Fact]
+    public async Task A_session_kept_after_the_sweep_chose_it_is_not_deleted()
+    {
+        ExpiredRecordingSweep sweep = await CreateAsync(retentionDays: 1);
+        _library.Upsert(Complete("late-keep", endedDaysAgo: 3));
+        _deleter.BeforeDecision = id => _library.Upsert(_library.Find(id)! with { IsKept = true });
+
+        SweepResult result = await sweep.SweepAsync(default);
+
+        Assert.Equal(new SweepResult(Deleted: 0, Skipped: 1, Failed: 0), result);
+        Assert.Empty(_deleter.Deleted);
+        Assert.NotNull(_library.Find("late-keep"));
+    }
+
+    [Fact]
     public async Task A_session_that_is_already_gone_is_not_a_failure()
     {
         ExpiredRecordingSweep sweep = await CreateAsync(retentionDays: 1);
@@ -223,9 +237,16 @@ public sealed class ExpiredRecordingSweepTests : IDisposable
 
         public HashSet<string> Missing { get; } = [];
 
-        public Task<bool> TryDeleteAsync(string recordingId, CancellationToken ct)
+        /// <summary>Runs just before a delete is decided, as another admin action could between the snapshot and the lock.</summary>
+        public Action<string>? BeforeDecision { get; set; }
+
+        public Task<bool> TryDeleteAsync(
+            string recordingId, CancellationToken ct, Func<RecordingSummary, bool>? stillEligible = null)
         {
+            BeforeDecision?.Invoke(recordingId);
             if (Busy.Contains(recordingId))
+                return Task.FromResult(false);
+            if (stillEligible is not null && library.Find(recordingId) is { } current && !stillEligible(current))
                 return Task.FromResult(false);
             if (Missing.Contains(recordingId))
                 throw new KeyNotFoundException("That recording was already deleted.");

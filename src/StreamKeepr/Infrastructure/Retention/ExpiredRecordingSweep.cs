@@ -35,7 +35,7 @@ public sealed class ExpiredRecordingSweep(
                 {
                     await SweepAsync(stoppingToken).ConfigureAwait(false);
                 }
-                catch (Exception ex) when (ex is not OperationCanceledException)
+                catch (Exception ex) when (!stoppingToken.IsCancellationRequested)
                 {
                     // One bad run must not end the hourly sweep.
                     logger.LogError(ex, "The retention sweep failed; it will run again in {Interval}.", Interval);
@@ -60,7 +60,7 @@ public sealed class ExpiredRecordingSweep(
             ct.ThrowIfCancellationRequested();
             try
             {
-                if (await deleter.TryDeleteAsync(session.Id, ct).ConfigureAwait(false))
+                if (await deleter.TryDeleteAsync(session.Id, ct, retention.IsExpired).ConfigureAwait(false))
                 {
                     deleted++;
                     logger.LogInformation(
@@ -71,7 +71,7 @@ public sealed class ExpiredRecordingSweep(
                 {
                     skipped++;
                     logger.LogInformation(
-                        "Retention sweep skipped recording {RecordingId}: it is being exported or deleted. It will be retried next run.",
+                        "Retention sweep skipped recording {RecordingId}: it is being exported or deleted, or is no longer expired. It will be checked again next run.",
                         session.Id);
                 }
             }
@@ -81,7 +81,7 @@ public sealed class ExpiredRecordingSweep(
                 skipped++;
                 logger.LogDebug("Retention sweep found recording {RecordingId} already deleted.", session.Id);
             }
-            catch (Exception ex) when (ex is not OperationCanceledException)
+            catch (Exception ex) when (!ct.IsCancellationRequested)
             {
                 failed++;
                 logger.LogWarning(

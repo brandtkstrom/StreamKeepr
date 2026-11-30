@@ -400,6 +400,22 @@ public sealed class RecordingAdminTests
     }
 
     [Fact]
+    public async Task The_delete_core_declines_when_the_recording_is_no_longer_eligible_under_the_lock()
+    {
+        using var context = new SessionStoreTestContext();
+        RecordingAdmin admin = CreateAdmin(context, out _, out _, out _);
+        await SeedCompleteAsync(context);
+        var deleter = (IRecordingDeleter)admin;
+        await admin.SetKeptAsync(context.Session.Id, true, Admin, Ct);
+
+        Assert.False(await deleter.TryDeleteAsync(context.Session.Id, Ct, summary => !summary.IsKept));
+        Assert.NotNull(context.Library.Find(context.Session.Id));
+        Assert.True(Directory.Exists(context.Directory));
+
+        Assert.True(await deleter.TryDeleteAsync(context.Session.Id, Ct));
+    }
+
+    [Fact]
     public async Task Keep_requires_an_authenticated_admin()
     {
         using var context = new SessionStoreTestContext();

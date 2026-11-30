@@ -249,6 +249,8 @@ try
     builder.Services.AddSingleton<EmoteCatalogService>();
     builder.Services.AddSingleton<BadgeCatalogService>();
     builder.Services.AddSingleton<IExportLeaseRegistry, ExportLeaseRegistry>();
+    // One RecordingAdmin serves the authorized admin actions and, as IRecordingDeleter, the
+    // retention sweep's unauthenticated delete core. Only the sweep injects IRecordingDeleter.
     builder.Services.AddSingleton<RecordingAdmin>();
     builder.Services.AddSingleton<IRecordingAdmin>(services => services.GetRequiredService<RecordingAdmin>());
     builder.Services.AddSingleton<IRecordingDeleter>(services => services.GetRequiredService<RecordingAdmin>());
