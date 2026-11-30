@@ -1,9 +1,9 @@
 namespace StreamKeepr.Ui;
 
 /// <summary>
-/// The Home "Expiring soon" row (ADR-0017): which sessions belong in it and how its cards say
-/// when they go. A view holds no expiry for an open, kept or Off-retention session, so
-/// <see cref="RecordingView.ExpiresAt"/> alone decides.
+/// The expiry window shared by Home's "Expiring soon" row and the library rows (ADR-0017):
+/// which sessions are inside it and how they say when they go. A view holds no expiry for an
+/// open, kept or Off-retention session, so <see cref="RecordingView.ExpiresAt"/> alone decides.
 /// </summary>
 public static class ExpiringSoon
 {
@@ -16,9 +16,19 @@ public static class ExpiringSoon
     /// </summary>
     public static IEnumerable<RecordingView> Within(IEnumerable<RecordingView> recordings, DateTimeOffset now) =>
         recordings
-            .Where(recording => recording.ExpiresAt is { } expiry && expiry <= now + Window)
+            .Where(recording => recording.ExpiresAt is { } expiry && InWindow(expiry, now))
             .OrderBy(recording => recording.ExpiresAt)
             .ThenBy(recording => recording.Id, StringComparer.Ordinal);
+
+    /// <summary>
+    /// The phrase a library row appends while its session is inside the window, or null when the
+    /// session has no expiry or is outside it. It is <see cref="Countdown"/> itself, so the drawer
+    /// and Home never say it differently.
+    /// </summary>
+    public static string? Phrase(RecordingView recording, DateTimeOffset now) =>
+        recording.ExpiresAt is { } expiry && InWindow(expiry, now)
+            ? Countdown(expiry, now)
+            : null;
 
     /// <summary>
     /// "Expires in 5h 12m", "Expires in 12m", or "Deleting soon" once the expiry has been
@@ -41,4 +51,7 @@ public static class ExpiringSoon
             : rest == 0 ? $"Expires in {hours}h"
             : $"Expires in {hours}h {rest}m";
     }
+
+    // The one window rule: Home's row selects by it and a library row phrases by it.
+    private static bool InWindow(DateTimeOffset expiresAt, DateTimeOffset now) => expiresAt <= now + Window;
 }

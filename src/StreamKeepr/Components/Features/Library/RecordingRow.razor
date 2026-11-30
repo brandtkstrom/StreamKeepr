@@ -36,7 +36,7 @@
         <MudBlazor.MudText Typo="MudBlazor.Typo.subtitle2" HtmlTag="span" Class="sk-row-title" data-row-title>
             <MudBlazor.MudHighlighter Text="@Recording.Title" HighlightedText="@Search" Class="sk-mark" />
         </MudBlazor.MudText>
-        <span class="sk-row-meta">@Meta</span>
+        <span class="sk-row-meta" data-row-meta>@Meta</span>
         @if (Recording.IsKept)
         {
             <KeptBadge />
@@ -80,6 +80,9 @@
 
     [Parameter] public TimeZoneInfo TimeZone { get; set; } = TimeZoneInfo.Utc;
 
+    /// <summary>The viewer's current time, which decides whether the row shows an expiry phrase.</summary>
+    [Parameter] public DateTimeOffset Now { get; set; }
+
     [Parameter] public string? Search { get; set; }
 
     /// <summary>The library view's query string ("" or "?q=…"), kept so selecting a row
@@ -103,6 +106,7 @@
     private string _lastViewQuery = "";
     private bool _lastSelected;
     private string? _lastTimeZoneId;
+    private DateTimeOffset? _lastNow;
     private string? _lastBlocked;
     private bool _lastCanKeep;
 
@@ -126,12 +130,15 @@
                 .ToString("h:mm tt", CultureInfo.InvariantCulture);
             string duration = Format.Duration(Recording.DurationSec);
 
-            return Recording.State switch
+            string meta = Recording.State switch
             {
                 RecordingState.Recording => $"Started {time} · {duration} so far",
                 RecordingState.Partial => $"{time} · {duration} · gaps in capture",
                 _ => $"{time} · {duration}",
             };
+
+            // The same countdown Home's Expiring soon cards show, so a backlog can be managed here.
+            return ExpiringSoon.Phrase(Recording, Now) is { } expiry ? $"{meta} · {expiry}" : meta;
         }
     }
 
@@ -140,6 +147,7 @@
         bool changed = !ReferenceEquals(_lastRecording, Recording) ||
             _lastSelected != Selected ||
             _lastTimeZoneId != TimeZone.Id ||
+            _lastNow != Now ||
             _lastSearch != Search ||
             _lastViewQuery != ViewQuery ||
             _lastBlocked != DeleteBlockedReason ||
@@ -152,6 +160,7 @@
         _lastViewQuery = ViewQuery;
         _lastSelected = Selected;
         _lastTimeZoneId = TimeZone.Id;
+        _lastNow = Now;
         return changed;
     }
 }
