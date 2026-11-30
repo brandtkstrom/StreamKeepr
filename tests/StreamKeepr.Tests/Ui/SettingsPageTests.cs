@@ -151,7 +151,7 @@ public sealed class SettingsPageTests
         var navigation = context.Services.GetRequiredService<NavigationManager>();
         IRenderedComponent<Settings> cut = context.Render<Settings>();
 
-        cut.InvokeAsync(() => navigation.NavigateTo("/settings#twitch"));
+        await cut.InvokeAsync(() => navigation.NavigateTo("/settings#twitch"));
 
         Assert.Equal("account", Assert.Single(cut.FindAll("[role=tabpanel]:not([hidden])")).GetAttribute("data-settings-panel"));
     }

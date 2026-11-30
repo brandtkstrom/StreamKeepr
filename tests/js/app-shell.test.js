@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import * as shell from "../../src/StreamKeepr/Components/Layout/AppShell.razor.js";
 
 // The shell AppShell.razor renders, reduced to what the drawer's focus handling reads.
