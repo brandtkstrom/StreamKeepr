@@ -28,13 +28,37 @@ _Avoid_: Eligible channel, linked channel
 A watched channel whose Twitch user ID is not known; it stays on polling until the profile is resolved.
 _Avoid_: Unlinked channel, profile-less channel
 
+**Realtime channel**:
+A watched channel that EventSub push fully covers, so its going live and offline arrive as they happen.
+_Avoid_: Push channel, connected channel (use “Push” only in code)
+
+**Polled channel**:
+A watched channel that EventSub push does not fully cover; its state is learned by polling Twitch.
+_Avoid_: Offline channel, fallback channel
+
+**Admin sign-in**:
+The admin's Twitch account session in Stream Keepr, shown as “Signed in”.
+_Avoid_: Connected, Twitch connection (those name the EventSub connection)
+
+**EventSub connection**:
+Stream Keepr's link to Twitch EventSub, through which realtime channels are covered; it is Connected, Reconnecting, Waiting for admin sign-in, or Off.
+_Avoid_: Sign-in, push status
+
 **Channel colour**:
 The colour that identifies a channel's Twitch login wherever it appears, such as its avatar and its name in chat. It belongs to the login, not to the watch, so recordings of a removed channel keep it.
 _Avoid_: Streamer colour, user colour
 
 **Record store**:
-The app's single durable record of its channels, sessions, chat logs, resume positions and sign-in state. It is kept apart from the recordings media, which it describes but does not contain.
+The app's single durable record of its channels, sessions, chat logs, resume positions, sign-in state and app settings. It is kept apart from the recordings media, which it describes but does not contain.
 _Avoid_: Database, data store, app data
+
+**App setting**:
+A choice that applies to every viewer of this Stream Keepr, kept in the record store and changed only by a signed-in admin. Configuration supplies its first value; after that the record store is authoritative.
+_Avoid_: Config, configuration (those name the deployment's files), preference
+
+**Chat preference**:
+A viewer's own choice about how chat looks or lines up, kept in their browser and applied to every recording.
+_Avoid_: Chat setting, chat config
 
 **Session**:
 One continuous recording of a stream, identified by the stream's start time and stream ID. A session owns one or more parts and a session record in the record store.
@@ -143,6 +167,10 @@ _Avoid_: Custom emote, BTTV emote (unless the provider matters)
 **Emote provider**:
 A service that publishes emote catalogs for Twitch channels, such as BetterTTV, 7TV, or FrankerFaceZ.
 _Avoid_: Emote source, emote service
+
+**Enabled provider**:
+An emote provider whose catalogs Stream Keepr uses, as chosen by an app setting.
+_Avoid_: Active provider, configured provider
 
 **Emote catalog**:
 A provider's global and channel-specific set of emote codes and image references. 7TV's API calls it an "emote set": that is the wire name, not the domain term.
