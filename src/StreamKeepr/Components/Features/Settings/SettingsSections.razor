@@ -10,7 +10,7 @@
 @implements IDisposable
 
 @* Spec: docs/details-auth-settings-contract.md §8; design system: SettingsPage. The sections
-   the /settings page shows, shared so the settings sheet (F2) never drifts from the page.
+   the /settings page shows.
    Signed out it never creates a ChannelsView, which is the server-side guard for channel data
    and changes; Chat is the viewer's own preference, so it shows either way. *@
 @if (HttpsRequired)
@@ -41,7 +41,7 @@
                 </span>
                 <form method="post" action="@AdminAuth.LogoutPath" class="actions">
                     <AntiforgeryToken />
-                    <input type="hidden" name="returnUrl" value="@AuthLinks.SignOutReturnUrl(SettingsSheetUrl.PagePath, Auth.Value.IsPrivate)" />
+                    <input type="hidden" name="returnUrl" value="@AuthLinks.SignOutReturnUrl(AppShell.SettingsPagePath, Auth.Value.IsPrivate)" />
                     <MudBlazor.MudButton Variant="MudBlazor.Variant.Outlined"
                                          ButtonType="MudBlazor.ButtonType.Submit"
                                          data-settings-disconnect>

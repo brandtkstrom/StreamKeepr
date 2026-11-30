@@ -258,9 +258,8 @@ public sealed class QualityGateJourneyTests(MockAppFixture app)
         await page.Locator("[data-channel]").First.WaitForAsync();
         // The settings page re-renders the shell once the circuit knows the breakpoint; tabbing
         // before that can lap a stale drawer and report a fresh option as unreached.
-        // The sheet moves focus to its Close once .NET has rendered it, a round trip after its
-        // content shows; tabbing before that would see focus jump back into the sheet mid-lap.
-        await page.WaitForFunctionAsync("() => document.activeElement?.matches('[data-settings-close]')");
+        await page.Locator("[data-settings-exit][data-sk-ready]").WaitForAsync(
+            new() { State = WaitForSelectorState.Attached });
         await AssertTabReachesEveryControlAsync(page, "settings");
     }
 

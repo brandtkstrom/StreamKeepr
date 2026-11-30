@@ -1,5 +1,5 @@
 // JS twin of Ui/Format.Timecode (the source of truth); keep the two in step. Shared by the player
-// and the settings sheet's now-playing strip, so the sheet never loads the player module.
+// and the other island modules, so none of them loads the player module.
 export function formatTimecode(seconds) {
   const total = Number.isFinite(seconds) && seconds > 0 ? Math.floor(seconds) : 0;
   const hours = Math.floor(total / 3600);

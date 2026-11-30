@@ -1,4 +1,3 @@
-@using StreamKeepr.Components.Features.Settings
 @inherits LayoutComponentBase
 @implements IDisposable
 @inject ILibraryView Library
@@ -6,17 +5,13 @@
 
 <AppShell RecordingActive="@(_recordingCount > 0)"
           RecordingCount="_recordingCount"
-          WatchTitle="@_nowPlaying?.Title"
-          NowPlaying="@_nowPlaying">
+          WatchTitle="@_nowPlaying?.Title">
     <Drawer>
         <LibraryDrawer />
     </Drawer>
     <AuthSlot>
         <TwitchAccount />
     </AuthSlot>
-    <SettingsContent>
-        <SettingsSections />
-    </SettingsContent>
     <ChildContent>
         @Body
     </ChildContent>

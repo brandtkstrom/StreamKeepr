@@ -27,7 +27,7 @@ The shell is MudBlazor's **Layout 2 wireframe** (Getting Started › Wireframes:
 
 ### The rest
 
-- **Playback is never interrupted by navigation.** Secondary things open over the page instead of replacing it: Settings is a right side sheet on desktop and a full-screen dialog on phones (`SettingsSheet`), and dialogs and menus float. The `/settings` route remains only for bookmarks.
+- **Dialogs and menus float over the page.** Settings is the `/settings` page and the only settings destination (ADR-0016): opening it from a recording leaves the player, so playback stops.
 - **The default view** at `/`, before a recording is open, is `Home`: every active recording (`Recording` or `Reconnecting`) in one row, and the 20 most recent complete recordings (`Saved` or `Partial`) in a second row below, both newest first by start time. The rows fill the window's width, showing as many cards as fit.
 - Watch and Home pages have no width cap. Forms (Settings) cap at `form-max-width` (760px) for readable line lengths.
 - **Search lives with its results**, in the library's toolbar, at every width. The app bar's search button (and `/`) opens the library and focuses the field. On phones, settings moves to the bottom bar; GitHub and Twitch links live in Settings › About.

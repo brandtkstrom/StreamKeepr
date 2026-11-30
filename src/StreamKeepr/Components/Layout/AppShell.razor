@@ -1,4 +1,3 @@
-@using StreamKeepr.Components.Features.Settings
 @implements IAsyncDisposable
 @inject UiPreferences Preferences
 @inject IJSRuntime JS
@@ -95,15 +94,11 @@
                         </MudBlazor.MudTooltip>
                     }
 
-                    @* A real link to the page, so it works before the circuit connects. With the
-                       circuit, AppShell.razor.js turns the click into the sheet's toggle. *@
+                    @* An ordinary link to the Settings page (ADR-0016). *@
                     <MudBlazor.MudIconButton Icon="@MudBlazor.Icons.Material.Rounded.Settings"
-                                             Class="@(SettingsOpen ? "sk-appbar-settings sk-pressed" : "sk-appbar-settings")"
-                                             Href="@SettingsSheetUrl.PagePath"
-                                             aria-label="Settings"
-                                             aria-controls="@(SettingsOpen ? SettingsSheet.Id : null)"
-                                             aria-expanded="@Aria.Bool(SettingsExpanded)"
-                                             data-settings-toggle />
+                                             Class="sk-appbar-settings"
+                                             Href="@SettingsPagePath"
+                                             aria-label="Settings" />
 
                     @if (AuthSlot is null)
                     {
@@ -175,13 +170,6 @@
                 </main>
             </MudBlazor.MudMainContent>
 
-            <SettingsSheet Open="@SettingsOpen"
-                           Compact="@_compact"
-                           NowPlaying="@NowPlaying"
-                           OnClose="CloseSettingsAsync">
-                @SettingsContent
-            </SettingsSheet>
-
             @* Not MudHidden: it renders nothing until its breakpoint is known, which would leave a
                phone without these links before the circuit connects. The bar renders until the
                provider reports a wide breakpoint, and components.css hides it at 960px and up. *@
@@ -189,7 +177,6 @@
             {
                 <BottomNav Current="@BottomNavCurrent"
                            LibraryOpen="@_modalOpen"
-                           SettingsExpanded="@SettingsExpanded"
                            RecordingActive="@RecordingActive"
                            DrawerId="@DrawerId"
                            OnLibrary="ToggleModalDrawer" />
@@ -224,8 +211,6 @@
     private bool _updatesPaused;
     private bool _reconnectModalVisible;
     private bool _disposed;
-    private string? _pushedSettingsUri;
-    private bool _closingSettings;
 
     [Parameter] public RenderFragment? ChildContent { get; set; }
 
@@ -241,18 +226,8 @@
     /// <summary>The open recording's title, shown in the dense top bar of a phone's watch page.</summary>
     [Parameter] public string? WatchTitle { get; set; }
 
-    /// <summary>The settings sheet's sections (design system: SettingsSheet).</summary>
-    [Parameter] public RenderFragment? SettingsContent { get; set; }
-
-    /// <summary>The recording on this page, for the phone sheet's now-playing strip.</summary>
-    [Parameter] public RecordingView? NowPlaying { get; set; }
-
-    private bool SettingsOpen => SettingsSheetUrl.IsOpen(Navigation.Uri);
-
-    private bool OnSettingsPage => SettingsSheetUrl.IsSettingsPage(Navigation.Uri);
-
-    // The Settings controls toggle the sheet everywhere but the page itself, where they are links.
-    private bool? SettingsExpanded => OnSettingsPage ? null : SettingsOpen;
+    /// <summary>The Settings page, the only settings destination (ADR-0016).</summary>
+    public const string SettingsPagePath = "/settings";
 
     private bool Watching => LibraryUrl.RecordingId(Navigation.Uri) is not null;
 
@@ -279,14 +254,11 @@
         {
             if (_modalOpen)
                 return BottomNavItem.Library;
-            if (SettingsOpen)
-                return BottomNavItem.Settings;
-
             string path = Navigation.ToAbsoluteUri(Navigation.Uri).AbsolutePath;
             return path switch
             {
                 "/" => BottomNavItem.Home,
-                SettingsSheetUrl.PagePath => BottomNavItem.Settings,
+                SettingsPagePath => BottomNavItem.Settings,
                 _ => null,
             };
         }
@@ -435,53 +407,6 @@
         return Task.CompletedTask;
     }
 
-    /// <summary>
-    /// Opens the settings sheet over this page, or closes it when open (design system:
-    /// SettingsSheet). Opening writes <c>?settings=open</c> as a new history entry on the same
-    /// page, so Back closes it and the page and its player stay. The module calls it for a clicked
-    /// link to the plain <c>/settings</c> page (the app bar, the bottom bar, the account menu).
-    /// </summary>
-    [JSInvokable]
-    public Task ToggleSettingsAsync()
-    {
-        if (SettingsOpen)
-            return CloseSettingsAsync();
-
-        if (OnSettingsPage)
-            return Task.CompletedTask;
-
-        string target = SettingsSheetUrl.Open(Navigation.Uri);
-        _pushedSettingsUri = Navigation.ToAbsoluteUri(target).AbsoluteUri;
-        Navigation.NavigateTo(target);
-        return Task.CompletedTask;
-    }
-
-    /// <summary>
-    /// Closes the sheet once. An entry this circuit pushed is undone with a step back through
-    /// history, so Back never reopens it; a shared or reloaded <c>?settings=open</c> is replaced.
-    /// </summary>
-    private async Task CloseSettingsAsync()
-    {
-        if (!SettingsOpen || _closingSettings)
-            return;
-
-        _closingSettings = true;
-        if (string.Equals(new Uri(Navigation.Uri).AbsoluteUri, _pushedSettingsUri, StringComparison.Ordinal))
-        {
-            try
-            {
-                await JS.InvokeVoidAsync("history.back");
-                return;
-            }
-            catch (Exception ex) when (ex is JSException or JSDisconnectedException)
-            {
-                Logger.LogDebug(ex, "Could not go back to close the settings sheet.");
-            }
-        }
-
-        Navigation.NavigateTo(SettingsSheetUrl.Close(Navigation.Uri), replace: true);
-    }
-
     /// <summary>Closes the temporary drawer; the module calls it on Escape.</summary>
     [JSInvokable]
     public Task CloseModalDrawer()
@@ -543,7 +468,6 @@
         string previous = _location;
         _location = e.Location;
         _history.Visit(e.Location);
-        _closingSettings = false;
         bool arrived = string.Equals(
             new Uri(e.Location).AbsoluteUri, _openModalOnArrivalAt, StringComparison.Ordinal);
         // A query-only change is a view change (search, filter, sort), not a new page: keep the

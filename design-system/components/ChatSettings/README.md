@@ -25,7 +25,7 @@ Settings › Chat: viewer preferences for the chat replay — one Chat sync offs
 - The font size scales conversation text, names, emotes and badges (upward only, 10px floor; badge images are 18px at 100%). Replies, gaps, the badge weights and the pane's header/footer keep their design sizes/weights.
 - The size slider renders its `value` once; the browser owns the thumb afterwards, for the same slow-round-trip reason as Chat sync.
 - The badge switch hides both badge images and their text chips; there is no second switch.
-- The Settings sheet opens over a playing recording, so a change applies to the open chat pane at once: the pane refetches around the playhead with the new offset. Playback never stops.
+- A change applies to an open chat pane at once: the pane refetches around the playhead with the new offset.
 - Positive shows chat later, negative earlier, the same sign the chat endpoint's `syncOffsetSec` takes.
 
 ## Later (planned, not built)
