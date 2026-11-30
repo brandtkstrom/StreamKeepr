@@ -115,7 +115,7 @@
     }
 
     private string Summary => Retention.Days is { } days
-        ? $"Recordings are deleted {days} {(days == 1 ? "day" : "days")} after they end. Open recordings are never deleted."
+        ? $"Recordings are deleted {days} {(days == 1 ? "day" : "days")} after they end, unless you keep them first. Open recordings are never deleted."
         : "Off. Recordings are kept until an admin deletes them.";
 
     // The period the draft stands for: null is Off. Invalid text is not a period.

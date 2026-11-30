@@ -68,13 +68,14 @@ public sealed class ExpiringSoonTests
     [Theory]
     [InlineData(-3, "Deleting soon")]
     [InlineData(0, "Deleting soon")]
-    [InlineData(30, "Expires in 1 min")]
-    [InlineData(59 * 60, "Expires in 59 min")]
-    [InlineData(3600, "Expires in 1 h")]
-    [InlineData(4 * 3600 + 1800, "Expires in 4 h")]
-    [InlineData(5 * 3600, "Expires in 5 h")]
-    [InlineData(23 * 3600 + 3599, "Expires in 23 h")]
-    public void The_countdown_reads_in_hours_then_minutes_and_says_deleting_soon_once_expired(
+    [InlineData(30, "Expires in 1m")]
+    [InlineData(59 * 60, "Expires in 59m")]
+    [InlineData(3600, "Expires in 1h")]
+    [InlineData(4 * 3600 + 1800, "Expires in 4h 30m")]
+    [InlineData(2 * 3600 + 14 * 60 + 59, "Expires in 2h 14m")]
+    [InlineData(5 * 3600, "Expires in 5h")]
+    [InlineData(23 * 3600 + 3599, "Expires in 23h 59m")]
+    public void The_countdown_reads_in_the_duration_format_and_says_deleting_soon_once_expired(
         int secondsUntil, string expected)
     {
         Assert.Equal(expected, ExpiringSoon.Countdown(Now.AddSeconds(secondsUntil), Now));

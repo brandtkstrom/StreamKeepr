@@ -92,7 +92,8 @@ The shell is MudBlazor's **Layout 2 wireframe** (Getting Started › Wireframes:
 ## Content and voice
 
 - Keep it short, plain and specific. Say what the machine is doing: "Recording now", "Processing", "Partial: gaps in capture", "1.2 TB free", "Live updates paused".
-- Dates are relative for the last two days ("Today", "Yesterday"), then "Wed, Nov 4". Durations are "2h 14m" in meta lines and "2:14:07" in timecodes.
+- Dates are relative for the last two days ("Today", "Yesterday"), then "Wed, Nov 4". Durations are "2h 14m" in meta lines and "2:14:07" in timecodes. The deletion countdown follows the duration format: "Expires in 5h 12m", "Expires in 12m". "Deleting soon" replaces it once the expiry has passed and shows until the hourly sweep deletes the session, so for up to an hour.
+- **Keep is a command, not a toggle.** On Details, a library row and an Expiring soon card the control is named for the next action ("Keep", then "Stop keeping"), never carries `aria-pressed`, and its accessible name matches its visible or tooltip label. The Kept chip carries the state. The pin is filled when kept and outlined when not, in `action-default`; `primary` is left to the focus ring and the selected-row tint.
 - Buttons are verbs: "Connect with Twitch", "Export MP4", "Copy playlist URL", "Stop recording". No exclamation marks, no emoji.
 - Destructive dialogs name the thing and the consequence: "Delete recording?" followed by "The files and watch progress are removed permanently." Their confirm button repeats the verb ("Delete"), not "OK".
 - Features that need a Twitch login stay visible but disabled, with a tooltip: "Connect Twitch to use this".
@@ -116,6 +117,8 @@ The shell is MudBlazor's **Layout 2 wireframe** (Getting Started › Wireframes:
 | Twitch account · channels · connection | `ManageAccounts` · `LiveTv` · `Wifi` |
 | Player | `PlayArrow` / `Pause`, `Replay10` / `Forward10`, `VolumeUp` / `VolumeOff`, `QueryStats`, `Chat`, `PictureInPictureAlt`, `WidthWide` (theater), `Fullscreen` |
 | Actions | `PlaylistPlay` (copy playlist URL) · `Output` (export MP4) · `Download` (download an export) · `ContentCopy` (copy stats) · `Delete` · `Stop` · `Refresh` · `Add` |
+| Keep · Kept | `PushPin`: filled when kept, outlined (`Icons.Material.Outlined.PushPin`) when not |
+| Expiring soon (a session's deletion countdown) | `HourglassBottom`, distinct from `HourglassTop` (Processing) |
 | Recording without a thumbnail | `Movie` |
 | Back · library · search · more | `ArrowBack` · `VideoLibrary` · `Search` · `MoreVert` |
 | GitHub link · Twitch link | `Icons.Custom.Brands.GitHub` · Twitch's Glitch mark (`wwwroot/img/twitch-glitch.svg`, full-colour image; never redrawn) |

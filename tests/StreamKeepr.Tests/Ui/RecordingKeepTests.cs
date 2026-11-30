@@ -38,7 +38,7 @@ public sealed class RecordingKeepTests
 
         var item = MoreActions.Item(context, cut, "data-keep");
         Assert.Contains("Keep", item.TextContent);
-        Assert.DoesNotContain("Don't keep", item.TextContent);
+        Assert.DoesNotContain("Stop keeping", item.TextContent);
         item.Click();
 
         var (id, kept, user) = Assert.Single(admin.Keeps);
@@ -57,7 +57,7 @@ public sealed class RecordingKeepTests
         Assert.Equal("Kept", cut.Find("[data-kept-badge]").TextContent.Trim());
         Assert.Empty(cut.FindAll("[data-details-expiry]"));
         var item = MoreActions.Item(context, cut, "data-keep");
-        Assert.Contains("Don't keep", item.TextContent);
+        Assert.Contains("Stop keeping", item.TextContent);
         item.Click();
 
         Assert.False(Assert.Single(admin.Keeps).Kept);
@@ -152,10 +152,13 @@ public sealed class RecordingKeepTests
 
         Assert.Equal("Kept", viewer.Find("[data-kept-badge]").TextContent.Trim());
         Assert.Empty(viewer.FindAll("[data-row-keep]"));
-        Assert.Equal("Don't keep recording: Title", admin.Find("[data-row-keep]").GetAttribute("aria-label"));
-        Assert.Equal("true", admin.Find("[data-row-keep]").GetAttribute("aria-pressed"));
+        Assert.Equal("Stop keeping recording: Title", admin.Find("[data-row-keep]").GetAttribute("aria-label"));
+        Assert.Null(admin.Find("[data-row-keep]").GetAttribute("aria-pressed"));
         Assert.Equal("Keep recording: Title", unkept.Find("[data-row-keep]").GetAttribute("aria-label"));
-        Assert.Equal("false", unkept.Find("[data-row-keep]").GetAttribute("aria-pressed"));
+        Assert.Null(unkept.Find("[data-row-keep]").GetAttribute("aria-pressed"));
+        // Fill shows the "on" state only: filled (Rounded) when kept, outlined when not.
+        Assert.Contains(admin.Find("[data-row-keep] svg path[d]").GetAttribute("d")!, MudBlazor.Icons.Material.Rounded.PushPin);
+        Assert.Contains(unkept.Find("[data-row-keep] svg path[d]").GetAttribute("d")!, MudBlazor.Icons.Material.Outlined.PushPin);
         Assert.Empty(unkept.FindAll("[data-kept-badge]"));
     }
 

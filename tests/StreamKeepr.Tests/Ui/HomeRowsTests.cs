@@ -191,7 +191,7 @@ public sealed class HomeRowsTests
         Assert.Equal(["Recording now", "Recent recordings", "Expiring soon"], headings);
         string[] meta = [.. Cards(cut, "Expiring soon").Select(card => card.QuerySelector("[data-card-meta]")!.TextContent)];
         Assert.Equal(
-            ["Ann A · Deleting soon", "Bob B · Expires in 5 h", "Ann A · Expires in 23 h"],
+            ["Ann A · Deleting soon", "Bob B · Expires in 5h", "Ann A · Expires in 23h"],
             meta);
         // The Recent row keeps the usual date meta.
         Assert.DoesNotContain("Expires", Cards(cut, "Recent recordings")[0].QuerySelector("[data-card-meta]")!.TextContent);
@@ -275,7 +275,7 @@ public sealed class HomeRowsTests
         clock.Advance(TimeSpan.FromMinutes(31));
 
         cut.WaitForAssertion(() => Assert.Equal(["ann-soon"], CardIds(cut, "Expiring soon")));
-        Assert.Equal("Ann A · Expires in 23 h",
+        Assert.Equal("Ann A · Expires in 23h 59m",
             Cards(cut, "Expiring soon")[0].QuerySelector("[data-card-meta]")!.TextContent);
     }
 
