@@ -8,7 +8,6 @@
 @inject IOptions<AuthOptions> Auth
 @inject IOptions<LinksOptions> Links
 @inject AdminSessionState Session
-@inject IChannelsView Channels
 @implements IDisposable
 
 @* Spec: docs/details-auth-settings-contract.md §8; design system: SettingsPage. The content
@@ -35,7 +34,7 @@
                     @current
                     @if (current == SettingsTab.Channels)
                     {
-                        <span class="sk-settings-tab-count" data-settings-tab-count>@ChannelCount</span>
+                        <ChannelCount />
                     }
                 </button>
             }
@@ -104,24 +103,8 @@
 @code {
     private static readonly SettingsTab[] AllTabs = [SettingsTab.Channels, SettingsTab.Chat, SettingsTab.Account];
 
-    private readonly ElementReference[] _tabButtons = new ElementReference[3];
+    private readonly ElementReference[] _tabButtons = new ElementReference[AllTabs.Length];
     private SettingsTab _tab;
-
-    private int ChannelCount
-    {
-        get
-        {
-            try
-            {
-                return Channels.All.Count;
-            }
-            catch (UnauthorizedAccessException)
-            {
-                // The session ended under the page; the shell re-renders the signed-out branch.
-                return 0;
-            }
-        }
-    }
 
     private static string TabId(SettingsTab tab) => $"sk-settings-tab-{tab.Fragment()}";
 
@@ -132,7 +115,6 @@
         Session.Changed += OnSessionChanged;
         _tab = SettingsTabs.FromUri(Navigation.Uri);
         Navigation.LocationChanged += OnLocationChanged;
-        Channels.Changed += OnSessionChanged;
     }
 
     // The fragment selects the tab, so a link, Back or an edit to the URL all land here.
@@ -168,6 +150,5 @@
     {
         Session.Changed -= OnSessionChanged;
         Navigation.LocationChanged -= OnLocationChanged;
-        Channels.Changed -= OnSessionChanged;
     }
 }

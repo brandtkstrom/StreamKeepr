@@ -1,0 +1,40 @@
+@using StreamKeepr.Ui
+@implements IDisposable
+@inject IChannelsView Channels
+@inject ILogger<ChannelCount> Logger
+
+@* The Channels tab's count. A component of its own, rendered only signed in, so signed out
+   nothing resolves the ChannelsView (the server-side guard for channel data). *@
+<span class="sk-settings-tab-count" data-settings-tab-count>@_count</span>
+
+@code {
+    private int _count;
+
+    protected override void OnInitialized()
+    {
+        Channels.Changed += OnChanged;
+        Refresh();
+    }
+
+    private void Refresh()
+    {
+        try
+        {
+            _count = Channels.All.Count;
+        }
+        catch (UnauthorizedAccessException ex)
+        {
+            // The session ended under the page; the shell re-renders the signed-out branch.
+            Logger.LogDebug(ex, "Channel count hidden: the circuit is no longer signed in.");
+            _count = 0;
+        }
+    }
+
+    private void OnChanged() => _ = InvokeAsync(() =>
+    {
+        Refresh();
+        StateHasChanged();
+    });
+
+    public void Dispose() => Channels.Changed -= OnChanged;
+}
