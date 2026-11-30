@@ -792,7 +792,9 @@ mark.sk-mark { background: var(--highlight); color: var(--highlight-contrast-tex
 /* Following the newest row, the log paints no scrollbar: its thumb and track go transparent, so
    the bar keeps its place and the rows do not reflow. Removing it with scrollbar-width: none
    would reclaim the gutter and shift every row. Older WebKit, which has no scrollbar-color,
-   hides it with the pseudo-element instead; its scrollbars are overlays, so nothing reflows.
+   hides it with the pseudo-element instead. Its default overlay scrollbars take no width, but
+   with classic scrollbars forced on (macOS "Always show scrollbars") the gutter goes with the
+   bar there and the rows reflow by its width. That engine is not covered by the E2E suite.
    Wheel, touch, keyboard and programmatic scrolling still work either way. The module flips
    data-scrollbar to "visible" while the viewer is behind or has just scrolled. */
 .sk-chat-log[data-scrollbar="hidden"] { scrollbar-color: transparent transparent; }

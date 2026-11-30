@@ -1029,6 +1029,10 @@ export function createChatPane(root, {
     if (atBottom !== following) {
       following = atBottom;
       if (following) newCount = 0;
+      // Only the viewer's scroll brings chat back to the end here: the jump and a fresh window
+      // set following themselves, and the glide returns above. Keep the bar for the idle delay
+      // so a wheel-down, End or momentum does not drop it the moment it lands.
+      if (following) revealScrollbar();
       updateFollowingUi();
     }
   }

@@ -1811,6 +1811,29 @@ describe("chat scrollbar", () => {
     pane.dispose();
   });
 
+  it("keeps the bar after scrolling back to the newest row, then hides it when idle", async () => {
+    const { pane, log } = await openPane();
+    playPaused(1, 3);
+    settle();
+    scrollAway(log);
+    // The reveal from the wheel up has long expired; the bar stays only because chat is behind.
+    settle();
+
+    // A wheel down (or End, or momentum) back to the end is not scroll intent.
+    log.dispatchEvent(new WheelEvent("wheel", { deltaY: 100, bubbles: true }));
+    log.scrollTop = end(log);
+    log.dispatchEvent(new Event("scroll"));
+    expect(bar(log)).toBe("visible");
+
+    frames(30);
+    expect(bar(log)).toBe("visible");
+
+    frames(30);
+    expect(bar(log)).toBe("hidden");
+
+    pane.dispose();
+  });
+
   it("reveals the bar on scroll intent, then hides it after the idle delay", async () => {
     const { pane, log } = await openPane();
     playPaused(1, 3);

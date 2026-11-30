@@ -48,7 +48,7 @@ public sealed class ChatJourneyTests(MockAppFixture app)
     }
 
     [Fact]
-    public async Task The_scrollbar_appears_on_scroll_intent_and_hides_when_idle()
+    public async Task The_scrollbar_hides_while_following_and_shows_on_scroll_intent_or_behind()
     {
         await using Journey session = await LibraryJourneyTests.OpenAsync(app);
         IPage page = session.Page;
@@ -57,18 +57,53 @@ public sealed class ChatJourneyTests(MockAppFixture app)
         // The pane follows the newest row, so the bar is painted transparent: it keeps its
         // gutter (no reflow) but cannot be seen. The contract fixes that mechanism.
         await Assertions.Expect(log).ToHaveAttributeAsync("data-scrollbar", "hidden");
-        Assert.True(await ThumbIsTransparentAsync(log));
+        Assert.Equal(Transparent, await ThumbColourAsync(log));
 
         // A press on the log itself is the viewer's scroll intent: the bar paints at once.
         // (4, 4) is inside the log's padding, so the log is the target, not a row.
         await log.ClickAsync(new() { Position = new() { X = 4, Y = 4 } });
         await Assertions.Expect(log).ToHaveAttributeAsync("data-scrollbar", "visible");
-        Assert.False(await ThumbIsTransparentAsync(log));
+        Assert.NotEqual(Transparent, await ThumbColourAsync(log));
 
-        // Still following with no further input, it fades out after the idle delay.
+        // Still following with no further input, it hides again after the idle delay.
         await Assertions.Expect(log).ToHaveAttributeAsync("data-scrollbar", "hidden",
             new() { Timeout = 5_000 });
-        Assert.True(await ThumbIsTransparentAsync(log));
+        Assert.Equal(Transparent, await ThumbColourAsync(log));
+
+        // Make the seeded chat overflow so there is somewhere to scroll.
+        await log.EvaluateAsync("log => { log.style.maxHeight = '48px'; }");
+        await page.WaitForFunctionAsync(
+            "() => { const l = document.querySelector('[data-sk=chat-log]'); return l.scrollHeight > l.clientHeight + 24; }",
+            null, new() { Timeout = 5_000 });
+
+        // Back at the newest row by keyboard (End is not scroll intent), the bar hides once the
+        // idle delay passes.
+        await log.FocusAsync();
+        await page.Keyboard.PressAsync("End");
+        await page.WaitForFunctionAsync(
+            "() => { const l = document.querySelector('[data-sk=chat-log]'); return l.scrollTop > 0 && l.scrollTop + l.clientHeight >= l.scrollHeight - 1; }",
+            null, new() { Timeout = 5_000 });
+        await Assertions.Expect(log).ToHaveAttributeAsync("data-scrollbar", "hidden",
+            new() { Timeout = 5_000 });
+
+        // A hidden bar does not stop the keyboard: PageUp moves the log, and leaving the newest
+        // row shows the bar, which stays while chat is behind.
+        double before = await log.EvaluateAsync<double>("l => l.scrollTop");
+        await page.Keyboard.PressAsync("PageUp");
+        await page.WaitForFunctionAsync(
+            "before => document.querySelector('[data-sk=chat-log]').scrollTop < before",
+            before, new() { Timeout = 5_000 });
+        await Assertions.Expect(page.Locator("[data-sk='chat-jump']")).ToBeVisibleAsync(
+            new() { Timeout = 5_000 });
+        await Assertions.Expect(log).ToHaveAttributeAsync("data-scrollbar", "visible");
+        await page.WaitForTimeoutAsync(1_200);
+        Assert.Equal("visible", await log.GetAttributeAsync("data-scrollbar"));
+        Assert.NotEqual(Transparent, await ThumbColourAsync(log));
+
+        // "Jump to current time" hides it at once, with no idle delay.
+        await page.Locator("[data-sk='chat-jump']").ClickAsync();
+        Assert.Equal("hidden", await log.GetAttributeAsync("data-scrollbar"));
+        Assert.Equal(Transparent, await ThumbColourAsync(log));
     }
 
     [Fact]
@@ -638,11 +673,7 @@ public sealed class ChatJourneyTests(MockAppFixture app)
         if (await pane.GetAttributeAsync("data-open") != "true")
             await page.Locator("[data-sk-player] [data-sk='chat']").ClickAsync();
 
-        ILocator seek = page.Locator("[data-sk='seek']");
-        await seek.FocusAsync();
-        await page.Keyboard.PressAsync("Home");
-        for (int i = 0; i < 4; i++)
-            await page.Keyboard.PressAsync("ArrowRight");
+        await SeekToChatAsync(page);
 
         ILocator log = page.Locator("[data-sk='chat-log']");
         await log.GetByText("Welcome to the Mock stream").WaitForAsync(new() { Timeout = 20_000 });
@@ -941,12 +972,15 @@ public sealed class ChatJourneyTests(MockAppFixture app)
         public double ContentBottom { get; set; }
     }
 
-    /// <summary>Whether the log's scrollbar thumb is painted transparent (hidden).</summary>
-    private static Task<bool> ThumbIsTransparentAsync(ILocator log) => log.EvaluateAsync<bool>(
+    private const string Transparent = "rgba(0, 0, 0, 0)";
+
+    /// <summary>The log's computed scrollbar thumb colour, or its whole value when not a colour pair.</summary>
+    private static Task<string> ThumbColourAsync(ILocator log) => log.EvaluateAsync<string>(
         """
         el => {
-          const [thumb] = getComputedStyle(el).scrollbarColor.match(/^rgba?\([^)]*\)/);
-          return thumb === 'rgba(0, 0, 0, 0)';
+          const value = getComputedStyle(el).scrollbarColor;
+          const match = value.match(/^rgba?\([^)]*\)/);
+          return match ? match[0] : value;
         }
         """);
 
