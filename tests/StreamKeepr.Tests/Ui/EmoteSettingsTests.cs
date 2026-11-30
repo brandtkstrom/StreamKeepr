@@ -21,12 +21,12 @@ public sealed class EmoteSettingsTests
         Assert.Equal(
             ["BetterTTV", "7TV", "FrankerFaceZ"],
             group.QuerySelectorAll("label").Select(label => label.TextContent.Trim()));
-        // The group sits after Show badges and before the font controls.
+        // The group ends the panel: after the font controls and Show badges (#379 order).
         string markup = cut.Markup;
         int badges = markup.IndexOf("data-chat-badges-help", StringComparison.Ordinal);
         int emotes = markup.IndexOf("data-chat-emotes>", StringComparison.Ordinal);
         int font = markup.IndexOf("data-chat-font-scale", StringComparison.Ordinal);
-        Assert.True(badges >= 0 && badges < emotes && emotes < font);
+        Assert.True(font >= 0 && font < badges && badges < emotes);
     }
 
     [Fact]
