@@ -12,7 +12,9 @@
                      Title="Connection status"
                      Icon="@MudBlazor.Icons.Material.Rounded.Wifi"
                      data-connection-status>
-        <MudBlazor.MudSimpleTable Dense="true" Elevation="0" Class="sk-connection-status">
+        @* The summary is what to read at a glance: health (with its reason when it is not
+           healthy), the EventSub connection, and coverage. The rest is in Details. *@
+        <MudBlazor.MudSimpleTable Dense="true" Elevation="0" Class="sk-connection-status" data-connection-summary>
             <tbody>
                 <tr>
                     <th scope="row">Service health</th>
@@ -20,13 +22,9 @@
                         <StatusChip Status="@HealthChip(status.Health)" Label="@status.Health.ToString()" />
                         @if (!string.IsNullOrWhiteSpace(status.HealthDescription))
                         {
-                            <span class="detail">@status.HealthDescription</span>
+                            <span class="detail" data-health-description>@status.HealthDescription</span>
                         }
                     </td>
-                </tr>
-                <tr>
-                    <th scope="row">Transport</th>
-                    <td data-transport>@status.Transport</td>
                 </tr>
                 <tr>
                     <th scope="row">Connection</th>
@@ -47,28 +45,6 @@
                         </td>
                     </tr>
                 }
-                <tr>
-                    <th scope="row">Last message</th>
-                    <td data-last-message>@Format.Ago(status.LastMessageAt, status.Now)</td>
-                </tr>
-                <tr>
-                    <th scope="row">Last poll</th>
-                    <td data-last-poll>
-                        <span data-poll-attempt>@Format.Ago(status.LastPollAt, status.Now)</span>
-                        @if (status.LastSuccessfulPollAt is { } succeeded && succeeded < status.LastPollAt)
-                        {
-                            <span class="detail" data-poll-success>last successful @Format.Ago(status.LastSuccessfulPollAt, status.Now)</span>
-                        }
-                    </td>
-                </tr>
-                <tr>
-                    <th scope="row">Twitch API</th>
-                    <td data-api-time>@Format.Milliseconds(status.ApiRoundTrip)</td>
-                </tr>
-                <tr>
-                    <th scope="row">Poll interval</th>
-                    <td data-poll-interval>@Format.Every(status.PollInterval)</td>
-                </tr>
             </tbody>
         </MudBlazor.MudSimpleTable>
 
@@ -82,6 +58,39 @@
                 <span>All channels are polled @Format.Every(status.UncoveredPollInterval).ToLowerInvariant() until every channel is covered.</span>
             </MudBlazor.MudAlert>
         }
+        <details class="sk-connection-details" data-connection-details>
+            <summary>Details</summary>
+            <MudBlazor.MudSimpleTable Dense="true" Elevation="0" Class="sk-connection-status">
+                <tbody>
+                    <tr>
+                        <th scope="row">Transport</th>
+                        <td data-transport>@status.Transport</td>
+                    </tr>
+                    <tr>
+                        <th scope="row">Last message</th>
+                        <td data-last-message>@Format.Ago(status.LastMessageAt, status.Now)</td>
+                    </tr>
+                    <tr>
+                        <th scope="row">Last poll</th>
+                        <td data-last-poll>
+                            <span data-poll-attempt>@Format.Ago(status.LastPollAt, status.Now)</span>
+                            @if (status.LastSuccessfulPollAt is { } succeeded && succeeded < status.LastPollAt)
+                            {
+                                <span class="detail" data-poll-success>last successful @Format.Ago(status.LastSuccessfulPollAt, status.Now)</span>
+                            }
+                        </td>
+                    </tr>
+                    <tr>
+                        <th scope="row">Twitch API</th>
+                        <td data-api-time>@Format.Milliseconds(status.ApiRoundTrip)</td>
+                    </tr>
+                    <tr>
+                        <th scope="row">Poll interval</th>
+                        <td data-poll-interval>@Format.Every(status.PollInterval)</td>
+                    </tr>
+                </tbody>
+            </MudBlazor.MudSimpleTable>
+        </details>
     </SettingsSection>
 }
 

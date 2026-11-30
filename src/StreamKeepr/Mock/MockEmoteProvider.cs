@@ -1,5 +1,3 @@
-using Microsoft.Extensions.Options;
-using StreamKeepr.Configuration;
 using StreamKeepr.Infrastructure.Emotes;
 
 namespace StreamKeepr.Mock;
@@ -8,8 +6,8 @@ namespace StreamKeepr.Mock;
 /// The Mock profile's fixed third-party catalog. It replaces the BetterTTV provider so local and
 /// E2E runs never call <c>api.betterttv.net</c>, and its image URLs use the reserved
 /// <c>.invalid</c> host so the browser never calls <c>cdn.betterttv.net</c> either. The E2E
-/// journey intercepts that host and serves the image bytes itself. The fixture is always
-/// enabled so a Mock run renders it regardless of the production BetterTTV flag.
+/// journey intercepts that host and serves the image bytes itself. Its enablement is the
+/// BetterTTV app setting, seeded from <c>appsettings.Mock.json</c> like any provider.
 /// </summary>
 internal sealed class MockEmoteProvider : IEmoteProvider
 {
@@ -26,13 +24,7 @@ internal sealed class MockEmoteProvider : IEmoteProvider
         new(MissingImageId, "BrokenEmote", Animated: false),
     ];
 
-    private readonly IOptions<ChatOptions> _options;
-
-    public MockEmoteProvider(IOptions<ChatOptions> options) => _options = options;
-
     public string Id => BttvEmoteProvider.ProviderId;
-
-    public bool Enabled => true;
 
     public Task<IReadOnlyList<EmoteCatalogEntry>> GetGlobalAsync(CancellationToken ct) =>
         Task.FromResult<IReadOnlyList<EmoteCatalogEntry>>(Fixture);
@@ -42,5 +34,5 @@ internal sealed class MockEmoteProvider : IEmoteProvider
         Task.FromResult<IReadOnlyList<EmoteCatalogEntry>>([]);
 
     public EmoteImageSet GetImageSet(EmoteCatalogEntry entry) =>
-        BttvEmoteImage.Create(ImageHost, entry, _options.Value.Emotes.Animated);
+        BttvEmoteImage.Create(ImageHost, entry);
 }

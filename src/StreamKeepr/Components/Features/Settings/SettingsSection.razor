@@ -1,20 +1,40 @@
-@* Design system: SettingsPage, SettingsSheet. One Settings section: an outlined MudPaper holding
-   a section labelled by its h2 (MudText h6), titled after a meaningful icon. Inside the settings
-   sheet, whose own title is the h2, the heading is an h3 in subtitle1 and sections are divided
-   by rules instead. Additional attributes (id, data hooks) apply to the section. *@
-<MudBlazor.MudPaper Elevation="0" Outlined="true" Class="sk-panel sk-settings-section">
-    <section aria-labelledby="@HeadingId" @attributes="AdditionalAttributes">
-        <div class="sk-settings-title">
-            <MudBlazor.MudIcon Icon="@Icon" />
-            <MudBlazor.MudText Typo="@(InSheet ? MudBlazor.Typo.subtitle1 : MudBlazor.Typo.h6)"
-                              HtmlTag="@(InSheet ? "h3" : "h2")"
-                              id="@HeadingId">@Title</MudBlazor.MudText>
-        </div>
+@* Design system: SettingsPage. One Settings section: an outlined MudPaper holding
+   a section labelled by its h2 (MudText h6), titled after a meaningful icon. Additional
+   attributes (id, data hooks) apply to the section. *@
+@if (Compact)
+{
+    @* A bare group for a host that supplies its own frame and title (the chat-preferences
+       popover): no card, no icon heading. *@
+    <div @attributes="AdditionalAttributes">
+        @ChildContent
+    </div>
+}
+else if (Bare)
+{
+    @* Inside a Settings tab the tab names the panel, so there is no card and no heading. *@
+    <section class="sk-settings-bare" aria-label="@Title" @attributes="AdditionalAttributes">
         @ChildContent
     </section>
-</MudBlazor.MudPaper>
+}
+else
+{
+    <MudBlazor.MudPaper Elevation="0" Outlined="true" Class="sk-panel sk-settings-section">
+        <section aria-labelledby="@HeadingId" @attributes="AdditionalAttributes">
+            <div class="sk-settings-title">
+                <MudBlazor.MudIcon Icon="@Icon" />
+                <MudBlazor.MudText Typo="MudBlazor.Typo.h6"
+                                  HtmlTag="h2"
+                                  id="@HeadingId">@Title</MudBlazor.MudText>
+            </div>
+            @ChildContent
+        </section>
+    </MudBlazor.MudPaper>
+}
 
 @code {
+    /// <summary>Renders only the content, for a panel inside the Settings tabs.</summary>
+    [Parameter] public bool Bare { get; set; }
+
     /// <summary>The heading's id, unique on the page; the section is labelled by it.</summary>
     [Parameter, EditorRequired] public string HeadingId { get; set; } = "";
 
@@ -25,8 +45,8 @@
 
     [Parameter] public RenderFragment? ChildContent { get; set; }
 
-    /// <summary>Set by <see cref="SettingsSheet"/> around its sections.</summary>
-    [CascadingParameter(Name = SettingsSheet.InSheetName)] public bool InSheet { get; set; }
+    /// <summary>Renders the content alone, without the card, icon or heading.</summary>
+    [Parameter] public bool Compact { get; set; }
 
     [Parameter(CaptureUnmatchedValues = true)]
     public IReadOnlyDictionary<string, object>? AdditionalAttributes { get; set; }

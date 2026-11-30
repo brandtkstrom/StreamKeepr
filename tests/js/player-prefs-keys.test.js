@@ -79,6 +79,18 @@ describe("player-keys.js", () => {
     expect(press("x")).toBeNull();
   });
 
+  it("ignores keys inside the chat pane and the chat-preferences panel", () => {
+    // The phone Chat tab's panel sits outside the pane, so it carries its own hook.
+    for (const hook of ["data-sk-chat", "data-chat-prefs"]) {
+      const host = document.createElement("div");
+      host.setAttribute(hook, "");
+      const button = document.createElement("button");
+      host.append(button);
+      expect(press("ArrowLeft", button), hook).toBeNull();
+      expect(press("k", button), hook).toBeNull();
+    }
+  });
+
   it("leaves / and Esc to search and ignores modified keys", () => {
     expect(press("/")).toBeNull();
     expect(press("Escape")).toBeNull();
@@ -106,16 +118,6 @@ describe("player-keys.js", () => {
     // A MudDialog is a div[role=dialog]; focus may sit on the page behind it.
     document.body.innerHTML = "<div role='dialog'><p>Hi</p></div>";
     expect(press("m")).toBeNull();
-  });
-
-  it("pauses while focus is inside the settings sheet, and only then", () => {
-    // The desktop sheet has no overlay: the player keeps its keys while focus is beside it.
-    document.body.innerHTML = `
-      <aside id="sk-settings"><div data-settings-sheet><button id="in-sheet">Close</button></div></aside>
-      <div data-sk-player tabindex="0" id="player"></div>`;
-    expect(press("k", document.getElementById("in-sheet"))).toBeNull();
-    expect(press("j", document.getElementById("in-sheet"))).toBeNull();
-    expect(press("k", document.getElementById("player"))).toBe("toggle-play");
   });
 
   it("lets buttons, sliders, and the drawer keep their own keys", () => {

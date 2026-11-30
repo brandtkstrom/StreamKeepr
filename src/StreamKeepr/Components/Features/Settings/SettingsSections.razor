@@ -1,6 +1,7 @@
 @using StreamKeepr.Infrastructure.Twitch
 @using StreamKeepr.Components.Features.Library
-@using Microsoft.AspNetCore.Components.Forms
+@using Microsoft.AspNetCore.Components.Routing
+@using StreamKeepr.Ui
 @using Microsoft.Extensions.Options
 @using StreamKeepr.Configuration
 @inject NavigationManager Navigation
@@ -9,53 +10,49 @@
 @inject AdminSessionState Session
 @implements IDisposable
 
-@* Spec: docs/details-auth-settings-contract.md §8; design system: SettingsPage. The sections
-   the /settings page shows, shared so the settings sheet (F2) never drifts from the page.
+@* Spec: docs/details-auth-settings-contract.md §8; design system: SettingsPage. The content
+   of the /settings page (Channels · Chat · Account tabs).
    Signed out it never creates a ChannelsView, which is the server-side guard for channel data
    and changes; Chat is the viewer's own preference, so it shows either way. *@
-@if (HttpsRequired)
-{
-    <MudBlazor.MudAlert Severity="MudBlazor.Severity.Info" Dense="true" role="note" data-https-note>
-        Twitch sign-in needs HTTPS through the reverse proxy. This page is plain HTTP.
-    </MudBlazor.MudAlert>
-}
-
 <AuthorizeView>
     <Authorized>
-        <SettingsSection id="twitch"
-                         HeadingId="sk-settings-twitch"
-                         Title="Twitch account"
-                         Icon="@MudBlazor.Icons.Material.Rounded.ManageAccounts">
-            <div class="sk-settings-account">
-                <ChannelAvatar Login="@TwitchAccount.Login(context.User)"
-                               Name="@TwitchAccount.DisplayName(context.User)"
-                               ImageUrl="@TwitchAccount.AvatarUrl(context.User)"
-                               Decorative="true" />
-                <div class="who">
-                    <MudBlazor.MudText Typo="MudBlazor.Typo.subtitle1" data-account-name>@TwitchAccount.DisplayName(context.User)</MudBlazor.MudText>
-                    <MudBlazor.MudText Typo="MudBlazor.Typo.caption" data-account-login>@TwitchAccount.Login(context.User)</MudBlazor.MudText>
-                </div>
-                <span class="sk-settings-connected" data-account-connected>
-                    <span class="sk-auth-dot" aria-hidden="true"></span>
-                    <span>Connected<span class="sk-visually-hidden"> to Twitch</span></span>
-                </span>
-                <form method="post" action="@AdminAuth.LogoutPath" class="actions">
-                    <AntiforgeryToken />
-                    <input type="hidden" name="returnUrl" value="@AuthLinks.SignOutReturnUrl(SettingsSheetUrl.PagePath, Auth.Value.IsPrivate)" />
-                    <MudBlazor.MudButton Variant="MudBlazor.Variant.Outlined"
-                                         ButtonType="MudBlazor.ButtonType.Submit"
-                                         data-settings-disconnect>
-                        @AuthLinks.SignOutLabel(Auth.Value.IsPrivate)
-                    </MudBlazor.MudButton>
-                </form>
-            </div>
-        </SettingsSection>
-
-        <ChannelSettings />
-        <ChatSettings />
-        <ConnectionStatusPanel />
+        <div class="sk-settings-tabs" role="tablist" aria-label="Settings" data-settings-tabs>
+            @foreach (SettingsTab tab in AllTabs)
+            {
+                SettingsTab current = tab;
+                <button type="button"
+                        role="tab"
+                        id="@TabId(current)"
+                        class="sk-settings-tab"
+                        aria-selected="@(_tab == current ? "true" : "false")"
+                        aria-controls="@PanelId(current)"
+                        tabindex="@(_tab == current ? 0 : -1)"
+                        @ref="_tabButtons[(int)current]"
+                        @onclick="() => SelectAsync(current)"
+                        @onkeydown="args => OnTabKeyDownAsync(args, current)"
+                        data-settings-tab="@current.Fragment()">
+                    @current
+                    @if (current == SettingsTab.Channels)
+                    {
+                        <ChannelCount />
+                    }
+                </button>
+            }
+        </div>
+        @* Every panel stays mounted, so a half-typed channel or a dragged range survives a
+           tab switch; only the selected one is shown. *@
+        <div role="tabpanel" id="@PanelId(SettingsTab.Channels)" aria-labelledby="@TabId(SettingsTab.Channels)" hidden="@(_tab != SettingsTab.Channels)" class="sk-settings-panel" data-settings-panel="channels">
+            <ChannelSettings Bare="true" />
+        </div>
+        <div role="tabpanel" id="@PanelId(SettingsTab.Chat)" aria-labelledby="@TabId(SettingsTab.Chat)" hidden="@(_tab != SettingsTab.Chat)" class="sk-settings-panel" data-settings-panel="chat">
+            <ChatSettings Bare="true" />
+        </div>
+        <div role="tabpanel" id="@PanelId(SettingsTab.Account)" aria-labelledby="@TabId(SettingsTab.Account)" hidden="@(_tab != SettingsTab.Account)" class="sk-settings-panel" data-settings-panel="account">
+            <AccountSettings User="context.User" />
+        </div>
     </Authorized>
     <NotAuthorized>
+        <HttpsNote />
         <MudBlazor.MudPaper Elevation="0" Outlined="true" Class="sk-panel sk-settings-signin">
             <section aria-labelledby="sk-settings-signin" data-settings-signed-out>
                 @if (Session.Expired)
@@ -104,20 +101,54 @@
 </SettingsSection>
 
 @code {
-    // Plain HTTP outside localhost cannot complete Twitch sign-in (twitch-auth contract §6).
-    private bool HttpsRequired
+    private static readonly SettingsTab[] AllTabs = [SettingsTab.Channels, SettingsTab.Chat, SettingsTab.Account];
+
+    private readonly ElementReference[] _tabButtons = new ElementReference[AllTabs.Length];
+    private SettingsTab _tab;
+
+    private static string TabId(SettingsTab tab) => $"sk-settings-tab-{tab.Fragment()}";
+
+    private static string PanelId(SettingsTab tab) => $"sk-settings-panel-{tab.Fragment()}";
+
+    protected override void OnInitialized()
     {
-        get
-        {
-            var uri = new Uri(Navigation.Uri);
-            return uri.Scheme == Uri.UriSchemeHttp
-                && !AdminAuth.IsLocalHost(new HostString(uri.Authority));
-        }
+        Session.Changed += OnSessionChanged;
+        _tab = SettingsTabs.FromUri(Navigation.Uri);
+        Navigation.LocationChanged += OnLocationChanged;
     }
 
-    protected override void OnInitialized() => Session.Changed += OnSessionChanged;
+    // The fragment selects the tab, so a link, Back or an edit to the URL all land here.
+    private void OnLocationChanged(object? sender, LocationChangedEventArgs e)
+    {
+        _tab = SettingsTabs.FromUri(e.Location);
+        _ = InvokeAsync(StateHasChanged);
+    }
+
+    // Replaces the fragment rather than adding an entry, so Back and the exit behave as before.
+    private Task SelectAsync(SettingsTab tab)
+    {
+        _tab = tab;
+        Navigation.NavigateTo(SettingsTabs.WithTab(Navigation.Uri, tab), replace: true);
+        return Task.CompletedTask;
+    }
+
+    // Arrow keys move between tabs and select, wrapping; Tab leaves the tablist as usual.
+    private async Task OnTabKeyDownAsync(KeyboardEventArgs args, SettingsTab from)
+    {
+        int step = args.Key switch { "ArrowRight" => 1, "ArrowLeft" => -1, _ => 0 };
+        if (step == 0)
+            return;
+
+        SettingsTab next = AllTabs[(((int)from + step) % AllTabs.Length + AllTabs.Length) % AllTabs.Length];
+        await SelectAsync(next);
+        await _tabButtons[(int)next].FocusAsync();
+    }
 
     private void OnSessionChanged() => _ = InvokeAsync(StateHasChanged);
 
-    public void Dispose() => Session.Changed -= OnSessionChanged;
+    public void Dispose()
+    {
+        Session.Changed -= OnSessionChanged;
+        Navigation.LocationChanged -= OnLocationChanged;
+    }
 }

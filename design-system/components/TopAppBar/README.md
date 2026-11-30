@@ -21,7 +21,7 @@ The `MudAppBar` across the top: 64px on desktop with a labeled library toggle, w
             </button>
         }
         <MudIconButton Icon="@Icons.Material.Rounded.Search" data-library-search aria-label="Search library" OnClick="OpenSearch" />
-        <MudIconButton Icon="@Icons.Material.Rounded.Settings" Href="/settings" aria-label="Settings" data-settings-toggle />
+        <MudIconButton Icon="@Icons.Material.Rounded.Settings" Href="/settings" aria-label="Settings" />
         <TwitchAccount />
     </div>
 </MudAppBar>
@@ -34,7 +34,7 @@ The `MudAppBar` across the top: 64px on desktop with a labeled library toggle, w
 - The wordmark leads below the toggle: the mark (28px; 24px dense) and "Stream" in `text-primary` / "Keepr" in `primary`, in `wordmark` type. The logo carries no state and no red.
 - **The tally is the one loud element.** A pill on `rec` at 12% tint, a pulsing 8px `rec` dot and sentence case: "2 channels recording" (singular "1 channel recording"), tabular numerals. It opens the library filtered to `state=recording` on the current page, and is wide only; the bottom bar's Library dot carries the state below Md. In theater mode it is a status span, not a button.
 - **Search lives in the library**, with its results. The app bar carries only a `Search` icon button: it opens the library and focuses `[data-search-input]`. `/` does the same; `SearchField.razor.js` owns the debounce. The app bar has no search field.
-- **Settings** is a real link to `/settings`, so it works before the circuit connects; with the circuit the shell turns the click into the `SettingsSheet` toggle (`aria-expanded`, `aria-controls="sk-settings"`, a `primary` tint while open). On the `/settings` page it is a plain link.
+- **Settings** is a real link to `/settings`, so it works before the circuit connects, and an ordinary navigation with it (ADR-0016).
 - **The account is an avatar only** (see `TwitchAccount`). The name appears in its menu and on Settings, never in the bar.
 - GitHub and Twitch are reference links, not app-bar actions. They live in Settings › About (`Links:GitHub`, `Links:Twitch`, new tab, `rel="noopener"`).
 - Disk usage lives at the bottom of the library drawer, not here. There is no capture schedule control.

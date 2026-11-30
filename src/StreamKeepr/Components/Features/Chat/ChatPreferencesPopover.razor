@@ -1,0 +1,112 @@
+@implements IAsyncDisposable
+@inject IJSRuntime JS
+@inject ILogger<ChatPreferencesPopover> Logger
+@using StreamKeepr.Components.Features.Settings
+@using StreamKeepr.Ui
+
+@* Design system: ChatPane, ChatSettings. The viewer's chat preferences while watching: a trigger
+   and a panel that holds the one ChatSettings component in its compact form. Blazor renders both
+   once and ChatPreferencesPopover.razor.js only toggles the panel's `hidden`, so ChatSettings
+   keeps its state and changes apply to the open pane at once through UiPreferences, exactly as
+   they do from Settings. On Md and up it renders inside the chat pane's header (the panel
+   overlays the older messages below it); on phones Home renders it above the Chat tab's pane
+   (`Tab`), and the panel overlays the pane's lower part so the newest messages stay visible.
+   The panel is deliberately not role="dialog": a hidden dialog would still own Escape and the
+   player's keys document-wide. *@
+<div class="sk-chat-prefs"
+     data-chat-prefs
+     data-placement="@(Tab ? "tab" : "header")"
+     @ref="_root">
+    <button type="button"
+            class="sk-chat-prefs-trigger"
+            data-chat-prefs-trigger
+            aria-label="Chat preferences"
+            aria-haspopup="true"
+            aria-expanded="false"
+            aria-controls="@_panelId">@IslandIcon.Svg("Tune")</button>
+    <div id="@_panelId"
+         class="sk-chat-prefs-panel"
+         data-chat-prefs-panel
+         role="group"
+         aria-label="Chat preferences"
+         hidden>
+        <div class="sk-chat-prefs-head">
+            <span class="sk-chat-prefs-title">Chat preferences</span>
+            <button type="button"
+                    class="sk-chat-close"
+                    data-chat-prefs-close
+                    aria-label="Close chat preferences"
+                    aria-keyshortcuts="Escape">@IslandIcon.Svg("Close")</button>
+        </div>
+        <ChatSettings Compact="true" />
+        <p class="sk-chat-prefs-note">
+            Applies to every recording.
+            <a href="/settings#chat" data-chat-prefs-settings-link>All chat settings</a>
+        </p>
+    </div>
+</div>
+
+@code {
+    private const string ModulePath = "./Components/Features/Chat/ChatPreferencesPopover.razor.js";
+
+    private readonly string _panelId = $"sk-chat-prefs-{Guid.NewGuid():N}";
+
+    private ElementReference _root;
+    private IJSObjectReference? _module;
+    private bool _disposed;
+
+    /// <summary>The phone Chat tab form: the trigger sits above the pane instead of in its header.</summary>
+    [Parameter] public bool Tab { get; set; }
+
+    protected override bool ShouldRender() => _module is null && !_disposed;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender || _disposed)
+            return;
+
+        try
+        {
+            _module = await JS.InvokeAsync<IJSObjectReference>("import", ModulePath);
+            if (_disposed)
+            {
+                await _module.DisposeAsync();
+                return;
+            }
+
+            await _module.InvokeVoidAsync("init", _root);
+        }
+        catch (JSException ex)
+        {
+            Logger.LogWarning(ex, "The chat preferences popover module could not be initialized.");
+        }
+        catch (JSDisconnectedException)
+        {
+            // The circuit ended before the first render finished.
+        }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        if (_disposed)
+            return;
+
+        _disposed = true;
+        if (_module is null)
+            return;
+
+        try
+        {
+            await _module.InvokeVoidAsync("dispose", _root);
+            await _module.DisposeAsync();
+        }
+        catch (JSDisconnectedException)
+        {
+            // The circuit is gone, and its listeners with it.
+        }
+        catch (JSException ex)
+        {
+            Logger.LogDebug(ex, "The chat preferences popover module could not remove its listeners.");
+        }
+    }
+}

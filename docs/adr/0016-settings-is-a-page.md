@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted (2026-11-29). Takes effect when chat preferences can be changed from the chat pane. Until then the settings sheet stays. Supersedes the settings sheet of #183 (contract §8a) and the binding “never interrupting playback” rule in `docs/details-auth-settings-contract.md` §13. Decided in triage of #348.
+Accepted (2026-11-29). In effect: chat preferences can be changed from the chat pane (#380) and the settings sheet is removed (#382). Supersedes the settings sheet of #183 (contract §8a) and the binding “never interrupting playback” rule in `docs/details-auth-settings-contract.md` §13. Decided in triage of #348.
 
 ## Context
 

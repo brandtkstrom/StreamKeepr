@@ -63,6 +63,36 @@ public sealed class EmoteCatalogServiceTests
     }
 
     [Fact]
+    public async Task The_stored_setting_decides_which_providers_are_called_and_a_change_applies_at_once()
+    {
+        var first = new StubEmoteProvider
+        {
+            Id = "bttv",
+            Global = _ => Succeed(EmoteTestData.Entry(code: "KEKW")),
+        };
+        var second = new StubEmoteProvider
+        {
+            Id = "7tv",
+            Global = _ => Succeed(EmoteTestData.Entry(id: "01GKQXGX1R000216YB0K7GN92X", code: "OMEGALUL")),
+        };
+        var settings = new FakeEmoteProviderSettings();
+        await settings.SetEnabledAsync("bttv", true, CancellationToken.None);
+        EmoteCatalogService service = Create([first, second], settings: settings);
+
+        EmoteCatalogResult before = await service.GetCatalogAsync("chan", CancellationToken.None);
+        await settings.SetEnabledAsync("7tv", true, CancellationToken.None);
+        EmoteCatalogResult both = await service.GetCatalogAsync("chan", CancellationToken.None);
+        await settings.SetEnabledAsync("bttv", false, CancellationToken.None);
+        EmoteCatalogResult onlySecond = await service.GetCatalogAsync("chan", CancellationToken.None);
+
+        Assert.Equal(["KEKW"], before.Entries.Select(item => item.Entry.Code));
+        Assert.Equal(["KEKW", "OMEGALUL"], both.Entries.Select(item => item.Entry.Code));
+        Assert.Equal(["OMEGALUL"], onlySecond.Entries.Select(item => item.Entry.Code));
+        Assert.Equal(1, first.GlobalCalls);
+        Assert.Equal(1, second.GlobalCalls);
+    }
+
+    [Fact]
     public async Task A_fresh_global_catalog_is_reused_within_the_five_minute_ttl()
     {
         var provider = new StubEmoteProvider
@@ -846,10 +876,15 @@ public sealed class EmoteCatalogServiceTests
 
     private EmoteCatalogService Create(
         IEnumerable<IEmoteProvider> providers,
-        FakeEmoteChannelResolver? resolver = null) =>
-        new(
-            providers,
+        FakeEmoteChannelResolver? resolver = null,
+        IEmoteProviderSettings? settings = null)
+    {
+        IEmoteProvider[] all = [.. providers];
+        return new(
+            all,
             resolver ?? new FakeEmoteChannelResolver(),
+            settings ?? FakeEmoteProviderSettings.For(all),
             _clock,
             _loggerFactory.CreateLogger<EmoteCatalogService>());
+    }
 }

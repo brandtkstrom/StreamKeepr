@@ -66,6 +66,7 @@ internal sealed class StubEmoteProvider : IEmoteProvider
 
     public string Id { get; init; } = "bttv";
 
+    /// <summary>What <see cref="FakeEmoteProviderSettings.For"/> reads to enable this stub.</summary>
     public bool Enabled { get; init; } = true;
 
     public Func<CancellationToken, Task<IReadOnlyList<EmoteCatalogEntry>>> Global { get; set; } =
@@ -169,4 +170,35 @@ internal static class EmoteTestData
     public static EmoteCatalogEntry Entry(
         string id = StaticId, string code = "KEKW", bool animated = false) =>
         new(id, code, animated);
+}
+
+/// <summary>In-memory emote provider app settings; the real store is tested over a database.</summary>
+internal sealed class FakeEmoteProviderSettings : IEmoteProviderSettings
+{
+    private readonly HashSet<string> _enabled = new(StringComparer.Ordinal);
+
+    public event Action? Changed;
+
+    /// <summary>Enables every stub provider whose <see cref="StubEmoteProvider.Enabled"/> is true.</summary>
+    public static FakeEmoteProviderSettings For(IEnumerable<IEmoteProvider> providers)
+    {
+        var settings = new FakeEmoteProviderSettings();
+        foreach (IEmoteProvider provider in providers)
+        {
+            if (provider is not StubEmoteProvider { Enabled: false })
+                settings._enabled.Add(provider.Id);
+        }
+
+        return settings;
+    }
+
+    public bool IsEnabled(string providerId) => _enabled.Contains(providerId);
+
+    public Task SetEnabledAsync(string providerId, bool enabled, CancellationToken ct)
+    {
+        if (enabled ? _enabled.Add(providerId) : _enabled.Remove(providerId))
+            Changed?.Invoke();
+
+        return Task.CompletedTask;
+    }
 }

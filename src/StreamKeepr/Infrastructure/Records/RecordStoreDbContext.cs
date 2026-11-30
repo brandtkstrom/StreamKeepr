@@ -14,6 +14,8 @@ public sealed class RecordStoreDbContext(DbContextOptions<RecordStoreDbContext> 
 
     public DbSet<AppliedSeedRow> AppliedSeeds => Set<AppliedSeedRow>();
 
+    public DbSet<EmoteProviderSettingRow> EmoteProviderSettings => Set<EmoteProviderSettingRow>();
+
     public DbSet<SessionRow> Sessions => Set<SessionRow>();
 
     public DbSet<SessionMetadataChangeRow> SessionMetadataChanges => Set<SessionMetadataChangeRow>();
@@ -52,6 +54,12 @@ public sealed class RecordStoreDbContext(DbContextOptions<RecordStoreDbContext> 
         {
             seed.ToTable("AppliedSeeds");
             seed.HasKey(row => row.Name);
+        });
+
+        modelBuilder.Entity<EmoteProviderSettingRow>(setting =>
+        {
+            setting.ToTable("EmoteProviderSettings");
+            setting.HasKey(row => row.ProviderId);
         });
 
         // Sessions keep their channel login but no foreign key to Channels: removing a watched

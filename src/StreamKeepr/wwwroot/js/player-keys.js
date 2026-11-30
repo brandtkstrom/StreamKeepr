@@ -13,16 +13,14 @@ const LETTERS = {
   i: "stats",
 };
 
-// The desktop settings sheet ([data-settings-sheet]) has no overlay, so it blocks the keys only
-// while focus is inside it; the player beside it keeps them.
 function overlayOpen(doc, target) {
-  if (target instanceof Element && target.closest("dialog[open], [role='menu'], [role='dialog'], [data-settings-sheet]")) return true;
+  if (target instanceof Element && target.closest("dialog[open], [role='menu'], [role='dialog']")) return true;
   return doc.querySelector("dialog[open], [role='dialog'], [role='menu']:not([hidden])") !== null;
 }
 
 /**
  * True when no single-letter app shortcut may act on this key: it was handled, is mid-IME,
- * has a modifier, targets an editable field or the settings sheet, or an overlay is open. The player and the chat
+ * has a modifier, targets an editable field, or an overlay is open. The player and the chat
  * pane's C both use it.
  * @param {KeyboardEvent} event
  * @param {Document} [doc]
@@ -45,7 +43,8 @@ export function playerAction(event, doc = document) {
   const target = event.target;
 
   const element = target instanceof Element ? target : null;
-  if (element?.closest("[data-sk-chat]")) return null;
+  // The phone Chat tab's preferences panel is outside the pane, so it has its own hook.
+  if (element?.closest("[data-sk-chat], [data-chat-prefs]")) return null;
 
   if (event.key === " " || event.key.toLowerCase() === "k") {
     // Native activation wins on buttons and links.

@@ -11,9 +11,6 @@ internal interface IEmoteProvider
     /// <summary>Stable provider identifier used in responses and logs (for example, `bttv`).</summary>
     string Id { get; }
 
-    /// <summary>Whether this provider's configuration enables it for the current host.</summary>
-    bool Enabled { get; }
-
     /// <summary>
     /// Fetches and normalizes the provider's global catalog. Implementations throw
     /// <see cref="EmoteProviderException"/> on transport or payload failures.
@@ -68,16 +65,9 @@ internal static class BttvEmoteImage
     /// their assets differently, so each provider builds its own.
     /// </summary>
     /// <param name="host">Absolute CDN origin without a trailing slash.</param>
-    /// <param name="serveAnimated">
-    /// True selects the animated asset; false selects the static first frame, which only animated
-    /// emotes publish.
-    /// </param>
-    public static EmoteImageSet Create(string host, EmoteCatalogEntry entry, bool serveAnimated)
-    {
-        string folder = entry.Animated && !serveAnimated ? "static/" : "";
-
-        return EmoteImageSet.ForSizes(size => $"{host}/emote/{entry.Id}/{folder}{size}.webp");
-    }
+    /// <remarks>Animation is always on: an animated emote serves its animated asset.</remarks>
+    public static EmoteImageSet Create(string host, EmoteCatalogEntry entry) =>
+        EmoteImageSet.ForSizes(size => $"{host}/emote/{entry.Id}/{size}.webp");
 }
 
 /// <summary>

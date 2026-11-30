@@ -2,8 +2,6 @@ using System.Globalization;
 using System.Net;
 using System.Text.Json;
 using System.Text.Json.Serialization;
-using Microsoft.Extensions.Options;
-using StreamKeepr.Configuration;
 
 namespace StreamKeepr.Infrastructure.Emotes;
 
@@ -14,9 +12,7 @@ namespace StreamKeepr.Infrastructure.Emotes;
 /// FFZ masks their codes as <c>???</c> in chat. An emote's <c>animated</c> property is a
 /// density-to-URL map, not a boolean, and is absent on static emotes.
 /// </summary>
-internal sealed class FfzEmoteProvider(
-    IHttpClientFactory httpFactory,
-    IOptions<ChatOptions> options) : IEmoteProvider
+internal sealed class FfzEmoteProvider(IHttpClientFactory httpFactory) : IEmoteProvider
 {
     public const string ProviderId = "ffz";
     public const string DisplayName = "FrankerFaceZ";
@@ -29,8 +25,6 @@ internal sealed class FfzEmoteProvider(
     private static readonly string[] KnownScales = ["1", "2", "4"];
 
     public string Id => ProviderId;
-
-    public bool Enabled => options.Value.Emotes.Ffz.Enabled;
 
     public async Task<IReadOnlyList<EmoteCatalogEntry>> GetGlobalAsync(CancellationToken ct)
     {
@@ -202,7 +196,7 @@ internal sealed class FfzEmoteProvider(
     {
         // FFZ publishes 1x/2x/4x; the active static or animated map supplies the advertised
         // keys, so an emote without a size cannot produce a candidate that fails to load.
-        bool serveAnimated = entry.Animated && options.Value.Emotes.Animated;
+        bool serveAnimated = entry.Animated;
         IReadOnlyList<string>? advertised = serveAnimated
             ? entry.AnimatedImageScales
             : entry.ImageScales;

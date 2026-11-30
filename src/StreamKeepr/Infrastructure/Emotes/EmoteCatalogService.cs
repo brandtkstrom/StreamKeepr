@@ -25,6 +25,7 @@ internal sealed record EmoteCatalogResult(
 internal sealed class EmoteCatalogService(
     IEnumerable<IEmoteProvider> providers,
     IEmoteChannelResolver resolver,
+    IEmoteProviderSettings settings,
     TimeProvider clock,
     ILogger<EmoteCatalogService> logger)
 {
@@ -43,8 +44,8 @@ internal sealed class EmoteCatalogService(
 
     public async Task<EmoteCatalogResult> GetCatalogAsync(string login, CancellationToken ct)
     {
-        // Enablement is provider-specific so a future provider needs no change here.
-        IEmoteProvider[] enabled = providers.Where(provider => provider.Enabled).ToArray();
+        // Enablement is an app setting (ADR-0011 addendum); a disabled provider is never called.
+        IEmoteProvider[] enabled = providers.Where(provider => settings.IsEnabled(provider.Id)).ToArray();
         if (enabled.Length == 0)
             return EmoteCatalogResult.Unavailable;
 

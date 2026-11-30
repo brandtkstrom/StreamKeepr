@@ -459,22 +459,6 @@ mark.ds-mark { background: var(--highlight); color: var(--highlight-contrast-tex
 .ds-range-wrap { position: relative; flex: 1; display: flex; }
 .ds-range-wrap::before { content: ""; position: absolute; left: 50%; top: 7px; width: 2px; height: 14px; margin-left: -1px; border-radius: 1px; background: var(--text-secondary); pointer-events: none; }
 
-/* Settings side sheet: MudDrawer Anchor.End, Temporary, no overlay; the page and the player stay mounted beneath */
-.ds-sheet { position: absolute; top: 0; right: 0; bottom: 0; width: 440px; display: flex; flex-direction: column; background: var(--surface); border-left: 1px solid var(--lines-default); box-shadow: var(--elevation-24); z-index: 5; }
-.ds-sheet-head { display: flex; align-items: center; gap: var(--space-2); height: 56px; padding: 0 var(--space-2) 0 var(--space-4); border-bottom: 1px solid var(--divider); flex: none; }
-.ds-sheet-head h2 { margin: 0; font: var(--text-h6); letter-spacing: 0.0075em; flex: 1; }
-.ds-sheet-head > .ds-i { color: var(--action-default); }
-.ds-sheet-body { flex: 1; min-height: 0; overflow: hidden; padding: var(--space-4); display: flex; flex-direction: column; gap: var(--space-4); }
-.ds-sheet-sec h3 { margin: 0 0 var(--space-2); font: var(--text-subtitle1); font-weight: 500; letter-spacing: 0.00938em; display: flex; align-items: center; gap: var(--space-2); }
-.ds-sheet-sec h3 .ds-i { width: 20px; height: 20px; color: var(--action-default); }
-.ds-sheet-sec + .ds-sheet-sec { border-top: 1px solid var(--divider); padding-top: var(--space-4); }
-.ds-sheet .ds-list li { padding: var(--space-2) 0; }
-.ds-nowplaying { display: flex; align-items: center; gap: var(--space-3); padding: var(--space-2) var(--space-2) var(--space-2) var(--space-3); background: var(--surface-raised); border-top: 1px solid var(--divider); flex: none; }
-.ds-nowplaying .np-thumb { width: 64px; aspect-ratio: 16 / 9; border-radius: var(--radius-sm); background: #26262e; position: relative; overflow: hidden; flex: none; }
-.ds-nowplaying .np-thumb .prog { position: absolute; left: 0; right: 0; bottom: 0; height: 2px; background: var(--player-accent); }
-.ds-nowplaying .np-txt { min-width: 0; flex: 1; }
-.ds-nowplaying .np-txt b { display: block; font: var(--text-body2); font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.ds-nowplaying .np-txt span { font: var(--text-caption); color: var(--text-secondary); letter-spacing: 0.03333em; }
 
 /* Logo in the app bar: the mark before the typed wordmark; while recording, a pulsing rec badge on the mark */
 .ds-logo { position: relative; display: inline-flex; flex: none; }

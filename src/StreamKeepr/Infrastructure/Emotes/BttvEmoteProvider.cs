@@ -1,7 +1,5 @@
 using System.Net;
 using System.Text.Json;
-using Microsoft.Extensions.Options;
-using StreamKeepr.Configuration;
 
 namespace StreamKeepr.Infrastructure.Emotes;
 
@@ -9,9 +7,7 @@ namespace StreamKeepr.Infrastructure.Emotes;
 /// BetterTTV's unauthenticated cached catalogs: the global catalog for every channel and the
 /// channel catalog when a numeric Twitch user ID is known.
 /// </summary>
-internal sealed class BttvEmoteProvider(
-    IHttpClientFactory httpFactory,
-    IOptions<ChatOptions> options) : IEmoteProvider
+internal sealed class BttvEmoteProvider(IHttpClientFactory httpFactory) : IEmoteProvider
 {
     public const string ProviderId = "bttv";
     public const string DisplayName = "BetterTTV";
@@ -21,8 +17,6 @@ internal sealed class BttvEmoteProvider(
     private const string ImageHost = "https://cdn.betterttv.net";
 
     public string Id => ProviderId;
-
-    public bool Enabled => options.Value.Emotes.Bttv.Enabled;
 
     public async Task<IReadOnlyList<EmoteCatalogEntry>> GetGlobalAsync(CancellationToken ct)
     {
@@ -138,7 +132,7 @@ internal sealed class BttvEmoteProvider(
     }
 
     public EmoteImageSet GetImageSet(EmoteCatalogEntry entry) =>
-        BttvEmoteImage.Create(ImageHost, entry, options.Value.Emotes.Animated);
+        BttvEmoteImage.Create(ImageHost, entry);
 }
 
 internal sealed record BttvEmote(

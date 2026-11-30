@@ -4,7 +4,7 @@
 
 @* Design system: ChatSettings. The viewer's own chat preferences, so it renders signed out too.
    Chat sync is one offset for every recording, kept in UiPreferences; an open ChatPane listens
-   for the change and refetches, so the sheet adjusts chat while playback runs behind it.
+   for the change and refetches.
    A native range rather than MudSlider: MudSlider fills from its minimum, and this fill runs
    from the centre (0) to the thumb.
    "Show badges" is the viewer's one switch for badges, whether catalog images or their text
@@ -12,12 +12,36 @@
 <SettingsSection HeadingId="sk-settings-chat"
                  Title="Chat"
                  Icon="@MudBlazor.Icons.Material.Rounded.Chat"
+                 Compact="Compact"
+                 Bare="Bare"
                  class="sk-chat-settings"
                  data-chat-settings>
-    <div class="sk-chat-sync" role="group" aria-labelledby="sk-chat-sync-label" aria-describedby="sk-chat-sync-help">
+    @* A live sample of the three appearance preferences. Rendered here, not by the chat pane's
+       module, so it follows a range while it is dragged (_shownScale) as well as a saved change.
+       The rows reuse the pane's row classes; .sk-chat-preview carries the same variables. *@
+    @if (!Compact)
+    {
+        <div class="sk-chat-preview"
+             role="group"
+             aria-label="Chat preview"
+             style="@PreviewStyle"
+             data-badges="@(Preferences.ChatShowBadges ? "true" : "false")"
+             data-chat-preview>
+            <div class="sk-chat-row" data-chat-preview-row>
+                <span class="sk-chat-badge" data-chat-preview-badge>Mod</span>
+                <span class="sk-chat-name" style="color: var(--channel-4, var(--primary))">Mira</span><span class="sk-chat-colon">: </span>
+                <span class="sk-chat-text">Welcome back, the stream starts soon.</span>
+            </div>
+            <div class="sk-chat-row" data-chat-preview-row>
+                <span class="sk-chat-name" style="color: var(--channel-2, var(--primary))">Otto</span><span class="sk-chat-colon">: </span>
+                <span class="sk-chat-text">Here we go <img src="@PreviewEmote/1.0" srcset="@PreviewEmote/1.0 1x, @PreviewEmote/2.0 2x, @PreviewEmote/3.0 3x" alt="Kappa" title="Kappa" data-chat-preview-emote /></span>
+            </div>
+        </div>
+    }
+    <div class="sk-chat-sync" role="group" aria-labelledby="@Id("sk-chat-sync-label")" aria-describedby="@Id("sk-chat-sync-help")">
         <div class="sk-chat-sync-head">
             @IslandIcon.Svg("Tune")
-            <label class="sk-chat-sync-label" id="sk-chat-sync-label" for="sk-chat-sync-range">Chat sync</label>
+            <label class="sk-chat-sync-label" id="@Id("sk-chat-sync-label")" for="@Id("sk-chat-sync-range")">Chat sync</label>
             <span class="sk-chat-sync-value"
                   data-chat-sync-value
                   data-zero="@(_shown == 0 ? "true" : "false")"
@@ -33,7 +57,7 @@
         </div>
         <div class="sk-chat-sync-slider">
             <input @key="_sliderGeneration"
-                   id="sk-chat-sync-range"
+                   id="@Id("sk-chat-sync-range")"
                    class="sk-chat-sync-range"
                    type="range"
                    min="@SyncMin"
@@ -51,36 +75,20 @@
             <span>Later</span>
         </div>
     </div>
-    <p class="sk-chat-settings-help" id="sk-chat-sync-help">
+    <p class="sk-chat-settings-help" id="@Id("sk-chat-sync-help")">
         Shifts chat on every recording, to match the delay between the stream and its chat.
-    </p>
-    @* Badges, images or their text fallback. A native checkbox with the section's meaning
-       icon; the browser gives the control its keyboard and screen-reader behaviour, and the
-       label wraps the row so the whole 40px row is the hit target. *@
-    <label class="sk-chat-badges">
-        @IslandIcon.Svg("Label")
-        <input type="checkbox"
-               class="sk-chat-badges-input"
-               checked="@Preferences.ChatShowBadges"
-               aria-describedby="sk-chat-badges-help"
-               @onchange="OnBadgesChangedAsync"
-               data-chat-badges />
-        <span>Show badges</span>
-    </label>
-    <p class="sk-chat-settings-help" id="sk-chat-badges-help" data-chat-badges-help>
-        Shows the moderator, subscriber, VIP and other role badges before each name.
     </p>
     <div class="sk-chat-font"
          role="group"
-         aria-labelledby="sk-chat-font-scale-label"
-         aria-describedby="sk-chat-font-scale-help">
+         aria-labelledby="@Id("sk-chat-font-scale-label")"
+         aria-describedby="@Id("sk-chat-font-scale-help")">
         <div class="sk-chat-font-head">
             @IslandIcon.Svg("FormatSize")
-            <label class="sk-chat-font-label" id="sk-chat-font-scale-label" for="sk-chat-font-scale">Chat font size</label>
+            <label class="sk-chat-font-label" id="@Id("sk-chat-font-scale-label")" for="@Id("sk-chat-font-scale")">Chat font size</label>
             <span class="sk-chat-font-value" data-chat-font-value aria-hidden="true">@FormatScale(_shownScale)</span>
         </div>
         <div class="sk-chat-font-slider">
-            <input id="sk-chat-font-scale"
+            <input id="@Id("sk-chat-font-scale")"
                    class="sk-chat-sync-range"
                    type="range"
                    min="@FontScaleMin"
@@ -98,15 +106,15 @@
             <span>Larger</span>
         </div>
     </div>
-    <p class="sk-chat-settings-help" id="sk-chat-font-scale-help">
+    <p class="sk-chat-settings-help" id="@Id("sk-chat-font-scale-help")">
         Scales chat replay text, emotes and badges on every recording.
     </p>
     <div class="sk-chat-font-weight">
         @IslandIcon.Svg("FormatBold")
-        <label class="sk-chat-font-weight-label" for="sk-chat-font-weight">Chat font weight</label>
-        <select id="sk-chat-font-weight"
+        <label class="sk-chat-font-weight-label" for="@Id("sk-chat-font-weight")">Chat font weight</label>
+        <select id="@Id("sk-chat-font-weight")"
                 class="sk-chat-font-select"
-                aria-describedby="sk-chat-font-weight-help"
+                aria-describedby="@Id("sk-chat-font-weight-help")"
                 @onchange="OnFontWeightChangedAsync"
                 data-chat-font-weight>
             @foreach (var option in UiPreferences.ChatFontWeightOptions)
@@ -115,12 +123,46 @@
             }
         </select>
     </div>
-    <p class="sk-chat-settings-help" id="sk-chat-font-weight-help">
+    <p class="sk-chat-settings-help" id="@Id("sk-chat-font-weight-help")">
         Sets message text weight; usernames stay bold.
     </p>
+    @* Badges, images or their text fallback. A native checkbox with the section's meaning
+       icon; the browser gives the control its keyboard and screen-reader behaviour, and the
+       label wraps the row so the whole 40px row is the hit target. *@
+    <label class="sk-chat-badges">
+        @IslandIcon.Svg("Label")
+        <input type="checkbox"
+               class="sk-chat-badges-input"
+               checked="@Preferences.ChatShowBadges"
+               aria-describedby="@Id("sk-chat-badges-help")"
+               @onchange="OnBadgesChangedAsync"
+               data-chat-badges />
+        <span>Show badges</span>
+    </label>
+    <p class="sk-chat-settings-help" id="@Id("sk-chat-badges-help")" data-chat-badges-help>
+        Shows the moderator, subscriber, VIP and other role badges before each name.
+    </p>
+    <EmoteSettings />
 </SettingsSection>
 
 @code {
+    // The popover and the Settings page can be on one page, so each presentation
+    // gets its own ids: duplicate ids would break the labels and descriptions that reference them.
+    private string Id(string name) => Compact ? $"{name}-compact" : name;
+
+    /// <summary>The chat pane's preferences popover: the same controls without the section
+    /// card and heading, which the popover supplies itself.</summary>
+    [Parameter] public bool Compact { get; set; }
+
+    /// <summary>True inside the Settings tabs, where the tab already names the panel.</summary>
+    [Parameter] public bool Bare { get; set; }
+
+    // Twitch's own Kappa, the same CDN URL shape the chat pane builds for a native emote.
+    private const string PreviewEmote = "https://static-cdn.jtvnw.net/emoticons/v2/25/default/dark";
+
+    private string PreviewStyle =>
+        string.Create(CultureInfo.InvariantCulture, $"--sk-chat-font-scale: {_shownScale}; --sk-chat-font-weight: {_weight}");
+
     // The chat endpoint's limit bounds the slider; invariant culture keeps "-30" and "30".
     private static readonly string SyncMax = Invariant(ChatReader.MaxSyncOffsetSeconds);
     private static readonly string SyncMin = Invariant(-ChatReader.MaxSyncOffsetSeconds);

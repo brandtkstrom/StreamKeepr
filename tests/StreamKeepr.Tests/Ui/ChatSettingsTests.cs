@@ -237,7 +237,7 @@ public sealed class ChatSettingsTests
             .Select(option => (Value: option.GetAttribute("value"), Label: option.TextContent.Trim()))
             .ToArray();
         Assert.Equal(
-            [("400", "Normal (400)"), ("500", "Medium (500)"), ("700", "Bold (700)")],
+            [("400", "Normal"), ("500", "Medium"), ("700", "Bold")],
             options);
         Assert.Equal("500", select.QuerySelector("option[selected]")!.GetAttribute("value"));
         Assert.Contains("usernames stay bold", cut.Find("[data-chat-settings]").TextContent, StringComparison.Ordinal);
@@ -258,5 +258,50 @@ public sealed class ChatSettingsTests
             context.JSInterop.Invocations, call => call.Identifier == "skPrefs.writeUi");
         var state = Assert.IsType<UiPreferencesState>(Assert.Single(write.Arguments));
         Assert.Equal(700, state.ChatFontWeight);
+    }
+
+    [Fact]
+    public async Task The_preview_shows_a_badge_message_and_a_twitch_emote_message()
+    {
+        await using BunitContext context = HomePlayerTests.CreateContext(out _, out _);
+
+        IRenderedComponent<ChatSettings> cut = context.Render<ChatSettings>();
+
+        Assert.Equal(2, cut.FindAll("[data-chat-preview-row]").Count);
+        Assert.Single(cut.FindAll("[data-chat-preview-badge]"));
+        Assert.Contains("static-cdn.jtvnw.net/emoticons/v2/", cut.Find("[data-chat-preview-emote]").GetAttribute("src"));
+    }
+
+    [Fact]
+    public async Task The_preview_follows_the_drag_the_weight_and_the_badges_switch()
+    {
+        await using BunitContext context = HomePlayerTests.CreateContext(out _, out _);
+        IRenderedComponent<ChatSettings> cut = context.Render<ChatSettings>();
+        Assert.Contains("--sk-chat-font-scale: 100", cut.Find("[data-chat-preview]").GetAttribute("style"));
+
+        // Mid-drag: input only, nothing saved yet.
+        cut.Find("[data-chat-font-scale]").Input("130");
+        Assert.Contains("--sk-chat-font-scale: 130", cut.Find("[data-chat-preview]").GetAttribute("style"));
+
+        cut.Find("[data-chat-font-weight]").Change("700");
+        Assert.Contains("--sk-chat-font-weight: 700", cut.Find("[data-chat-preview]").GetAttribute("style"));
+
+        Assert.Equal("true", cut.Find("[data-chat-preview]").GetAttribute("data-badges"));
+        cut.Find("[data-chat-badges]").Change(false);
+        Assert.Equal("false", cut.Find("[data-chat-preview]").GetAttribute("data-badges"));
+    }
+
+    [Fact]
+    public async Task Bare_renders_no_card_or_heading_and_orders_sync_size_weight_badges()
+    {
+        await using BunitContext context = HomePlayerTests.CreateContext(out _, out _);
+
+        IRenderedComponent<ChatSettings> cut = context.Render<ChatSettings>(p => p.Add(c => c.Bare, true));
+
+        Assert.Empty(cut.FindAll("h2"));
+        string[] hooks = ["data-chat-preview", "data-chat-sync-range", "data-chat-font-scale", "data-chat-font-weight", "data-chat-badges"];
+        int[] positions = hooks.Select(hook => cut.Markup.IndexOf(hook + "", StringComparison.Ordinal)).ToArray();
+        Assert.All(positions, position => Assert.True(position >= 0));
+        Assert.Equal(positions.OrderBy(position => position), positions);
     }
 }

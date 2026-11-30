@@ -8,9 +8,9 @@
 @* Design system: ChannelSettings. Rendered only for a signed-in admin; ChannelsView enforces the
    same rule on every call. Rows are a plain list rather than MudListItem, which wraps its
    content in a <p> that cannot hold the avatar or the actions. *@
-<SettingsSection id="channels"
-                 HeadingId="sk-settings-channels"
+<SettingsSection HeadingId="sk-settings-channels"
                  Title="Channels"
+                 Bare="Bare"
                  Icon="@MudBlazor.Icons.Material.Rounded.LiveTv">
 
         @* The add field leads the section, above the list, so it never moves down as the list grows. *@
@@ -56,10 +56,14 @@
 
         @if (_channels.Count == 0)
         {
-            <MudBlazor.MudText Typo="MudBlazor.Typo.body2" Class="sk-settings-empty" data-channels-empty>No channels watched.</MudBlazor.MudText>
+            <MudBlazor.MudText Typo="MudBlazor.Typo.body2" Class="sk-settings-empty" data-channels-empty>No channels watched. Add a Twitch channel above to start recording it.</MudBlazor.MudText>
         }
         else
         {
+            <div class="sk-channel-list-head" data-channel-list-head>
+                <span class="count" data-channel-count>@CountLabel</span>
+                <span class="sort">Sorted by name</span>
+            </div>
             @* role="list" keeps list semantics where list-style: none would drop them (Safari). *@
             <ul class="sk-channel-list" role="list" data-channel-list>
                 @foreach (ChannelView channel in _channels)
@@ -74,46 +78,50 @@
                                        Live="@IsLive(channel)"
                                        Size="MudBlazor.Size.Medium"
                                        Decorative="true" />
+                        @* Two lines: who, then state, login and transport. The actions sit at the end. *@
                         <span class="who">
-                            <MudBlazor.MudText Typo="MudBlazor.Typo.subtitle1" HtmlTag="span">@channel.DisplayName</MudBlazor.MudText>
-                            <MudBlazor.MudText Typo="MudBlazor.Typo.caption" HtmlTag="span" Class="login">@channel.Login</MudBlazor.MudText>
+                            <MudBlazor.MudText Typo="MudBlazor.Typo.subtitle1" HtmlTag="span" Class="name" data-channel-name>@channel.DisplayName</MudBlazor.MudText>
+                            <span class="meta" data-channel-detail>
+                                <StatusChip Status="@ChipKind(channel.State)" Label="@StateLabel(channel.State)" Icon="@StateIcon(channel.State)" data-channel-state="@channel.State" />
+                                <MudBlazor.MudText Typo="MudBlazor.Typo.caption" HtmlTag="span" Class="login">@channel.Login</MudBlazor.MudText>
+                                <StatusChip Status="@pushChip" Label="@pushLabel" Icon="@pushIcon" title="@channel.PushReason" data-push="@pushHook" />
+                            </span>
                         </span>
-                        <StatusChip Status="@ChipKind(channel.State)" Label="@StateLabel(channel.State)" Icon="@StateIcon(channel.State)" data-channel-state="@channel.State" />
-                        <StatusChip Status="@pushChip" Label="@pushLabel" Icon="@pushIcon" title="@channel.PushReason" data-push="@pushHook" />
-                        <span class="grow"></span>
-                        @if (busy)
-                        {
-                            @* data-channel-busy names this status: the live avatar's MudBadge is a role="status" too. *@
-                            <span class="sk-channel-busy" role="status" data-channel-busy><MudBlazor.MudProgressCircular Size="MudBlazor.Size.Small" Indeterminate="true" aria-hidden="true" data-spinner />@BusyLabel(channel.Login)</span>
-                        }
-                        else
-                        {
-                            @if (IsPaused(channel))
+                        <span class="actions">
+                            @if (busy)
                             {
-                                <MudBlazor.MudButton Variant="MudBlazor.Variant.Text"
-                                                     Color="MudBlazor.Color.Primary"
-                                                     OnClick="() => ResumeAsync(channel)"
-                                                     aria-label="@($"Resume recording for {channel.DisplayName}")"
-                                                     data-channel-resume>
-                                    Resume recording
-                                </MudBlazor.MudButton>
+                                @* data-channel-busy names this status: the live avatar's MudBadge is a role="status" too. *@
+                                <span class="sk-channel-busy" role="status" data-channel-busy><MudBlazor.MudProgressCircular Size="MudBlazor.Size.Small" Indeterminate="true" aria-hidden="true" data-spinner />@BusyLabel(channel.Login)</span>
                             }
                             else
                             {
-                                <MudBlazor.MudButton Variant="MudBlazor.Variant.Text"
-                                                     OnClick="() => AskStop(channel)"
-                                                     aria-label="@($"{StopLabel(channel)} for {channel.DisplayName}")"
-                                                     data-channel-stop>
-                                    @StopLabel(channel)
-                                </MudBlazor.MudButton>
+                                @if (IsPaused(channel))
+                                {
+                                    <MudBlazor.MudButton Variant="MudBlazor.Variant.Text"
+                                                         Color="MudBlazor.Color.Primary"
+                                                         OnClick="() => ResumeAsync(channel)"
+                                                         aria-label="@($"Resume recording for {channel.DisplayName}")"
+                                                         data-channel-resume>
+                                        Resume
+                                    </MudBlazor.MudButton>
+                                }
+                                else
+                                {
+                                    <MudBlazor.MudButton Variant="MudBlazor.Variant.Text"
+                                                         OnClick="() => AskStop(channel)"
+                                                         aria-label="@($"{StopLabel(channel)} for {channel.DisplayName}")"
+                                                         data-channel-stop>
+                                        @(IsLive(channel) ? "Stop" : "Pause")
+                                    </MudBlazor.MudButton>
+                                }
+                                @* Set apart from the direct action: neutral at rest, error only on hover or focus. *@
+                                <MudBlazor.MudIconButton Icon="@MudBlazor.Icons.Material.Rounded.DeleteOutline"
+                                                         Class="sk-channel-remove"
+                                                         OnClick="() => AskRemove(channel)"
+                                                         aria-label="@($"Remove {channel.DisplayName}")"
+                                                         data-channel-remove />
                             }
-                            <MudBlazor.MudButton Variant="MudBlazor.Variant.Text"
-                                                 OnClick="() => AskRemove(channel)"
-                                                 aria-label="@($"Remove {channel.DisplayName}")"
-                                                 data-channel-remove>
-                                Remove
-                            </MudBlazor.MudButton>
-                        }
+                        </span>
                         @if (_rowErrors.TryGetValue(channel.Login, out string? rowError))
                         {
                             <p class="sk-field-error" role="alert">@rowError</p>
@@ -162,6 +170,11 @@
     private ChannelView? _confirm;
     private ChannelView? _stop;
 
+    /// <summary>True inside the Settings tabs, where the tab already names the panel.</summary>
+    [Parameter] public bool Bare { get; set; }
+
+    private string CountLabel => _channels.Count == 1 ? "1 channel" : $"{_channels.Count} channels";
+
     private bool CanAdd => !_adding && !string.IsNullOrWhiteSpace(_login);
 
     private bool IsBusy(string login) =>
@@ -208,10 +221,10 @@
         _ => StatusChipKind.Saved,
     };
 
-    // Push is the Settings success chip; polling is amber with the schedule icon (StatusChip card).
+    // Realtime (push) is the Settings success chip; polling is amber with the schedule icon (StatusChip card).
     internal static (StatusChipKind Chip, string Label, string? Icon, string Hook) PushChip(bool pushConnected) =>
         pushConnected
-            ? (StatusChipKind.Healthy, "Push", null, "connected")
+            ? (StatusChipKind.Healthy, "Realtime", null, "connected")
             : (StatusChipKind.Partial, "Polling", "schedule", "polling");
 
     // Neutral states reuse the outlined chip without its "saved" check mark.

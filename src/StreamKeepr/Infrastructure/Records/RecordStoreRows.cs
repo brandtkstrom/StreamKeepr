@@ -32,6 +32,18 @@ public sealed class AppliedSeedRow
     public required string Name { get; set; }
 }
 
+/// <summary>
+/// One emote provider's enabled flag: an app setting an admin changes (ADR-0011). A provider's
+/// row is written once from <c>Chat:Emotes:*:Enabled</c> when it has none, and the stored value
+/// is authoritative afterwards.
+/// </summary>
+public sealed class EmoteProviderSettingRow
+{
+    public required string ProviderId { get; set; }
+
+    public bool Enabled { get; set; }
+}
+
 /// <summary>One recording session; final aggregates are null until it is finalized.</summary>
 public sealed class SessionRow
 {

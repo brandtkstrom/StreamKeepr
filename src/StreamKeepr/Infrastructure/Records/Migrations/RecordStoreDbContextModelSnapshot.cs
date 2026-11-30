@@ -14,7 +14,7 @@ partial class RecordStoreDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261127192449_InitialRecordStore";
+    public override string LastMigrationId => "20261130073038_EmoteProviderSettings";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -260,6 +260,19 @@ partial class RecordStoreDbContextModelSnapshot : ModelSnapshot
                 b.HasKey("SessionId");
 
                 b.ToTable("ChatSessions");
+            });
+
+        modelBuilder.Entity("StreamKeepr.Infrastructure.Records.EmoteProviderSettingRow", b =>
+            {
+                b.Property<string>("ProviderId")
+                    .HasColumnType("TEXT");
+
+                b.Property<bool>("Enabled")
+                    .HasColumnType("INTEGER");
+
+                b.HasKey("ProviderId");
+
+                b.ToTable("EmoteProviderSettings");
             });
 
         modelBuilder.Entity("StreamKeepr.Infrastructure.Records.EventSubConduitRow", b =>

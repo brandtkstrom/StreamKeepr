@@ -1,0 +1,47 @@
+@using StreamKeepr.Infrastructure.Twitch
+@using System.Security.Claims
+@using StreamKeepr.Components.Features.Library
+@using Microsoft.AspNetCore.Components.Forms
+@using Microsoft.Extensions.Options
+@using StreamKeepr.Configuration
+@inject IOptions<AuthOptions> Auth
+
+@* Spec: docs/details-auth-settings-contract.md §8; design system: SettingsPage. The Account tab:
+   the Twitch account and its sign-in state, then the connection summary. "Signed in" is the
+   admin sign-in; the EventSub connection is the summary's own row (GLOSSARY). *@
+<HttpsNote />
+
+<SettingsSection HeadingId="sk-settings-twitch"
+                 Title="Twitch account"
+                 Icon="@MudBlazor.Icons.Material.Rounded.ManageAccounts"
+                 data-settings-account>
+    <div class="sk-settings-account">
+        <ChannelAvatar Login="@TwitchAccount.Login(User)"
+                       Name="@TwitchAccount.DisplayName(User)"
+                       ImageUrl="@TwitchAccount.AvatarUrl(User)"
+                       Decorative="true" />
+        <div class="who">
+            <MudBlazor.MudText Typo="MudBlazor.Typo.subtitle1" data-account-name>@TwitchAccount.DisplayName(User)</MudBlazor.MudText>
+            <MudBlazor.MudText Typo="MudBlazor.Typo.caption" data-account-login>@TwitchAccount.Login(User)</MudBlazor.MudText>
+        </div>
+        <span class="sk-settings-connected" data-account-connected>
+            <span class="sk-auth-dot" aria-hidden="true"></span>
+            <span>Signed in</span>
+        </span>
+        <form method="post" action="@AdminAuth.LogoutPath" class="actions">
+            <AntiforgeryToken />
+            <input type="hidden" name="returnUrl" value="@AuthLinks.SignOutReturnUrl(AppShell.SettingsPagePath, Auth.Value.IsPrivate)" />
+            <MudBlazor.MudButton Variant="MudBlazor.Variant.Outlined"
+                                 ButtonType="MudBlazor.ButtonType.Submit"
+                                 data-settings-disconnect>
+                @AuthLinks.SignOutLabel(Auth.Value.IsPrivate)
+            </MudBlazor.MudButton>
+        </form>
+    </div>
+</SettingsSection>
+
+<ConnectionStatusPanel />
+
+@code {
+    [Parameter, EditorRequired] public ClaimsPrincipal User { get; set; } = new();
+}

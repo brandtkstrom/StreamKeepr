@@ -92,7 +92,8 @@ else
                         <MudBlazor.MudTabPanel @key="@("chat")"
                                                Text="Chat"
                                                Icon="@MudBlazor.Icons.Material.Rounded.Chat">
-                            <div class="sk-watch-tab-panel">
+                            <div class="sk-watch-tab-panel sk-watch-chat-tab">
+                                <ChatPreferencesPopover Tab="true" />
                                 <ChatPane Recording="phone" Open="true" HideHeader="true" />
                             </div>
                         </MudBlazor.MudTabPanel>

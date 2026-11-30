@@ -71,9 +71,9 @@ const BADGE_LABELS = {
 };
 
 // Escape first yields to whatever else owns it: a field being typed in, the library, a dialog,
-// menu or popover, the settings sheet, or the browser's own fullscreen. The chat drawer is a
+// menu or popover, or the browser's own fullscreen. The chat drawer is a
 // plain aside with no focus trap, so nothing else claims Escape for it. This overlaps the
-// overlay lists in SettingsSheet.razor.js and SettingsExit.razor.js; keep the three in step
+// overlay list in SettingsExit.razor.js; keep the two in step
 // until they share one module.
 const ESCAPE_OWNERS = [
   "dialog[open]",
@@ -81,7 +81,8 @@ const ESCAPE_OWNERS = [
   "[role='menu']:not([hidden])",
   ".mud-overlay",
   ".mud-popover-open:not(.mud-tooltip)",
-  "[data-settings-sheet]",
+  // The chat-preferences panel is hidden when closed, so only an open one owns Escape.
+  "[data-chat-prefs-panel]:not([hidden])",
 ].join(", ");
 // AppShell.razor owns the library's open state on the drawer it renders (AppShell.DrawerId).
 const LIBRARY_OPEN = "#sk-drawer[data-drawer='expanded']";
@@ -515,6 +516,24 @@ export function createChatPane(root, {
     if (disposed || !open || !view?.emotesEnabled || emoteAttempted) return;
     emoteAttempted = true;
     void fetchEmotes(view.recordingId);
+  }
+
+  // An admin changed the enabled providers: fetch the catalog again, keeping the drawn emotes
+  // until the new one arrives, or drop them at once when no provider is left.
+  function refreshEmotes(enabled) {
+    if (!view) return;
+    view = { ...view, emotesEnabled: Boolean(enabled) };
+    emoteController?.abort();
+    emoteController = null;
+    emoteAttempted = false;
+    if (!view.emotesEnabled) {
+      emoteCatalog = new Map();
+      failedEmotes = new Set();
+      emoteVersion++;
+      render();
+      return;
+    }
+    maybeFetchEmotes();
   }
 
   async function fetchEmotes(recordingId) {
@@ -1525,8 +1544,8 @@ export function createChatPane(root, {
   on(document, "sk:playhead", onPlayhead);
   on(document, "sk:chat-toggle", toggleAndPersist);
   on(document, "keydown", (event) => {
-    // Escape closes only when nothing else owns it (library, dialog, menu, popover, settings
-    // sheet, fullscreen, a field). The phone tab owns its own disclosure and never closes.
+    // Escape closes only when nothing else owns it (library, dialog, menu, popover,
+    // fullscreen, a field). The phone tab owns its own disclosure and never closes.
     if (event.key !== "Escape" || fixedOpen || !open || escapeOwned(event, ownerDoc)) return;
     event.preventDefault();
     closeFromUi();
@@ -1551,6 +1570,7 @@ export function createChatPane(root, {
     setOpen,
     setSyncOffset,
     setShowBadges,
+    refreshEmotes,
     setTypography,
     dispose() {
       if (disposed) return;
@@ -1592,6 +1612,10 @@ export function setOpen(root, open) {
 
 export function setSyncOffset(root, offset) {
   panes.get(root)?.setSyncOffset(offset);
+}
+
+export function refreshEmotes(root, enabled) {
+  panes.get(root)?.refreshEmotes(enabled);
 }
 
 export function setShowBadges(root, value) {

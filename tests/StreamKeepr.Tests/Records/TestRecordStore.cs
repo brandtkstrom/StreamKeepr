@@ -3,6 +3,8 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using StreamKeepr.Configuration;
+using StreamKeepr.Infrastructure.Emotes;
+using StreamKeepr.Tests.Emotes;
 using StreamKeepr.Infrastructure.Records;
 using StreamKeepr.Infrastructure.Storage;
 using StreamKeepr.Tests.Hosting;
@@ -92,6 +94,25 @@ internal sealed class TestRecordStore : IDisposable
             Contexts,
             state,
             NullLogger<ChannelStore>.Instance);
+
+    /// <summary>A settings store over this database for the given start and providers, as the host builds it.</summary>
+    internal EmoteProviderSettingsStore CreateEmoteSettings(
+        RecordStoreState state, ChatEmoteOptions seeds, params string[] providerIds) =>
+        new(
+            Contexts,
+            state,
+            [.. providerIds.Select(id => (IEmoteProvider)new StubEmoteProvider { Id = id })],
+            Options.Create(new ChatOptions { Emotes = seeds }),
+            NullLogger<EmoteProviderSettingsStore>.Instance);
+
+    /// <summary>One process start: runs the startup step, then seeds and loads the emote settings.</summary>
+    internal async Task<EmoteProviderSettingsStore> LoadEmoteSettingsAsync(
+        ChatEmoteOptions seeds, params string[] providerIds)
+    {
+        EmoteProviderSettingsStore store = CreateEmoteSettings(await StartAsync(), seeds, providerIds);
+        await store.LoadAsync(CancellationToken.None);
+        return store;
+    }
 
     /// <summary>Starts the store once and returns a loaded channel store over it.</summary>
     public async Task<ChannelStore> LoadChannelStoreAsync(params string[] seeds)

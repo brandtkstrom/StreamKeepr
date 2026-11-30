@@ -35,7 +35,6 @@ StreamKeepr's hand-built primitives (`Components/Primitives/`) give way to MudBl
 | `RecordingCard` (new) | A real `<a>` with the thumbnail, `MudAvatar` on a channel colour (`channel-*`), `MudText` title and meta, and one `StatusChip` |
 | `RecordingDetails` | The title block under the player, no panel: `MudTooltip` title with a measured two-step long-title scale, a channel byline (`ChannelAvatar` + display name) linking to Twitch, a labelled fact slate (`dl`: date range, length, category, chapter count, file), a live `StatusChip`, a `MoreVert` `MudMenu`, `MudProgressLinear` for an export |
 | `Chapters` (was the Recording details panel) | `MudPaper` + `MudCollapse` under a disclosure button, a list of chapter buttons; not rendered without chapters |
-| `SettingsSheet` (#183) | `MudDrawer Anchor.End Temporary Overlay="false" Width="440px"` on Md and up; an inline `MudDialog` with `FullScreen` below; shared `SettingsSections`; `?settings=open` in `Ui/SettingsSheetUrl` |
 | `Settings` page | Header: `SettingsExit` (`MudTooltip` + `MudIconButton`), `MudText Typo.h5`; then `SettingsSections` (`SettingsSection`: outlined `MudPaper` + icon + `MudText Typo.h6`; `MudAlert` for the HTTPS note) |
 | `ChannelSettings` | `MudPaper` + `<ul role="list">` rows (not `MudList`: `MudListItem` wraps its content in a `<p>`), `ChannelAvatar`, `StatusChip`, `MudTextField`, `MudButton` |
 | `ConnectionStatusPanel` | `MudPaper` + `MudSimpleTable` (key/value) + `StatusChip`, `MudAlert` for the coverage note |

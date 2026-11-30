@@ -166,8 +166,15 @@ public sealed class ConnectionStatusPanelTests : IAsyncLifetime
         IRenderedComponent<ConnectionStatusPanel> cut = _context.Render<ConnectionStatusPanel>();
 
         Assert.Equal(
-            ["Service health", "Transport", "Connection", "Coverage", "Last message", "Last poll", "Twitch API", "Poll interval"],
-            cut.FindAll("[data-connection-status] table th[scope='row']").Select(header => header.TextContent.Trim()));
+            ["Service health", "Connection", "Coverage"],
+            cut.FindAll("[data-connection-summary] th[scope='row']").Select(header => header.TextContent.Trim()));
+        // The rest sits in a disclosure that starts collapsed.
+        var details = cut.Find("[data-connection-details]");
+        Assert.Null(details.GetAttribute("open"));
+        Assert.Equal("Details", details.QuerySelector("summary")!.TextContent.Trim());
+        Assert.Equal(
+            ["Transport", "Last message", "Last poll", "Twitch API", "Poll interval"],
+            details.QuerySelectorAll("th[scope='row']").Select(header => header.TextContent.Trim()));
     }
 
     [Fact]
