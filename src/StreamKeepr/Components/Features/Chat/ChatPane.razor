@@ -12,8 +12,9 @@
 
 @* Rendered once. ChatPane.razor.js owns the log, polling, and auto-scroll, and applies the viewer's
    chat sync offset from Settings › Chat (UiPreferences); the root's data-open, data-badges,
-   font attributes and font custom properties are painted here for the first frame, and the
-   module owns them afterwards because Blazor never re-renders the pane once it is ready.
+   font attributes and font custom properties, and the log's data-scrollbar, are painted here
+   for the first frame, and the module owns them afterwards because Blazor never re-renders the
+   pane once it is ready.
    The pane has no toggle of its own: the player's Chat button and C open and close it
    (sk:chat-toggle), the header's Close control closes it (#333), and closed it is not shown
    at all. There is no autofocus and no focus trap.
@@ -56,6 +57,7 @@
     <div id="@_bodyId" class="sk-chat-body" data-sk="chat-body" inert="@(_open ? null : "inert")">
         <div class="sk-chat-log"
              data-sk="chat-log"
+             data-scrollbar="hidden"
              role="log"
              aria-live="off"
              aria-label="Chat replay"
