@@ -1,4 +1,5 @@
 using System.ComponentModel.DataAnnotations;
+using StreamKeepr.Infrastructure.Emotes;
 
 namespace StreamKeepr.Configuration;
 
@@ -62,9 +63,9 @@ public sealed class ChatEmoteOptions
     /// <summary>The seed value for a provider's stored setting; false for an unknown provider.</summary>
     public bool SeedEnabled(string providerId) => providerId switch
     {
-        "bttv" => Bttv.Enabled,
-        "7tv" => SevenTv.Enabled,
-        "ffz" => Ffz.Enabled,
+        BttvEmoteProvider.ProviderId => Bttv.Enabled,
+        SevenTvEmoteProvider.ProviderId => SevenTv.Enabled,
+        FfzEmoteProvider.ProviderId => Ffz.Enabled,
         _ => false,
     };
 }

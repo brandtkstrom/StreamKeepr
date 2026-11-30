@@ -8,7 +8,7 @@ namespace StreamKeepr.Infrastructure.Emotes;
 /// 7TV global and channel emotes through the shared provider seam. The set-entry <c>name</c> is
 /// the code viewers type; the nested emote <c>name</c> is the emote's original name and differs
 /// for renamed emotes, so only the set entry is read. An animated emote's still frame is the
-/// <c>_static</c> file; the pane always serves the animation itself (ADR-0011 addendum).
+/// <c>_static</c> file, which is no longer served: animation is always on (ADR-0011 addendum).
 /// </summary>
 internal sealed class SevenTvEmoteProvider(IHttpClientFactory httpFactory) : IEmoteProvider
 {
