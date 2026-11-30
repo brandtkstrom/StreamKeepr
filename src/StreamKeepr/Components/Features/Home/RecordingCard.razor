@@ -67,6 +67,9 @@
 
     [Parameter] public RecordingCardSize Size { get; set; }
 
+    /// <summary>The Expiring soon row: the meta line counts down to the expiry instead of dating the recording.</summary>
+    [Parameter] public bool ShowExpiry { get; set; }
+
     [Parameter] public TimeZoneInfo TimeZone { get; set; } = TimeZoneInfo.Utc;
 
     /// <summary>The viewer's current time, for "Today" and "Yesterday".</summary>
@@ -108,6 +111,9 @@
                     ? $"{StreamerName} · {category} · Started {time}"
                     : $"{StreamerName} · Started {time}";
             }
+
+            if (ShowExpiry && Recording.ExpiresAt is { } expiresAt)
+                return $"{StreamerName} · {ExpiringSoon.Countdown(expiresAt, Now)}";
 
             return $"{StreamerName} · {Format.DayHeader(Recording.StartedAt, Now, TimeZone)}, {time}";
         }
