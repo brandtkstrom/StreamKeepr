@@ -15,7 +15,7 @@ public sealed class ExpiringSoonTests
     [Fact]
     public void A_session_expiring_in_23_hours_is_listed_and_one_in_25_is_not()
     {
-        RecordingView[] selected = [.. ExpiringSoon.Select(
+        RecordingView[] selected = [.. ExpiringSoon.Within(
             [With("in-23h", Now.AddHours(23)), With("in-25h", Now.AddHours(25))], Now)];
 
         Assert.Equal(["in-23h"], selected.Select(r => r.Id));
@@ -24,7 +24,7 @@ public sealed class ExpiringSoonTests
     [Fact]
     public void The_window_includes_exactly_24_hours_and_excludes_a_tick_beyond_it()
     {
-        RecordingView[] selected = [.. ExpiringSoon.Select(
+        RecordingView[] selected = [.. ExpiringSoon.Within(
             [With("edge", Now.AddHours(24)), With("past-edge", Now.AddHours(24).AddTicks(1))], Now)];
 
         Assert.Equal(["edge"], selected.Select(r => r.Id));
@@ -33,7 +33,7 @@ public sealed class ExpiringSoonTests
     [Fact]
     public void Sessions_already_expired_are_listed_first_and_the_order_is_soonest_first_then_by_id()
     {
-        RecordingView[] selected = [.. ExpiringSoon.Select(
+        RecordingView[] selected = [.. ExpiringSoon.Within(
         [
             With("c", Now.AddHours(5)),
             With("b", Now.AddHours(1)),
@@ -47,7 +47,7 @@ public sealed class ExpiringSoonTests
     [Fact]
     public void Kept_open_and_retention_off_sessions_have_no_expiry_so_none_is_listed()
     {
-        RecordingView[] selected = [.. ExpiringSoon.Select(
+        RecordingView[] selected = [.. ExpiringSoon.Within(
         [
             With("kept", expiresAt: null) with { IsKept = true },
             With("open", expiresAt: null) with { State = RecordingState.Recording },
@@ -62,7 +62,7 @@ public sealed class ExpiringSoonTests
     {
         RecordingView[] many = [.. Enumerable.Range(0, 60).Select(i => With($"s{i:00}", Now.AddMinutes(i)))];
 
-        Assert.Equal(60, ExpiringSoon.Select(many, Now).Count());
+        Assert.Equal(60, ExpiringSoon.Within(many, Now).Count());
     }
 
     [Theory]

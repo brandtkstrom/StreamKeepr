@@ -14,7 +14,7 @@ public static class ExpiringSoon
     /// Every session expiring within <see cref="Window"/> of <paramref name="now"/>, including
     /// ones already expired that the sweep has not deleted yet. Soonest first, never capped.
     /// </summary>
-    public static IEnumerable<RecordingView> Select(IEnumerable<RecordingView> recordings, DateTimeOffset now) =>
+    public static IEnumerable<RecordingView> Within(IEnumerable<RecordingView> recordings, DateTimeOffset now) =>
         recordings
             .Where(recording => recording.ExpiresAt is { } expiry && expiry <= now + Window)
             .OrderBy(recording => recording.ExpiresAt)

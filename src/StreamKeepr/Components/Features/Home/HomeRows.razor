@@ -196,6 +196,12 @@
         {
             // The component is gone.
         }
+        catch (Exception ex) when (!ct.IsCancellationRequested)
+        {
+            // A torn-down circuit or a failed refresh ends the periodic check; say so, since
+            // nothing awaits this loop. The library's own changes still refresh the row.
+            Logger.LogWarning(ex, "The Expiring soon row stopped checking for expiries.");
+        }
     }
 
     private Task KeepAsync(RecordingView recording) =>
@@ -206,7 +212,7 @@
         _open = Library.AllRecordings(OpenSessions);
         IReadOnlyList<RecordingView> complete = Library.AllRecordings(CompleteSessions);
         _recent = [.. complete.Take(RecentLimit)];
-        _expiring = [.. ExpiringSoon.Select(complete, Clock.Now)];
+        _expiring = [.. ExpiringSoon.Within(complete, Clock.Now)];
         _streamers = Library.Streamers(new LibraryQuery())
             .ToDictionary(streamer => streamer.Login, StringComparer.Ordinal);
     }
