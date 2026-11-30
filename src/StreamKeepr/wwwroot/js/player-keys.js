@@ -43,7 +43,8 @@ export function playerAction(event, doc = document) {
   const target = event.target;
 
   const element = target instanceof Element ? target : null;
-  if (element?.closest("[data-sk-chat]")) return null;
+  // The phone Chat tab's preferences panel is outside the pane, so it has its own hook.
+  if (element?.closest("[data-sk-chat], [data-chat-prefs]")) return null;
 
   if (event.key === " " || event.key.toLowerCase() === "k") {
     // Native activation wins on buttons and links.

@@ -207,7 +207,9 @@ public sealed class ChatPaneTests
             .Add(c => c.Open, true));
 
         Assert.Empty(cut.FindAll("[data-sk='chat-sync']"));
-        Assert.Empty(cut.FindAll("input[type='range']"));
+        // The preferences popover (#380) holds the one ChatSettings, sliders included; the pane
+        // itself still has no sync control of its own.
+        Assert.All(cut.FindAll("input[type='range']"), range => Assert.NotNull(range.Closest("[data-chat-prefs]")));
         JSRuntimeInvocation init = Assert.Single(module.Invocations, call => call.Identifier == "init");
         JsonElement payload = JsonSerializer.SerializeToElement(
             init.Arguments[2], new JsonSerializerOptions(JsonSerializerDefaults.Web));

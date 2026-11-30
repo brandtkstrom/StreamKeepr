@@ -79,6 +79,18 @@ describe("player-keys.js", () => {
     expect(press("x")).toBeNull();
   });
 
+  it("ignores keys inside the chat pane and the chat-preferences panel", () => {
+    // The phone Chat tab's panel sits outside the pane, so it carries its own hook.
+    for (const hook of ["data-sk-chat", "data-chat-prefs"]) {
+      const host = document.createElement("div");
+      host.setAttribute(hook, "");
+      const button = document.createElement("button");
+      host.append(button);
+      expect(press("ArrowLeft", button), hook).toBeNull();
+      expect(press("k", button), hook).toBeNull();
+    }
+  });
+
   it("leaves / and Esc to search and ignores modified keys", () => {
     expect(press("/")).toBeNull();
     expect(press("Escape")).toBeNull();

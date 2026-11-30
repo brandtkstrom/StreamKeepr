@@ -81,6 +81,8 @@ const ESCAPE_OWNERS = [
   "[role='menu']:not([hidden])",
   ".mud-overlay",
   ".mud-popover-open:not(.mud-tooltip)",
+  // The chat-preferences panel is hidden when closed, so only an open one owns Escape.
+  "[data-chat-prefs-panel]:not([hidden])",
 ].join(", ");
 // AppShell.razor owns the library's open state on the drawer it renders (AppShell.DrawerId).
 const LIBRARY_OPEN = "#sk-drawer[data-drawer='expanded']";

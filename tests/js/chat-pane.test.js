@@ -406,6 +406,7 @@ describe("chat replay pane", () => {
         `<div role="dialog"><button>OK</button></div>`,
         `<div role="menu"><button>Speed</button></div>`,
         `<div class="mud-popover-open"><div role="menu"></div></div>`,
+        `<div data-chat-prefs-panel><button>Reset</button></div>`,
       ];
 
       for (const owner of owners) {
@@ -419,6 +420,17 @@ describe("chat replay pane", () => {
         expect(event.defaultPrevented, owner).toBe(false);
         pane.dispose();
       }
+    });
+
+    it("still closes on Escape while the chat-preferences panel is closed", () => {
+      const { root, pane } = openPane();
+      document.body.insertAdjacentHTML("beforeend", `<div data-chat-prefs-panel hidden></div>`);
+      log().focus();
+
+      pressEscape(log());
+
+      expect(root.dataset.open).toBe("false");
+      pane.dispose();
     });
 
     it("yields Escape to fullscreen", () => {
