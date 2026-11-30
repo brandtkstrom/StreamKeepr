@@ -19,15 +19,26 @@ public sealed class SettingsJourneyTests(MockAppFixture app)
         await rows.First.WaitForAsync();
         Assert.True(await rows.CountAsync() >= 4, "the seeded channels are listed");
         Assert.Equal(0, await page.Locator("[data-channel='mock_wren']").CountAsync());
-        Assert.Equal("Mock", await page.Locator("[data-transport]").InnerTextAsync());
+        Assert.Equal(
+            await rows.CountAsync(),
+            await page.Locator("[data-push='connected']").CountAsync());
+        Assert.Equal("realtime", (await page.Locator("[data-push='connected']").First.InnerTextAsync()).Trim().ToLowerInvariant());
+        await new LibraryJourneyTests(app).AssertAxeCleanAsync(page, "settings");
+
+        // Account holds the sign-in state and the connection summary; Details starts collapsed.
+        await page.Locator("[data-settings-tab=account]").ClickAsync();
+        Assert.Equal("Signed in", (await page.Locator("[data-account-connected]").InnerTextAsync()).Trim());
         Assert.Equal(
             "Connected",
             await page.Locator("[data-connection]").GetAttributeAsync("data-connection"));
         Assert.Equal("full", await page.Locator("[data-coverage]").GetAttributeAsync("data-coverage"));
-        Assert.Equal(
-            await rows.CountAsync(),
-            await page.Locator("[data-push='connected']").CountAsync());
-        await new LibraryJourneyTests(app).AssertAxeCleanAsync(page, "settings");
+        Assert.False(await page.Locator("[data-transport]").IsVisibleAsync());
+        await page.Locator("[data-connection-details] summary").ClickAsync();
+        Assert.Equal("Mock", await page.Locator("[data-transport]").InnerTextAsync());
+        await new LibraryJourneyTests(app).AssertAxeCleanAsync(page, "settings-account");
+        await page.Locator("[data-settings-tab=chat]").ClickAsync();
+        await new LibraryJourneyTests(app).AssertAxeCleanAsync(page, "settings-chat");
+        await page.Locator("[data-settings-tab=channels]").ClickAsync();
 
         ILocator input = page.Locator("[data-channel-login]");
         ILocator add = page.Locator("[data-channel-add]");
@@ -143,7 +154,8 @@ public sealed class SettingsJourneyTests(MockAppFixture app)
         await page.GetByRole(AriaRole.Button, new() { Name = "Twitch account: Mock Admin" }).ClickAsync();
         await page.GetByRole(AriaRole.Menuitem, new() { Name = "Manage Twitch connection" }).ClickAsync();
         await Journey.WaitForUrlAsync(page, url => new Uri(url).AbsolutePath == "/settings");
-        await page.Locator("[data-channel]").First.WaitForAsync();
+        // "Manage Twitch connection" deep links to the Account tab.
+        await page.Locator("[data-account-name]").WaitForAsync();
         await page.Locator("[data-settings-exit][data-sk-ready]").WaitForAsync(
             new() { State = WaitForSelectorState.Attached });
         await page.GetByRole(AriaRole.Button, new() { Name = "Exit settings" }).ClickAsync();
@@ -155,5 +167,68 @@ public sealed class SettingsJourneyTests(MockAppFixture app)
         await page.Locator("[data-settings-exit][data-sk-ready]").WaitForAsync(new() { State = WaitForSelectorState.Attached });
         await page.Keyboard.PressAsync("Escape");
         await Journey.WaitForUrlAsync(page, url => new Uri(url).AbsolutePath == "/");
+    }
+
+    [Theory]
+    [InlineData("", "channels")]
+    [InlineData("#chat", "chat")]
+    [InlineData("#account", "account")]
+    [InlineData("#twitch", "account")]
+    public async Task The_fragment_selects_the_tab_and_switching_adds_no_history_entry(string fragment, string selected)
+    {
+        await using Journey session = await OpenAsync(app);
+        IPage page = session.Page;
+        await session.GotoAsync($"{app.BaseUrl}/settings{fragment}", JourneyReady.Shell);
+
+        await Assertions.Expect(page.Locator("[role=tab][aria-selected=true]")).ToHaveAttributeAsync("data-settings-tab", selected);
+        int length = await page.EvaluateAsync<int>("() => history.length");
+
+        await page.Locator("[data-settings-tab=chat]").ClickAsync();
+        await Journey.WaitForUrlAsync(page, url => url.EndsWith("/settings#chat", StringComparison.Ordinal));
+        await page.Locator("[data-settings-tab=account]").ClickAsync();
+        await Journey.WaitForUrlAsync(page, url => url.EndsWith("/settings#account", StringComparison.Ordinal));
+
+        Assert.Equal(length, await page.EvaluateAsync<int>("() => history.length"));
+        Assert.EndsWith("/settings#account", page.Url);
+    }
+
+    [Fact]
+    public async Task Tabs_are_keyboard_operable_and_the_chat_preview_follows_the_controls()
+    {
+        await using Journey session = await OpenAsync(app, "/settings");
+        IPage page = session.Page;
+        await page.Locator("[data-channel]").First.WaitForAsync();
+
+        await page.Locator("[data-settings-tab=channels]").FocusAsync();
+        await page.Keyboard.PressAsync("ArrowRight");
+        await Assertions.Expect(page.Locator("[data-settings-tab=chat]")).ToBeFocusedAsync();
+        await Assertions.Expect(page.Locator("[data-settings-panel=chat]")).ToBeVisibleAsync();
+
+        ILocator preview = page.Locator("[data-chat-preview]");
+        Assert.Equal(2, await preview.Locator("[data-chat-preview-row]").CountAsync());
+        await page.Locator("[data-chat-badges]").UncheckAsync();
+        await Assertions.Expect(preview).ToHaveAttributeAsync("data-badges", "false");
+        await page.Locator("[data-chat-badges]").CheckAsync();
+        await page.Locator("[data-chat-font-weight]").SelectOptionAsync(new SelectOptionValue { Label = "Bold" });
+        await Assertions.Expect(preview).ToHaveAttributeAsync("style", new Regex("--sk-chat-font-weight: 700"));
+    }
+
+    [Theory]
+    [InlineData(375, 812)]
+    [InlineData(440, 900)]
+    public async Task Channel_rows_keep_two_lines_at_phone_and_sheet_widths(int width, int height)
+    {
+        await using Journey session = await OpenAsync(app, "/settings");
+        IPage page = session.Page;
+        await page.SetViewportSizeAsync(width, height);
+        ILocator row = page.Locator("[data-channel]").First;
+        await row.WaitForAsync();
+
+        double rowHeight = await row.EvaluateAsync<double>("e => e.getBoundingClientRect().height");
+        double nameBottom = await row.Locator("[data-channel-name]").EvaluateAsync<double>("e => e.getBoundingClientRect().bottom");
+        double metaTop = await row.Locator("[data-channel-detail]").EvaluateAsync<double>("e => e.getBoundingClientRect().top");
+
+        Assert.True(rowHeight < 90, $"a two-line row, not {rowHeight}px tall");
+        Assert.True(metaTop >= nameBottom - 2, "state, login and transport sit on the second line");
     }
 }

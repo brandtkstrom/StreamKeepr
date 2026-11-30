@@ -1,0 +1,23 @@
+@using StreamKeepr.Infrastructure.Twitch
+@inject NavigationManager Navigation
+
+@* Plain HTTP outside localhost cannot complete Twitch sign-in (twitch-auth contract §6). Shown
+   above the connect prompt signed out, and on the Account tab signed in. *@
+@if (HttpsRequired)
+{
+    <MudBlazor.MudAlert Severity="MudBlazor.Severity.Info" Dense="true" role="note" data-https-note>
+        Twitch sign-in needs HTTPS through the reverse proxy. This page is plain HTTP.
+    </MudBlazor.MudAlert>
+}
+
+@code {
+    private bool HttpsRequired
+    {
+        get
+        {
+            var uri = new Uri(Navigation.Uri);
+            return uri.Scheme == Uri.UriSchemeHttp
+                && !AdminAuth.IsLocalHost(new HostString(uri.Authority));
+        }
+    }
+}

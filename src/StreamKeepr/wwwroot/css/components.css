@@ -864,9 +864,10 @@ mark.sk-mark { background: var(--highlight); color: var(--highlight-contrast-tex
 .sk-chat-sync-reset svg[data-icon] { width: 18px; height: 18px; }
 .sk-chat-sync-reset:hover { background: color-mix(in srgb, var(--text-primary) calc(var(--hover-opacity) * 100%), transparent); }
 /* The zero tick sits behind the input, centred, so the thumb covers it at 0. */
-.sk-chat-sync-slider, .sk-chat-font-slider { position: relative; display: flex; align-items: center; height: 20px; }
+/* 40px tall: the native range is the touch target, though only a 4px track and 16px thumb show. */
+.sk-chat-sync-slider, .sk-chat-font-slider { position: relative; display: flex; align-items: center; height: 40px; }
 .sk-chat-sync-slider::before {
-  content: ""; position: absolute; left: 50%; top: 4px; width: 2px; height: 12px; margin-left: -1px;
+  content: ""; position: absolute; left: 50%; top: 14px; width: 2px; height: 12px; margin-left: -1px;
   border-radius: 1px; background: var(--text-secondary); pointer-events: none;
 }
 .sk-chat-sync-range {
@@ -878,7 +879,7 @@ mark.sk-mark { background: var(--highlight); color: var(--highlight-contrast-tex
     linear-gradient(to right, transparent var(--sk-sync-from), var(--primary) var(--sk-sync-from),
       var(--primary) var(--sk-sync-to), transparent var(--sk-sync-to)),
     color-mix(in srgb, var(--primary) 24%, transparent);
-  position: relative; width: 100%; height: 20px; margin: 0; background: transparent; cursor: pointer;
+  position: relative; width: 100%; height: 40px; margin: 0; background: transparent; cursor: pointer;
   -webkit-appearance: none; appearance: none;
 }
 .sk-chat-sync-range::-webkit-slider-runnable-track { height: 4px; border-radius: var(--radius-full); background: var(--sk-sync-track); }
@@ -1472,6 +1473,34 @@ body:has([data-bottom-nav]) .mud-snackbar-location-bottom-left {
 .sk-settings-connected { display: inline-flex; align-items: center; gap: var(--space-1); font: var(--text-body2); }
 .sk-settings-account .actions { margin-left: auto; }
 .sk-settings-empty { color: var(--text-secondary); }
+.sk-settings-autosave { margin: calc(-1 * var(--space-2)) 0 0; color: var(--text-secondary); font: var(--text-body2); letter-spacing: var(--text-body2-letter-spacing); }
+/* Tabs (details/auth/settings contract §8): a native tablist under the page header; the
+   selected tab carries the primary underline. Panels stack as the page's sections did. */
+.sk-settings-tabs { display: flex; gap: var(--space-1); border-bottom: 1px solid var(--divider); }
+.sk-settings-tab {
+  display: inline-flex; align-items: center; gap: var(--space-2); min-height: 48px; padding: 0 var(--space-4);
+  border: 0; border-bottom: 2px solid transparent; margin-bottom: -1px; background: transparent;
+  color: var(--text-secondary); font: var(--text-button); letter-spacing: var(--text-button-letter-spacing); cursor: pointer;
+}
+.sk-settings-tab:hover { background: color-mix(in srgb, var(--text-primary) calc(var(--hover-opacity) * 100%), transparent); }
+.sk-settings-tab[aria-selected="true"] { color: var(--text-primary); border-bottom-color: var(--primary); }
+.sk-settings-tab:focus-visible { outline: 2px solid var(--primary); outline-offset: -2px; }
+.sk-settings-tab-count { min-width: 20px; padding: 0 6px; border-radius: var(--radius-full); background: color-mix(in srgb, var(--text-primary) 12%, transparent); font: var(--text-caption); text-align: center; }
+.sk-settings-panel { display: flex; flex-direction: column; gap: var(--space-4); }
+.sk-settings-panel[hidden] { display: none; }
+.sk-settings-bare { display: flex; flex-direction: column; gap: var(--space-3); }
+/* The Chat tab's live sample: the pane's row classes under the preview's own variables, so
+   it follows the size and weight (even mid-drag) and the Show badges switch. */
+.sk-chat-preview {
+  --sk-chat-font-scale: 100; --sk-chat-font-weight: 400;
+  display: flex; flex-direction: column; gap: var(--space-1); padding: var(--space-2) var(--space-3);
+  background: var(--drawer-background); border: 1px solid var(--lines-default); border-radius: var(--radius-lg); color: var(--text-primary);
+  overflow-wrap: anywhere; font: var(--text-body2); letter-spacing: var(--text-body2-letter-spacing);
+  font-size: calc(0.875rem * var(--sk-chat-font-scale, 100) / 100); font-weight: var(--sk-chat-font-weight, 400);
+}
+.sk-chat-preview[data-badges="false"] .sk-chat-badge { display: none; }
+.sk-connection-details > summary { min-height: 40px; display: flex; align-items: center; cursor: pointer; color: var(--text-secondary); font: var(--text-subtitle2); letter-spacing: var(--text-subtitle2-letter-spacing); }
+.sk-connection-details > summary:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
 .sk-about-copy { margin: 0; color: var(--text-secondary); }
 .sk-about-links { display: flex; flex-wrap: wrap; gap: var(--space-2); }
 .sk-about-link {
@@ -1489,10 +1518,21 @@ body:has([data-bottom-nav]) .mud-snackbar-location-bottom-left {
 .sk-connection-status td { font: var(--text-body2); }
 .sk-connection-status .detail { margin-left: var(--space-2); color: var(--text-secondary); font: var(--text-caption); }
 .sk-channel-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
-.sk-channel-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); padding: var(--space-2) 0; border-bottom: 1px solid var(--divider); }
+.sk-channel-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3); padding: var(--space-2) 0; border-bottom: 1px solid var(--divider); }
 .sk-channel-row:last-child { border-bottom: 0; }
-.sk-channel-row .grow { flex: 1; }
+/* Two lines: the name, then state, login and transport. The login is the part that shrinks. */
+.sk-channel-row .who { flex: 1; min-width: 0; gap: 2px; }
+.sk-channel-row .who .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sk-channel-row .meta { display: flex; align-items: center; gap: var(--space-2); min-width: 0; }
+.sk-channel-row .meta .login { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sk-channel-row .meta .mud-chip { flex: none; }
+.sk-channel-row .actions { display: flex; flex: none; align-items: center; gap: var(--space-1); margin-left: auto; }
 .sk-channel-row .sk-field-error { flex-basis: 100%; }
+/* Remove is set apart from the direct action: neutral at rest, error only when it is reached. */
+.sk-channel-remove.mud-icon-button { color: var(--action-default); }
+.sk-channel-remove.mud-icon-button:is(:hover, :focus-visible) { color: var(--error); }
+.sk-channel-list-head { display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-2); color: var(--text-secondary); font: var(--text-caption); letter-spacing: var(--text-caption-letter-spacing); }
+.sk-channel-list-head .count { color: var(--text-primary); font: var(--text-subtitle2); letter-spacing: var(--text-subtitle2-letter-spacing); }
 .sk-channel-busy { display: inline-flex; align-items: center; gap: var(--space-2); color: var(--text-secondary); font: var(--text-body2); }
 /* The add field and its error lead the Channels section, set off from the list by a divider. */
 .sk-channel-adder { display: flex; flex-direction: column; gap: var(--space-2); padding-bottom: var(--space-3); border-bottom: 1px solid var(--divider); }

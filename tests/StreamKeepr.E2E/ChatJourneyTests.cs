@@ -605,7 +605,7 @@ public sealed class ChatJourneyTests(MockAppFixture app)
         Assert.Empty(chatRequests);
         Assert.Equal(playhead, await video.EvaluateAsync<double>("v => v.currentTime"));
 
-        await weight.SelectOptionAsync(new SelectOptionValue { Label = "Bold (700)" });
+        await weight.SelectOptionAsync(new SelectOptionValue { Label = "Bold" });
         await Assertions.Expect(pane).ToHaveAttributeAsync("data-font-weight", "700", new() { Timeout = 10_000 });
         Assert.Equal("700", await name.EvaluateAsync<string>("el => getComputedStyle(el).fontWeight"));
         Assert.Equal("500", await chip.EvaluateAsync<string>("el => getComputedStyle(el).fontWeight"));

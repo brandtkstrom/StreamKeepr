@@ -44,8 +44,8 @@ public sealed class SettingsPageTests
 
         IRenderedComponent<Settings> cut = context.Render<Settings>();
 
-        Assert.Empty(cut.FindAll("#twitch [data-avatar-image]"));
-        Assert.Equal("M", cut.Find("#twitch [data-channel-color]").TextContent.Trim());
+        Assert.Empty(cut.FindAll("[data-settings-account] [data-avatar-image]"));
+        Assert.Equal("M", cut.Find("[data-settings-account] [data-channel-color]").TextContent.Trim());
     }
 
     [Fact]
@@ -61,10 +61,10 @@ public sealed class SettingsPageTests
 
         IRenderedComponent<Settings> cut = context.Render<Settings>();
 
-        Assert.Equal("Mock Admin", cut.Find("#twitch [data-account-name]").TextContent);
-        Assert.Equal("mock_admin", cut.Find("#twitch [data-account-login]").TextContent);
-        Assert.Equal(AccountImage, cut.Find("#twitch [data-avatar-image]").GetAttribute("src"));
-        Assert.Equal("/api/auth/logout", cut.Find("#twitch form").GetAttribute("action"));
+        Assert.Equal("Mock Admin", cut.Find("[data-settings-account] [data-account-name]").TextContent);
+        Assert.Equal("mock_admin", cut.Find("[data-settings-account] [data-account-login]").TextContent);
+        Assert.Equal(AccountImage, cut.Find("[data-settings-account] [data-avatar-image]").GetAttribute("src"));
+        Assert.Equal("/api/auth/logout", cut.Find("[data-settings-account] form").GetAttribute("action"));
         Assert.Equal(["ann", "bob", "cat"], cut.FindAll("[data-channel]").Select(r => r.GetAttribute("data-channel")));
         Assert.Equal(
             ["Rec", "Paused", "Cooling down"],
@@ -83,20 +83,125 @@ public sealed class SettingsPageTests
         IRenderedComponent<Settings> cut = context.Render<Settings>();
 
         Assert.Equal(label, cut.Find("[data-settings-disconnect]").TextContent.Trim());
-        Assert.Equal(returnUrl, cut.Find("#twitch form input[name='returnUrl']").GetAttribute("value"));
+        Assert.Equal(returnUrl, cut.Find("[data-settings-account] form input[name='returnUrl']").GetAttribute("value"));
+    }
+
+    [Theory]
+    [InlineData("/settings", "channels")]
+    [InlineData("/settings#channels", "channels")]
+    [InlineData("/settings#chat", "chat")]
+    [InlineData("/settings#account", "account")]
+    [InlineData("/settings#twitch", "account")]
+    [InlineData("/settings#unknown", "channels")]
+    public async Task The_fragment_selects_the_tab_and_the_bare_page_opens_channels(string uri, string selected)
+    {
+        await using BunitContext context = CreateContext(out _, signedIn: true, baseUri: uri);
+
+        IRenderedComponent<Settings> cut = context.Render<Settings>();
+
+        Assert.Equal(["channels", "chat", "account"], cut.FindAll("[role=tab]").Select(tab => tab.GetAttribute("data-settings-tab")));
+        Assert.Equal(selected, Assert.Single(cut.FindAll("[role=tab][aria-selected=true]")).GetAttribute("data-settings-tab"));
+        // One panel is visible at a time, and it is the selected tab's.
+        Assert.Equal(selected, Assert.Single(cut.FindAll("[role=tabpanel]:not([hidden])")).GetAttribute("data-settings-panel"));
     }
 
     [Fact]
-    public async Task The_channels_section_is_the_target_of_settings_channels()
+    public async Task Tabs_and_panels_are_wired_with_roving_tabindex_and_the_channel_count()
+    {
+        await using BunitContext context = CreateContext(out TestChannelsView channels, signedIn: true, baseUri: "/settings#chat");
+        channels.Items =
+        [
+            new("ann", "Ann", null, true, false, ChannelRuntimeState.Watching, true, "EventSub connected"),
+            new("bob", "Bob", null, true, false, ChannelRuntimeState.Watching, true, "EventSub connected"),
+        ];
+
+        IRenderedComponent<Settings> cut = context.Render<Settings>();
+
+        Assert.Equal("tablist", cut.Find("[data-settings-tabs]").GetAttribute("role"));
+        foreach (var tab in cut.FindAll("[role=tab]"))
+        {
+            var panel = cut.Find($"#{tab.GetAttribute("aria-controls")}");
+            Assert.Equal("tabpanel", panel.GetAttribute("role"));
+            Assert.Equal(tab.Id, panel.GetAttribute("aria-labelledby"));
+            Assert.Equal(tab.GetAttribute("aria-selected") == "true" ? "0" : "-1", tab.GetAttribute("tabindex"));
+        }
+        Assert.Equal("2", cut.Find("[data-settings-tab=channels] [data-settings-tab-count]").TextContent.Trim());
+    }
+
+    [Fact]
+    public async Task Clicking_a_tab_replaces_the_fragment_and_never_adds_a_history_entry()
+    {
+        await using BunitContext context = CreateContext(out _, signedIn: true);
+        var navigation = context.Services.GetRequiredService<NavigationManager>();
+        IRenderedComponent<Settings> cut = context.Render<Settings>();
+
+        cut.Find("[data-settings-tab=chat]").Click();
+
+        Assert.EndsWith("/settings#chat", navigation.Uri);
+        var history = ((Bunit.TestDoubles.BunitNavigationManager)navigation).History;
+        Assert.True(history.First().Options.ReplaceHistoryEntry);
+        Assert.EndsWith("/settings#chat", history.First().Uri);
+        Assert.Equal("chat", Assert.Single(cut.FindAll("[role=tabpanel]:not([hidden])")).GetAttribute("data-settings-panel"));
+    }
+
+    [Fact]
+    public async Task A_location_change_to_a_fragment_selects_that_tab()
+    {
+        await using BunitContext context = CreateContext(out _, signedIn: true);
+        var navigation = context.Services.GetRequiredService<NavigationManager>();
+        IRenderedComponent<Settings> cut = context.Render<Settings>();
+
+        cut.InvokeAsync(() => navigation.NavigateTo("/settings#twitch"));
+
+        Assert.Equal("account", Assert.Single(cut.FindAll("[role=tabpanel]:not([hidden])")).GetAttribute("data-settings-panel"));
+    }
+
+    [Theory]
+    [InlineData("channels", "ArrowRight", "chat")]
+    [InlineData("account", "ArrowRight", "channels")]
+    [InlineData("channels", "ArrowLeft", "account")]
+    [InlineData("chat", "ArrowLeft", "channels")]
+    public async Task Arrow_keys_move_between_tabs_and_wrap(string from, string key, string to)
+    {
+        await using BunitContext context = CreateContext(out _, signedIn: true, baseUri: $"/settings#{from}");
+        IRenderedComponent<Settings> cut = context.Render<Settings>();
+
+        cut.Find($"[data-settings-tab={from}]").KeyDown(new Microsoft.AspNetCore.Components.Web.KeyboardEventArgs { Key = key });
+
+        Assert.Equal(to, Assert.Single(cut.FindAll("[role=tab][aria-selected=true]")).GetAttribute("data-settings-tab"));
+    }
+
+    [Fact]
+    public async Task Signed_out_shows_no_tabs_and_the_chat_panel_after_the_connect_prompt()
+    {
+        await using BunitContext context = CreateContext(out _, signedIn: false);
+
+        IRenderedComponent<Settings> cut = context.Render<Settings>();
+
+        Assert.Empty(cut.FindAll("[role=tablist]"));
+        Assert.Empty(cut.FindAll("[role=tabpanel]"));
+        Assert.Single(cut.FindAll("[data-chat-settings]"));
+    }
+
+    [Fact]
+    public async Task The_page_says_changes_save_automatically()
     {
         await using BunitContext context = CreateContext(out _, signedIn: true);
 
         IRenderedComponent<Settings> cut = context.Render<Settings>();
 
-        // The empty library's "Add a channel" links to /settings#channels.
-        AngleSharp.Dom.IElement section = cut.Find("section#channels");
-        string labelledBy = section.GetAttribute("aria-labelledby")!;
-        Assert.Equal("Channels", cut.Find($"#{labelledBy}").TextContent);
+        Assert.Equal("Changes save automatically.", cut.Find("[data-settings-autosave]").TextContent.Trim());
+    }
+
+    [Fact]
+    public async Task The_https_note_moves_to_the_account_tab_when_signed_in()
+    {
+        await using BunitContext context = CreateContext(out _, signedIn: true, baseUri: "http://example.test/settings#account");
+
+        IRenderedComponent<Settings> cut = context.Render<Settings>();
+
+        Assert.Single(cut.FindAll("[data-settings-panel=account] [data-https-note]"));
+        Assert.Single(cut.FindAll("[data-https-note]"));
     }
 
     [Fact]
@@ -430,7 +535,7 @@ public sealed class SettingsPageTests
     }
 
     [Fact]
-    public async Task Signed_in_sections_are_twitch_account_channels_chat_then_connection_status()
+    public async Task Signed_in_the_page_shows_account_connection_and_about_sections_beside_the_tabs()
     {
         await using BunitContext context = CreateContext(out _, signedIn: true);
 
@@ -439,7 +544,7 @@ public sealed class SettingsPageTests
         // The page and the settings sheet (F2) render the same shared sections.
         Assert.NotNull(cut.FindComponent<SettingsSections>());
         Assert.Equal(
-            ["Twitch account", "Channels", "Chat", "Connection status", "About"],
+            ["Twitch account", "Connection status", "About"],
             cut.FindAll("section[aria-labelledby]")
                 .Select(section => cut.Find($"#{section.GetAttribute("aria-labelledby")}").TextContent.Trim()));
     }
@@ -472,8 +577,8 @@ public sealed class SettingsPageTests
 
         Assert.Equal(
             ChannelColor.For("mock_admin").ToString(System.Globalization.CultureInfo.InvariantCulture),
-            cut.Find("#twitch [data-channel-color]").GetAttribute("data-channel-color"));
-        Assert.Contains("Connected", cut.Find("#twitch [data-account-connected]").TextContent);
+            cut.Find("[data-settings-account] [data-channel-color]").GetAttribute("data-channel-color"));
+        Assert.Equal("Signed in", cut.Find("[data-settings-account] [data-account-connected]").TextContent.Trim());
     }
 
     [Fact]
@@ -507,6 +612,8 @@ public sealed class SettingsPageTests
 
         IRenderedComponent<ChannelSettings> cut = context.Render<ChannelSettings>();
 
+        Assert.Equal("Realtime", cut.Find("[data-push='connected']").TextContent.Trim());
+        Assert.Equal("Polling", cut.Find("[data-push='polling']").TextContent.Trim());
         Assert.Equal("healthy", cut.Find("[data-push='connected']").GetAttribute("data-status"));
         Assert.Equal("partial", cut.Find("[data-push='polling']").GetAttribute("data-status"));
         Assert.Equal("schedule", cut.Find("[data-push='polling']").GetAttribute("data-status-icon"));

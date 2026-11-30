@@ -37,21 +37,12 @@ public sealed class EmptyLibraryJourneyTests : IAsyncLifetime
         Assert.Equal("No recordings yet", await empty.GetByRole(AriaRole.Heading).InnerTextAsync());
         await axe.AssertAxeCleanAsync(page, "empty-library-signed-in");
 
-        // A short window puts Channels below the fold, so reaching it takes the #channels scroll.
+        // The link lands on the Channels tab with the add field ready, even in a short window.
         await page.SetViewportSizeAsync(1280, 400);
         await empty.GetByRole(AriaRole.Link, new() { Name = "Add a channel" }).ClickAsync();
         await Journey.WaitForUrlAsync(page, url => url.EndsWith("/settings#channels", StringComparison.Ordinal));
-        ILocator channels = page.Locator("section#channels");
-        await channels.WaitForAsync();
-        // The main column is the scroller; the section starts in view only because it scrolled.
-        await LibraryJourneyTests.Expect(
-            async () => await channels.EvaluateAsync<bool>("""
-                e => {
-                  const r = e.getBoundingClientRect();
-                  return e.closest('main').scrollTop > 0 && r.top >= 0 && r.top < window.innerHeight;
-                }
-                """) ? 1 : 0,
-            1);
+        await Assertions.Expect(page.GetByRole(AriaRole.Tab, new() { Name = "Channels" })).ToHaveAttributeAsync("aria-selected", "true");
+        await Assertions.Expect(page.Locator("[data-channel-login]")).ToBeVisibleAsync();
         await page.SetViewportSizeAsync(1280, 820);
 
         // A filter with no match: "Show all recordings" clears it and hands focus to All.
@@ -70,7 +61,7 @@ public sealed class EmptyLibraryJourneyTests : IAsyncLifetime
         Assert.Equal("true", await all.GetAttributeAsync("aria-pressed"));
 
         // Signed out, the one action is Connect with Twitch, because channels need Twitch.
-        await session.GotoAsync($"{_app.BaseUrl}/settings", JourneyReady.Shell);
+        await session.GotoAsync($"{_app.BaseUrl}/settings#account", JourneyReady.Shell);
         await page.GetByRole(AriaRole.Button, new() { Name = "Disconnect" }).ClickAsync();
         await page.Locator("[data-settings-signed-out]").WaitForAsync(new() { Timeout = 15_000 });
         await session.GotoAsync(_app.BaseUrl, JourneyReady.Shell);
