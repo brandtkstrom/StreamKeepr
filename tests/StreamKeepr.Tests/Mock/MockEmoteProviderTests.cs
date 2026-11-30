@@ -1,5 +1,3 @@
-using Microsoft.Extensions.Options;
-using StreamKeepr.Configuration;
 using StreamKeepr.Infrastructure.Emotes;
 using StreamKeepr.Mock;
 
@@ -16,7 +14,6 @@ public sealed class MockEmoteProviderTests
             await provider.GetGlobalAsync(CancellationToken.None);
 
         Assert.Equal("bttv", provider.Id);
-        Assert.True(provider.Enabled);
         Assert.Contains(entries, entry => entry is { Code: "KEKW", Animated: false });
         Assert.Contains(entries, entry => entry is { Code: ":tf:", Animated: false });
         Assert.Contains(entries, entry => entry is { Code: "CatJAM", Animated: true });
@@ -27,7 +24,7 @@ public sealed class MockEmoteProviderTests
     }
 
     [Fact]
-    public async Task Image_urls_use_the_mock_host_and_animated_entries_use_the_static_frame()
+    public async Task Image_urls_use_the_mock_host_and_animated_entries_use_the_animated_asset()
     {
         MockEmoteProvider provider = CreateProvider();
         IReadOnlyList<EmoteCatalogEntry> entries =
@@ -43,31 +40,9 @@ public sealed class MockEmoteProviderTests
         });
 
         EmoteCatalogEntry animated = Assert.Single(entries, entry => entry.Animated);
-        Assert.EndsWith("/static/1x.webp", provider.GetImageSet(animated).Src, StringComparison.Ordinal);
-    }
-
-    [Fact]
-    public void The_fixture_is_always_enabled()
-    {
-        // The Mock profile replaces BetterTTV entirely, so the production flag cannot disable it.
-        Assert.True(CreateProvider().Enabled);
-    }
-
-    [Fact]
-    public async Task Animated_entries_use_the_animated_asset_when_animation_is_enabled()
-    {
-        MockEmoteProvider provider = CreateProvider(animated: true);
-        IReadOnlyList<EmoteCatalogEntry> entries =
-            await provider.GetGlobalAsync(CancellationToken.None);
-
-        EmoteCatalogEntry animated = Assert.Single(entries, entry => entry.Animated);
         Assert.EndsWith("/1x.webp", provider.GetImageSet(animated).Src, StringComparison.Ordinal);
         Assert.DoesNotContain("/static/", provider.GetImageSet(animated).Src, StringComparison.Ordinal);
     }
 
-    private static MockEmoteProvider CreateProvider(bool animated = false) =>
-        new(Options.Create(new ChatOptions
-        {
-            Emotes = new ChatEmoteOptions { Animated = animated },
-        }));
+    private static MockEmoteProvider CreateProvider() => new();
 }

@@ -1,8 +1,6 @@
 using System.Net;
 using System.Text.Json;
 using System.Text.Json.Serialization;
-using Microsoft.Extensions.Options;
-using StreamKeepr.Configuration;
 
 namespace StreamKeepr.Infrastructure.Emotes;
 
@@ -10,11 +8,9 @@ namespace StreamKeepr.Infrastructure.Emotes;
 /// 7TV global and channel emotes through the shared provider seam. The set-entry <c>name</c> is
 /// the code viewers type; the nested emote <c>name</c> is the emote's original name and differs
 /// for renamed emotes, so only the set entry is read. An animated emote's still frame is the
-/// <c>_static</c> file, served unless <c>Chat:Emotes:Animated</c> asks for the animation itself.
+/// <c>_static</c> file; the pane always serves the animation itself (ADR-0011 addendum).
 /// </summary>
-internal sealed class SevenTvEmoteProvider(
-    IHttpClientFactory httpFactory,
-    IOptions<ChatOptions> options) : IEmoteProvider
+internal sealed class SevenTvEmoteProvider(IHttpClientFactory httpFactory) : IEmoteProvider
 {
     public const string ProviderId = "7tv";
     public const string DisplayName = "7TV";
@@ -28,8 +24,6 @@ internal sealed class SevenTvEmoteProvider(
     private const int ZeroWidthFlag = 1;
 
     public string Id => ProviderId;
-
-    public bool Enabled => options.Value.Emotes.SevenTv.Enabled;
 
     public async Task<IReadOnlyList<EmoteCatalogEntry>> GetGlobalAsync(CancellationToken ct)
     {
@@ -136,11 +130,9 @@ internal sealed class SevenTvEmoteProvider(
 
     public EmoteImageSet GetImageSet(EmoteCatalogEntry entry)
     {
-        // 7TV suffixes the still frame of an animated emote; its animated asset has no suffix, and
-        // a non-animated emote has no _static file at all.
-        string suffix = entry.Animated && !options.Value.Emotes.Animated ? "_static" : "";
-
-        return EmoteImageSet.ForSizes(size => $"{ImageHost}/emote/{entry.Id}/{size}{suffix}.webp");
+        // Animation is always on: the unsuffixed asset is the animation for an animated emote and
+        // the only image for a static one (7TV publishes a _static file for animated emotes only).
+        return EmoteImageSet.ForSizes(size => $"{ImageHost}/emote/{entry.Id}/{size}.webp");
     }
 }
 

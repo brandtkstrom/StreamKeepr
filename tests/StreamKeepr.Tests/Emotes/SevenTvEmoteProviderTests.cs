@@ -93,11 +93,11 @@ public sealed class SevenTvEmoteProviderTests
             still.SrcSet);
 
         EmoteImageSet animated = provider.GetImageSet(entries[1]);
-        Assert.Equal($"https://cdn.7tv.app/emote/{AnimatedId}/1x_static.webp", animated.Src);
+        Assert.Equal($"https://cdn.7tv.app/emote/{AnimatedId}/1x.webp", animated.Src);
         Assert.Equal(
-            $"https://cdn.7tv.app/emote/{AnimatedId}/1x_static.webp 1x, " +
-            $"https://cdn.7tv.app/emote/{AnimatedId}/2x_static.webp 2x, " +
-            $"https://cdn.7tv.app/emote/{AnimatedId}/3x_static.webp 3x",
+            $"https://cdn.7tv.app/emote/{AnimatedId}/1x.webp 1x, " +
+            $"https://cdn.7tv.app/emote/{AnimatedId}/2x.webp 2x, " +
+            $"https://cdn.7tv.app/emote/{AnimatedId}/3x.webp 3x",
             animated.SrcSet);
     }
 
@@ -394,18 +394,6 @@ public sealed class SevenTvEmoteProviderTests
     }
 
     [Theory]
-    [InlineData(true, true)]
-    [InlineData(false, false)]
-    public void Provider_enablement_follows_the_seven_tv_option(bool configured, bool expected)
-    {
-        SevenTvEmoteProvider provider = CreateProvider(
-            new StubHttpMessageHandler((_, _) => Task.FromResult(EmoteTestData.Json(GlobalJson))),
-            enabled: configured);
-
-        Assert.Equal(expected, provider.Enabled);
-    }
-
-    [Theory]
     [InlineData("abc")]
     [InlineData("")]
     [InlineData("123456789012345678901")]
@@ -421,34 +409,6 @@ public sealed class SevenTvEmoteProviderTests
         Assert.Empty(handler.Requests);
     }
 
-    [Fact]
-    public async Task Animated_entries_use_the_animated_asset_when_animation_is_enabled()
-    {
-        var handler = new StubHttpMessageHandler(
-            (_, _) => Task.FromResult(EmoteTestData.Json(GlobalJson)));
-        SevenTvEmoteProvider provider = CreateProvider(handler, animated: true);
-
-        IReadOnlyList<EmoteCatalogEntry> entries =
-            await provider.GetGlobalAsync(CancellationToken.None);
-
-        Assert.Equal(
-            $"https://cdn.7tv.app/emote/{AnimatedId}/1x.webp",
-            provider.GetImageSet(entries[1]).Src);
-        Assert.Equal(
-            $"https://cdn.7tv.app/emote/{StaticId}/1x.webp",
-            provider.GetImageSet(entries[0]).Src);
-    }
-
-    private static SevenTvEmoteProvider CreateProvider(
-        HttpMessageHandler handler, bool enabled = true, bool animated = false) =>
-        new(
-            new EmoteHttpClientFactory(handler),
-            Options.Create(new ChatOptions
-            {
-                Emotes = new ChatEmoteOptions
-                {
-                    SevenTv = new EmoteProviderOptions { Enabled = enabled },
-                    Animated = animated,
-                },
-            }));
+    private static SevenTvEmoteProvider CreateProvider(HttpMessageHandler handler) =>
+        new(new EmoteHttpClientFactory(handler));
 }

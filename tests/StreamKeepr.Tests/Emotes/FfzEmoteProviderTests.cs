@@ -227,21 +227,12 @@ public sealed class FfzEmoteProviderTests
             """;
         var handler = new StubHttpMessageHandler(
             (_, _) => Task.FromResult(EmoteTestData.Json(json)));
-        FfzEmoteProvider staticProvider = CreateProvider(handler);
+        FfzEmoteProvider provider = CreateProvider(handler);
         IReadOnlyList<EmoteCatalogEntry> entries =
-            await staticProvider.GetGlobalAsync(CancellationToken.None);
+            await provider.GetGlobalAsync(CancellationToken.None);
         EmoteCatalogEntry entry = Assert.Single(entries);
 
-        EmoteImageSet still = staticProvider.GetImageSet(entry);
-        Assert.Equal("https://cdn.frankerfacez.com/emote/780274/1", still.Src);
-        Assert.Equal(
-            "https://cdn.frankerfacez.com/emote/780274/1 1x, " +
-            "https://cdn.frankerfacez.com/emote/780274/2 2x, " +
-            "https://cdn.frankerfacez.com/emote/780274/4 4x",
-            still.SrcSet);
-
-        FfzEmoteProvider animatedProvider = CreateProvider(handler, animated: true);
-        EmoteImageSet animated = animatedProvider.GetImageSet(entry);
+        EmoteImageSet animated = provider.GetImageSet(entry);
         Assert.Equal("https://cdn.frankerfacez.com/emote/780274/animated/1", animated.Src);
         Assert.Equal(
             "https://cdn.frankerfacez.com/emote/780274/animated/1 1x, " +
@@ -251,20 +242,17 @@ public sealed class FfzEmoteProviderTests
     }
 
     [Fact]
-    public async Task Animated_entries_use_the_static_urls_by_default_and_the_animated_urls_when_enabled()
+    public async Task Animated_entries_use_the_animated_urls_and_static_entries_the_static_ones()
     {
         var handler = new StubHttpMessageHandler(
             (_, _) => Task.FromResult(EmoteTestData.Json(GlobalJson)));
-        FfzEmoteProvider staticProvider = CreateProvider(handler);
+        FfzEmoteProvider provider = CreateProvider(handler);
         IReadOnlyList<EmoteCatalogEntry> entries =
-            await staticProvider.GetGlobalAsync(CancellationToken.None);
+            await provider.GetGlobalAsync(CancellationToken.None);
 
-        Assert.Equal(
-            "https://cdn.frankerfacez.com/emote/780274/1",
-            staticProvider.GetImageSet(entries[2]).Src);
-
-        FfzEmoteProvider animatedProvider = CreateProvider(handler, animated: true);
-        EmoteImageSet animated = animatedProvider.GetImageSet(entries[2]);
+        Assert.DoesNotContain(
+            "animated", provider.GetImageSet(entries[0]).Src, StringComparison.Ordinal);
+        EmoteImageSet animated = provider.GetImageSet(entries[2]);
         Assert.Equal("https://cdn.frankerfacez.com/emote/780274/animated/1", animated.Src);
         Assert.Equal(
             "https://cdn.frankerfacez.com/emote/780274/animated/1 1x, " +
@@ -376,18 +364,6 @@ public sealed class FfzEmoteProviderTests
         Assert.Equal("ffz", error.ProviderId);
         Assert.Null(error.HttpStatus);
         Assert.Equal(EmoteProviderFailureKind.InvalidPayload, error.Kind);
-    }
-
-    [Theory]
-    [InlineData(true, true)]
-    [InlineData(false, false)]
-    public void Provider_enablement_follows_the_ffz_option(bool configured, bool expected)
-    {
-        FfzEmoteProvider provider = CreateProvider(
-            new StubHttpMessageHandler((_, _) => Task.FromResult(EmoteTestData.Json(GlobalJson))),
-            enabled: configured);
-
-        Assert.Equal(expected, provider.Enabled);
     }
 
     private const string ChannelJson = """
@@ -542,16 +518,6 @@ public sealed class FfzEmoteProviderTests
         Assert.Empty(handler.Requests);
     }
 
-    private static FfzEmoteProvider CreateProvider(
-        HttpMessageHandler handler, bool enabled = true, bool animated = false) =>
-        new(
-            new EmoteHttpClientFactory(handler),
-            Options.Create(new ChatOptions
-            {
-                Emotes = new ChatEmoteOptions
-                {
-                    Ffz = new EmoteProviderOptions { Enabled = enabled },
-                    Animated = animated,
-                },
-            }));
+    private static FfzEmoteProvider CreateProvider(HttpMessageHandler handler) =>
+        new(new EmoteHttpClientFactory(handler));
 }

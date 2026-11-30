@@ -122,8 +122,10 @@ public sealed class ChatPaneTests
             out BunitJSModuleInterop module, out TestLibraryView _);
         module = context.JSInterop.SetupModule(Module);
         module.Mode = JSRuntimeMode.Loose;
-        context.Services.AddSingleton<IEmoteProvider>(
-            new StubEmoteProvider { Enabled = enabled });
+        var provider = new StubEmoteProvider();
+        context.Services.AddSingleton<IEmoteProvider>(provider);
+        await context.Services.GetRequiredService<IEmoteProviderSettings>()
+            .SetEnabledAsync(provider.Id, enabled, CancellationToken.None);
 
         context.Render<ChatPane>(p => p
             .Add(c => c.Recording, WithChat())
@@ -276,6 +278,29 @@ public sealed class ChatPaneTests
         JsonElement payload = JsonSerializer.SerializeToElement(
             init.Arguments[2], new JsonSerializerOptions(JsonSerializerDefaults.Web));
         Assert.True(payload.GetProperty("badgesEnabled").GetBoolean());
+    }
+
+    [Fact]
+    public async Task An_emote_provider_change_tells_the_open_pane_to_fetch_its_emotes_again()
+    {
+        await using BunitContext context = HomePlayerTests.CreateContext(
+            out BunitJSModuleInterop module, out TestLibraryView _);
+        module = context.JSInterop.SetupModule(Module);
+        module.Mode = JSRuntimeMode.Loose;
+        var provider = new StubEmoteProvider();
+        context.Services.AddSingleton<IEmoteProvider>(provider);
+        IEmoteProviderSettings settings = context.Services.GetRequiredService<IEmoteProviderSettings>();
+        IRenderedComponent<ChatPane> cut = context.Render<ChatPane>(p => p
+            .Add(c => c.Recording, WithChat())
+            .Add(c => c.Open, true));
+
+        await cut.InvokeAsync(() => settings.SetEnabledAsync(provider.Id, true, CancellationToken.None));
+        await cut.InvokeAsync(() => settings.SetEnabledAsync(provider.Id, false, CancellationToken.None));
+
+        bool[] flags = [.. module.Invocations
+            .Where(call => call.Identifier == "refreshEmotes")
+            .Select(call => (bool)call.Arguments[1]!)];
+        Assert.Equal([true, false], flags);
     }
 
     [Fact]

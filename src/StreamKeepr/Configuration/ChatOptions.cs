@@ -45,7 +45,12 @@ public sealed class ChatOptions
     public bool HasToken => !string.IsNullOrWhiteSpace(TwitchUserOAuthToken);
 }
 
-/// <summary>Third-party emote rendering in chat replay; off by default.</summary>
+/// <summary>
+/// Third-party emote providers. These switches only seed the app settings (ADR-0011 addendum):
+/// at startup each provider with no stored setting is written once from its switch, and the
+/// record store is authoritative afterwards. Animated emotes are always on; a stale
+/// <c>Animated</c> key in an old configuration is ignored.
+/// </summary>
 public sealed class ChatEmoteOptions
 {
     public EmoteProviderOptions Bttv { get; set; } = new();
@@ -54,14 +59,17 @@ public sealed class ChatEmoteOptions
 
     public EmoteProviderOptions Ffz { get; set; } = new();
 
-    /// <summary>
-    /// Loads the animated asset instead of the static first frame. Off by default: BetterTTV's
-    /// animated assets are far larger than its static ones.
-    /// </summary>
-    public bool Animated { get; set; }
+    /// <summary>The seed value for a provider's stored setting; false for an unknown provider.</summary>
+    public bool SeedEnabled(string providerId) => providerId switch
+    {
+        "bttv" => Bttv.Enabled,
+        "7tv" => SevenTv.Enabled,
+        "ffz" => Ffz.Enabled,
+        _ => false,
+    };
 }
 
-/// <summary>One third-party emote provider's switch; each provider reads its own instance.</summary>
+/// <summary>One third-party emote provider's seed switch (see <see cref="ChatEmoteOptions"/>).</summary>
 public sealed class EmoteProviderOptions
 {
     public bool Enabled { get; set; }

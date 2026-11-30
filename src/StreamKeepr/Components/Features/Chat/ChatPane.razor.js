@@ -517,6 +517,24 @@ export function createChatPane(root, {
     void fetchEmotes(view.recordingId);
   }
 
+  // An admin changed the enabled providers: fetch the catalog again, keeping the drawn emotes
+  // until the new one arrives, or drop them at once when no provider is left.
+  function refreshEmotes(enabled) {
+    if (!view) return;
+    view = { ...view, emotesEnabled: Boolean(enabled) };
+    emoteController?.abort();
+    emoteController = null;
+    emoteAttempted = false;
+    if (!view.emotesEnabled) {
+      emoteCatalog = new Map();
+      failedEmotes = new Set();
+      emoteVersion++;
+      render();
+      return;
+    }
+    maybeFetchEmotes();
+  }
+
   async function fetchEmotes(recordingId) {
     if (typeof fetchImpl !== "function") return;
     const request = new AbortController();
@@ -1551,6 +1569,7 @@ export function createChatPane(root, {
     setOpen,
     setSyncOffset,
     setShowBadges,
+    refreshEmotes,
     setTypography,
     dispose() {
       if (disposed) return;
@@ -1592,6 +1611,10 @@ export function setOpen(root, open) {
 
 export function setSyncOffset(root, offset) {
   panes.get(root)?.setSyncOffset(offset);
+}
+
+export function refreshEmotes(root, enabled) {
+  panes.get(root)?.refreshEmotes(enabled);
 }
 
 export function setShowBadges(root, value) {

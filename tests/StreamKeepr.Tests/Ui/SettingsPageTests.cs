@@ -554,6 +554,9 @@ public sealed class SettingsPageTests
         context.Services.AddSingleton<AntiforgeryStateProvider>(new FixedAntiforgery());
         channels = new TestChannelsView();
         context.Services.AddSingleton<IChannelsView>(channels);
+        context.Services.AddSingleton<StreamKeepr.Infrastructure.Emotes.IEmoteProviderSettings>(
+            new StreamKeepr.Tests.Emotes.FakeEmoteProviderSettings());
+        context.Services.AddScoped<IEmoteSettingsView, EmoteSettingsView>();
         context.Services.AddSingleton<TimeProvider>(new FakeTimeProvider());
         // Settings › Chat reads the viewer's chat sync offset.
         context.Services.AddSingleton<IClientStateStore>(new TestClientStateStore());

@@ -2023,7 +2023,7 @@ describe("third-party emotes in the pane", () => {
     pane.dispose();
   });
 
-  it("renders an animated entry's server-provided static frame", async () => {
+  it("renders an animated entry's server-provided animated asset", async () => {
     document.body.innerHTML = MARKUP;
     const root = document.querySelector("[data-sk-chat]");
     const catjam = {
@@ -2031,9 +2031,9 @@ describe("third-party emotes in the pane", () => {
       id: "566ca38765dbbdab32ec0560",
       code: "CatJAM",
       animated: true,
-      src: "https://cdn.betterttv.net/emote/566ca38765dbbdab32ec0560/static/1x.webp",
-      srcset: "https://cdn.betterttv.net/emote/566ca38765dbbdab32ec0560/static/1x.webp 1x, " +
-        "https://cdn.betterttv.net/emote/566ca38765dbbdab32ec0560/static/2x.webp 2x",
+      src: "https://cdn.betterttv.net/emote/566ca38765dbbdab32ec0560/1x.webp",
+      srcset: "https://cdn.betterttv.net/emote/566ca38765dbbdab32ec0560/1x.webp 1x, " +
+        "https://cdn.betterttv.net/emote/566ca38765dbbdab32ec0560/2x.webp 2x",
     };
     const fetch = emoteFetch([catjam], {
       chat: { ...emoteMessage, text: "hello CatJAM" },
@@ -2049,6 +2049,39 @@ describe("third-party emotes in the pane", () => {
     expect(image).not.toBeNull();
     expect(image.getAttribute("src")).toBe(catjam.src);
     expect(image.getAttribute("srcset")).toBe(catjam.srcset);
+
+    pane.dispose();
+  });
+
+  it("fetches the catalog again when the enabled providers change, and drops it when none is left", async () => {
+    document.body.innerHTML = MARKUP;
+    const root = document.querySelector("[data-sk-chat]");
+    const fetch = emoteFetch([KEKW]);
+    const pane = createChatPane(root, { fetch, storage: storage() });
+    const emoteCalls = () =>
+      fetch.mock.calls.filter(([url]) => url.pathname === "/api/recordings/r1/emotes").length;
+
+    await pane.load({ ...VIEW, emotesEnabled: false });
+    await flush();
+    playhead(10);
+    await flush();
+    const log = document.querySelector("[data-sk='chat-log']");
+    expect(emoteCalls()).toBe(0);
+    expect(log.querySelector("img[alt='KEKW']")).toBeNull();
+
+    pane.refreshEmotes(true);
+    await flush();
+    expect(emoteCalls()).toBe(1);
+    expect(log.querySelector("img[alt='KEKW']")).not.toBeNull();
+
+    pane.refreshEmotes(true);
+    await flush();
+    expect(emoteCalls()).toBe(2);
+
+    pane.refreshEmotes(false);
+    await flush();
+    expect(emoteCalls()).toBe(2);
+    expect(log.querySelector("img[alt='KEKW']")).toBeNull();
 
     pane.dispose();
   });

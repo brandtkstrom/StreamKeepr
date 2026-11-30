@@ -1,0 +1,85 @@
+@implements IDisposable
+@inject IEmoteSettingsView Emotes
+@inject ILogger<EmoteSettings> Logger
+
+@* The Emotes group of Settings › Chat (ADR-0011 addendum). Which third-party providers are
+   enabled is an app setting for every viewer, so only a signed-in admin can change it: others
+   see the same switches read-only. A change saves at once, and an open chat pane fetches its
+   emotes again. The view enforces the admin rule server-side; disabling the control is only
+   the signal. Native checkboxes in the Show badges row style. *@
+<div class="sk-chat-emotes"
+     role="group"
+     aria-labelledby="sk-chat-emotes-label"
+     aria-describedby="sk-chat-emotes-help"
+     data-chat-emotes>
+    <p class="sk-chat-emotes-label" id="sk-chat-emotes-label">Emotes</p>
+    <AuthorizeView>
+        <Authorized Context="auth">
+            @Providers(canChange: true)
+        </Authorized>
+        <NotAuthorized Context="auth">
+            @Providers(canChange: false)
+        </NotAuthorized>
+    </AuthorizeView>
+    <p class="sk-chat-settings-help" id="sk-chat-emotes-help" data-chat-emotes-help>
+        Shows emotes from these services in chat, for everyone. Animated emotes always play.
+        <AuthorizeView>
+            <NotAuthorized Context="auth">
+                <span data-chat-emotes-signin>Sign in to change.</span>
+            </NotAuthorized>
+        </AuthorizeView>
+    </p>
+    @if (_error is not null)
+    {
+        <p class="sk-field-error" role="alert" data-chat-emotes-error>@_error</p>
+    }
+</div>
+
+@code {
+    private string? _error;
+
+    private RenderFragment Providers(bool canChange) => __builder =>
+    {
+        foreach (EmoteProviderToggle provider in Emotes.Providers)
+        {
+            string id = provider.Id;
+            <label class="sk-chat-badges sk-chat-emote">
+                <input type="checkbox"
+                       class="sk-chat-badges-input"
+                       checked="@provider.Enabled"
+                       disabled="@(!canChange)"
+                       aria-describedby="sk-chat-emotes-help"
+                       @onchange="args => OnChangedAsync(id, args)"
+                       data-emote-provider="@id" />
+                <span>@provider.Name</span>
+            </label>
+        }
+    };
+
+    protected override void OnInitialized() => Emotes.Changed += OnEmotesChanged;
+
+    private void OnEmotesChanged() => _ = InvokeAsync(StateHasChanged);
+
+    private async Task OnChangedAsync(string id, ChangeEventArgs args)
+    {
+        if (args.Value is not bool enabled)
+            return;
+
+        _error = null;
+        try
+        {
+            await Emotes.SetEnabledAsync(id, enabled, CancellationToken.None);
+        }
+        catch (UnauthorizedAccessException)
+        {
+            _error = "Sign in with Twitch to change emote providers.";
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            Logger.LogWarning(ex, "Saving the emote provider setting for {ProviderId} failed.", id);
+            _error = "The emote provider setting could not be saved.";
+        }
+    }
+
+    public void Dispose() => Emotes.Changed -= OnEmotesChanged;
+}
