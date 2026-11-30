@@ -4,6 +4,7 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using StreamKeepr.Configuration;
@@ -444,6 +445,12 @@ public sealed class LiveIndexEndpointTests
         return buffer.ToArray();
     }
 
+    /// <summary>
+    /// A host whose live index refreshes only when a test calls it. The real
+    /// <see cref="LiveIndexRefresher"/> refreshes once at startup whatever the interval; on a slow
+    /// runner that refresh can land just after a test opens its session and hold the session's
+    /// single-flight gate, so the test's own refresh returns without publishing.
+    /// </summary>
     private static StreamKeeprAppFactory CreateFactory(
         Action<IServiceCollection>? configure = null) =>
         new(
@@ -451,7 +458,43 @@ public sealed class LiveIndexEndpointTests
             {
                 [$"{LivePlaylistOptions.SectionName}:RefreshSeconds"] = "3600",
             },
-            configureTestServices: configure);
+            configureTestServices: services =>
+            {
+                WithoutLiveIndexRefresher(services);
+                configure?.Invoke(services);
+            });
+
+    /// <summary>
+    /// Swaps the hosted <see cref="LiveIndexRefresher"/> for a no-op. Program registers it through
+    /// a factory, so the descriptor cannot be matched by type; each hosted-service factory is
+    /// wrapped instead, and only the one that yields the refresher is replaced.
+    /// </summary>
+    private static void WithoutLiveIndexRefresher(IServiceCollection services)
+    {
+        for (int i = 0; i < services.Count; i++)
+        {
+            ServiceDescriptor descriptor = services[i];
+            if (descriptor.ServiceType != typeof(IHostedService) ||
+                descriptor.ImplementationFactory is not { } create)
+                continue;
+
+            services[i] = ServiceDescriptor.Describe(
+                typeof(IHostedService),
+                provider =>
+                {
+                    object service = create(provider);
+                    return service is LiveIndexRefresher ? new IdleHostedService() : service;
+                },
+                descriptor.Lifetime);
+        }
+    }
+
+    private sealed class IdleHostedService : IHostedService
+    {
+        public Task StartAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+
+        public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+    }
 
     /// <summary>Writes part 1 with the given segments and refreshes the live index from disk.</summary>
     private static async Task<LiveIndexSnapshot> PublishAsync(
