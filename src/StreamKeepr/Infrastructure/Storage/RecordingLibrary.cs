@@ -9,6 +9,7 @@ public sealed class RecordingLibrary(TimeProvider clock, ILogger<RecordingLibrar
     private readonly object _gate = new();
     private readonly Dictionary<string, RecordingSummary> _byId = new(StringComparer.Ordinal);
     private IReadOnlyList<RecordingSummary> _all = [];
+    private readonly TaskCompletionSource _loaded = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private bool _isLoaded;
 
     /// <summary>Newest first by start time, with the id as the deterministic tie-breaker.</summary>
@@ -30,6 +31,9 @@ public sealed class RecordingLibrary(TimeProvider clock, ILogger<RecordingLibrar
                 return _isLoaded;
         }
     }
+
+    /// <summary>Completes once <see cref="IsLoaded"/> is true, or throws when <paramref name="ct"/> is cancelled first.</summary>
+    public Task WhenLoadedAsync(CancellationToken ct) => _loaded.Task.WaitAsync(ct);
 
     /// <summary>Raised after upsert, remove, and the first mark-loaded. Subscribers throttle.</summary>
     public event Action? Changed;
@@ -124,6 +128,7 @@ public sealed class RecordingLibrary(TimeProvider clock, ILogger<RecordingLibrar
             return false;
 
         _isLoaded = true;
+        _loaded.TrySetResult();
         return true;
     }
 

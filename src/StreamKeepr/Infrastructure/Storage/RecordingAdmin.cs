@@ -26,10 +26,13 @@ public interface IRecordingAdmin
 /// </summary>
 public interface IRecordingDeleter
 {
-    /// <summary>Permanently deletes a complete recording and its folder.</summary>
+    /// <summary>
+    /// Permanently deletes a complete recording and its folder. Returns false, deleting nothing,
+    /// while an export or another delete holds the recording; a later attempt can succeed.
+    /// </summary>
     /// <exception cref="KeyNotFoundException">The recording is not in the library, or was already deleted.</exception>
-    /// <exception cref="InvalidOperationException">The recording is still being captured, is being exported or deleted, or cannot be resolved.</exception>
-    Task DeleteAsync(string recordingId, CancellationToken ct);
+    /// <exception cref="InvalidOperationException">The recording is still being captured or cannot be resolved.</exception>
+    Task<bool> TryDeleteAsync(string recordingId, CancellationToken ct);
 }
 
 /// <summary>
@@ -66,18 +69,19 @@ public sealed class RecordingAdmin(
         CancellationToken ct)
     {
         Authorize(recordingId, user, "delete");
-        await DeleteAsync(recordingId, ct).ConfigureAwait(false);
+        if (!await TryDeleteAsync(recordingId, ct).ConfigureAwait(false))
+            throw new InvalidOperationException("That recording is being deleted or exported.");
     }
 
-    public async Task DeleteAsync(string recordingId, CancellationToken ct)
+    public async Task<bool> TryDeleteAsync(string recordingId, CancellationToken ct)
     {
         (RecordingSummary summary, string directory) = Locate(recordingId, "delete");
 
         // The guard closes the check-then-delete race with ExportService.Start: once it is
         // held, no new export can acquire the recording until the folder is gone.
-        using IDisposable delete = leases.TryBeginDelete(recordingId)
-            ?? throw new InvalidOperationException(
-                "That recording is being deleted or exported.");
+        using IDisposable? delete = leases.TryBeginDelete(recordingId);
+        if (delete is null)
+            return false;
 
         SemaphoreSlim gate = sessions.LockFor(directory);
         await gate.WaitAsync(ct).ConfigureAwait(false);
@@ -127,6 +131,8 @@ public sealed class RecordingAdmin(
 
         if (deleted)
             sessions.ForgetLock(directory);
+
+        return true;
     }
 
     /// <summary>The caller must name a recording and be an authenticated admin.</summary>

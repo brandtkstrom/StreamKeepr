@@ -366,6 +366,40 @@ public sealed class RecordingAdminTests
     }
 
     [Fact]
+    public async Task The_delete_core_deletes_without_a_user_and_keeps_every_cleanup_step()
+    {
+        using var context = new SessionStoreTestContext();
+        RecordingAdmin admin = CreateAdmin(
+            context, out TestStorageMonitor storage, out TestProgress progress, out _);
+        await SeedCompleteAsync(context);
+        await progress.SetAsync(context.Session.Id, 1, Ct);
+
+        Assert.True(await ((IRecordingDeleter)admin).TryDeleteAsync(context.Session.Id, Ct));
+
+        Assert.Null(context.Library.Find(context.Session.Id));
+        Assert.False(Directory.Exists(context.Directory));
+        Assert.Contains(context.Session.Id, progress.Cleared);
+        Assert.Equal(1, storage.Refreshes);
+    }
+
+    [Fact]
+    public async Task The_delete_core_declines_while_an_export_lease_is_held_and_deletes_once_it_is_released()
+    {
+        using var context = new SessionStoreTestContext();
+        RecordingAdmin admin = CreateAdmin(context, out _, out _, out ExportLeaseRegistry leases);
+        await SeedCompleteAsync(context);
+        var deleter = (IRecordingDeleter)admin;
+
+        IDisposable held = leases.Acquire(context.Session.Id);
+        Assert.False(await deleter.TryDeleteAsync(context.Session.Id, Ct));
+        Assert.NotNull(context.Library.Find(context.Session.Id));
+
+        held.Dispose();
+        Assert.True(await deleter.TryDeleteAsync(context.Session.Id, Ct));
+        Assert.Null(context.Library.Find(context.Session.Id));
+    }
+
+    [Fact]
     public async Task Keep_requires_an_authenticated_admin()
     {
         using var context = new SessionStoreTestContext();
