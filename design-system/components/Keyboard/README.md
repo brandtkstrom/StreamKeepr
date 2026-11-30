@@ -17,9 +17,9 @@ Focus rings on every ground, and the keyboard shortcuts StreamKeepr already defi
 | ← / → | Back / forward 5 s (not inside sliders or the library) | `player-keys.js` |
 | M · F · T · I | Mute · full screen · theater · Statistics overlay | `player-keys.js` |
 | C | Open or close chat | `ChatPane.razor.js` |
-| Esc (with nothing else open) | Close the open chat drawer; it yields first to the library, a dialog, a menu, a popover, the settings sheet, a field being typed in, or fullscreen | `ChatPane.razor.js` |
+| Esc (with nothing else open) | Close the open chat drawer; it yields first to the library, a dialog, a menu, a popover, a field being typed in, or fullscreen | `ChatPane.razor.js` |
 | / | Focus search | `shortcuts.js` |
-| Esc (in the settings sheet or on the Settings page) | Close or exit Settings | `SettingsSheet`, `SettingsPage` |
+| Esc (on the Settings page) | Exit Settings | `SettingsPage` |
 | Esc | Clear the search | `shortcuts.js` |
 | ↑ ↓ · → or Enter · ← or Esc · Home End | Move · open a channel's recordings pane (focus moves in) · back to the channel · first/last | library keys (replaces `tree-nav.js`) |
 | Delete | On a focused recording in the library: open "Delete recording?" (does nothing while the row's Delete is blocked) | library keys |

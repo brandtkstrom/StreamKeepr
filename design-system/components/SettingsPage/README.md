@@ -1,4 +1,4 @@
-The `/settings` page, for bookmarks and direct visits. The app's own Settings controls open the same sections in a sheet instead (`SettingsSheet`), so playback never stops. Signed in, it holds Twitch account, Channels, Chat and Connection status, stacked in a column capped at `form-max-width` (760px).
+The `/settings` page, the only settings destination (ADR-0016): the app's Settings links navigate to it, so opening it from a recording leaves the player. Signed in, it holds Twitch account, Channels, Chat and Connection status, stacked in a column capped at `form-max-width` (760px).
 
 ## Build it from
 

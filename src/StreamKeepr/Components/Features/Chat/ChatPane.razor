@@ -114,8 +114,7 @@
         Preferences.Changed += OnPreferencesChanged;
     }
 
-    // Settings › Chat changes the one offset every recording uses; the Settings sheet opens over
-    // a playing recording, so apply it to this pane at once (the module refetches).
+    // Settings › Chat changes the one offset every recording uses, so apply it to this pane at once (the module refetches).
     private void OnPreferencesChanged()
     {
         double offset = Preferences.ChatSyncOffset;

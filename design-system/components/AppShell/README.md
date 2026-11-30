@@ -17,11 +17,6 @@ The whole StreamKeepr screen, built on MudBlazor's Layout 2 wireframe (an app ba
         @Body   @* Home rows at /, the watch view at /r/{id}, Settings at /settings *@
     </MudMainContent>
 
-    @* The end drawer Md and up, a full-screen MudDialog below; open while the URL has ?settings=open *@
-    <SettingsSheet Open="@SettingsOpen" Compact="@_compact" NowPlaying="@NowPlaying" OnClose="CloseSettingsAsync">
-        @SettingsContent   @* MainLayout passes SettingsSections *@
-    </SettingsSheet>
-
     @* Not MudHidden: it renders nothing until the circuit knows the breakpoint, so a phone's
        prerender would lose the bar's links. CSS hides the bar at 960px and up. *@
     @if (!Watching && !_wideKnown) { <BottomNav /> }   @* MudAppBar Bottom *@
@@ -45,8 +40,8 @@ The whole StreamKeepr screen, built on MudBlazor's Layout 2 wireframe (an app ba
 
 ## Rules
 
-- Settings opens over the page (`SettingsSheet`), never by navigating, so the player is never unmounted while it plays.
+- Settings is the `/settings` page, reached by an ordinary link (ADR-0016); opening it from a recording leaves the player.
 - Nothing sits above the player. In theater mode the player spans the view to the open chat drawer's divider, and the content below keeps 16px side padding; the chat drawer keeps its docked geometry (see `TheaterMode`).
-- Escape closes the library first. The chat drawer yields Escape to an open library, dialog, menu, popover or settings sheet, so the library closes and chat stays open; a second Escape then closes chat (see `ChatPane`, #333).
+- Escape closes the library first. The chat drawer yields Escape to an open library, dialog, menu, popover, so the library closes and chat stays open; a second Escape then closes chat (see `ChatPane`, #333).
 - Below `Breakpoint.Md` the layout is `PhoneLayout`: dense top bar, bottom bar, edge-to-edge player and tabs.
 - Keep `MudThemeProvider`, `MudPopoverProvider`, `MudDialogProvider` and `MudSnackbarProvider` above the layout, rendered once.

@@ -408,7 +408,7 @@ public sealed class SettingsPageTests
         IRenderedComponent<ChannelSettings> channels = context.Render<ChannelSettings>();
         IRenderedComponent<SettingsSections> sections = context.Render<SettingsSections>();
 
-        // The sheet (F2) can place Channels and Connection status independently.
+        // Channels and Connection status are separate components, placed independently.
         Assert.Empty(channels.FindAll("[data-connection-status]"));
         Assert.NotNull(sections.Find("[data-connection-status]"));
     }
@@ -436,7 +436,7 @@ public sealed class SettingsPageTests
 
         IRenderedComponent<Settings> cut = context.Render<Settings>();
 
-        // The page and the settings sheet (F2) render the same shared sections.
+        // The page renders the shared sections.
         Assert.NotNull(cut.FindComponent<SettingsSections>());
         Assert.Equal(
             ["Twitch account", "Channels", "Chat", "Connection status", "About"],

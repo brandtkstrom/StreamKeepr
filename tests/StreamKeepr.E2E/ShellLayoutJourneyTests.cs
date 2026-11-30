@@ -17,7 +17,7 @@ public sealed class ShellLayoutJourneyTests(MockAppFixture app)
     private static readonly ViewportSize Desktop = new() { Width = 1280, Height = 820 };
 
     [Fact]
-    public async Task On_a_phone_the_bottom_bar_opens_settings_over_home_and_navigates_home()
+    public async Task On_a_phone_the_bottom_bar_navigates_to_settings_and_home()
     {
         await using Journey session = await OpenAsync(app, viewport: Phone, hasTouch: true);
         IPage page = session.Page;
@@ -29,16 +29,13 @@ public sealed class ShellLayoutJourneyTests(MockAppFixture app)
         Assert.Equal("page", await home.GetAttributeAsync("aria-current"));
         Assert.True(await page.Locator("[data-shell][data-layout='compact']").IsVisibleAsync());
 
-        // Settings opens over the page (#183): the full-screen dialog, with Settings current.
+        // Settings is ordinary navigation (ADR-0016): a new history entry, Settings current, and
+        // Back returns Home.
         await settings.TapAsync();
-        ILocator dialog = Feedback.Dialog(page, "Settings");
-        await dialog.WaitForAsync();
-        Assert.Equal("/", new Uri(page.Url).AbsolutePath);
+        await Journey.WaitForUrlAsync(page, url => new Uri(url).AbsolutePath == "/settings");
         await Assertions.Expect(settings).ToHaveAttributeAsync("aria-current", "page");
-        await Assertions.Expect(settings).ToHaveAttributeAsync("aria-expanded", "true");
-        await dialog.GetByRole(AriaRole.Button, new() { Name = "Close settings" }).TapAsync();
-        await dialog.WaitForAsync(new() { State = WaitForSelectorState.Detached });
-        await Assertions.Expect(settings).ToHaveAttributeAsync("aria-expanded", "false");
+        await page.GoBackAsync();
+        await Journey.WaitForUrlAsync(page, url => new Uri(url).AbsolutePath == "/");
 
         await session.GotoAsync($"{app.BaseUrl}/settings", JourneyReady.Shell);
         await Assertions.Expect(bar.GetByRole(AriaRole.Link, new() { Name = "Settings" }))

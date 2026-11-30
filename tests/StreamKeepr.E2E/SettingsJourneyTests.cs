@@ -138,8 +138,7 @@ public sealed class SettingsJourneyTests(MockAppFixture app)
         ILocator row = await LibraryHooks.RowAsync(page);
         string id = (await row.GetAttributeAsync("data-recording-id"))!;
         await session.OpenRecordingAsync(row);
-        // The app's Settings controls open the sheet (#183); the account menu's deep link still
-        // reaches the page.
+        // The account menu's Settings link navigates to the page, leaving the recording.
         await page.GetByRole(AriaRole.Button, new() { Name = "Twitch account: Mock Admin" }).ClickAsync();
         await page.GetByRole(AriaRole.Menuitem, new() { Name = "Manage Twitch connection" }).ClickAsync();
         await Journey.WaitForUrlAsync(page, url => new Uri(url).AbsolutePath == "/settings");

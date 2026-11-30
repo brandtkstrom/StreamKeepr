@@ -71,9 +71,9 @@ const BADGE_LABELS = {
 };
 
 // Escape first yields to whatever else owns it: a field being typed in, the library, a dialog,
-// menu or popover, the settings sheet, or the browser's own fullscreen. The chat drawer is a
+// menu or popover, or the browser's own fullscreen. The chat drawer is a
 // plain aside with no focus trap, so nothing else claims Escape for it. This overlaps the
-// overlay lists in SettingsSheet.razor.js and SettingsExit.razor.js; keep the three in step
+// overlay list in SettingsExit.razor.js; keep the two in step
 // until they share one module.
 const ESCAPE_OWNERS = [
   "dialog[open]",
@@ -81,7 +81,6 @@ const ESCAPE_OWNERS = [
   "[role='menu']:not([hidden])",
   ".mud-overlay",
   ".mud-popover-open:not(.mud-tooltip)",
-  "[data-settings-sheet]",
 ].join(", ");
 // AppShell.razor owns the library's open state on the drawer it renders (AppShell.DrawerId).
 const LIBRARY_OPEN = "#sk-drawer[data-drawer='expanded']";
@@ -1525,8 +1524,8 @@ export function createChatPane(root, {
   on(document, "sk:playhead", onPlayhead);
   on(document, "sk:chat-toggle", toggleAndPersist);
   on(document, "keydown", (event) => {
-    // Escape closes only when nothing else owns it (library, dialog, menu, popover, settings
-    // sheet, fullscreen, a field). The phone tab owns its own disclosure and never closes.
+    // Escape closes only when nothing else owns it (library, dialog, menu, popover,
+    // fullscreen, a field). The phone tab owns its own disclosure and never closes.
     if (event.key !== "Escape" || fixedOpen || !open || escapeOwned(event, ownerDoc)) return;
     event.preventDefault();
     closeFromUi();

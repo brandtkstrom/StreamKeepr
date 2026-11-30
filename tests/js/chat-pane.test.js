@@ -399,14 +399,13 @@ describe("chat replay pane", () => {
       pane.dispose();
     });
 
-    it("yields Escape to an open library, dialog, menu, popover, settings sheet or fullscreen", () => {
+    it("yields Escape to an open library, dialog, menu, popover or fullscreen", () => {
       const owners = [
         `<nav id="sk-drawer" data-drawer="expanded"></nav>`,
         `<dialog open><button>OK</button></dialog>`,
         `<div role="dialog"><button>OK</button></div>`,
         `<div role="menu"><button>Speed</button></div>`,
         `<div class="mud-popover-open"><div role="menu"></div></div>`,
-        `<div class="sk-settings-sheet-body" data-settings-sheet></div>`,
       ];
 
       for (const owner of owners) {

@@ -3,9 +3,8 @@ using System.Text;
 namespace StreamKeepr.Ui;
 
 /// <summary>
-/// Query-string parsing shared by the URL helpers (<see cref="LibraryUrl"/>,
-/// <see cref="SettingsSheetUrl"/>), so both read and rewrite queries the same way: <c>+</c> is a
-/// space, and keys they do not own keep their original encoding and order.
+/// Query-string parsing for the URL helpers (<see cref="LibraryUrl"/>), which read and rewrite
+/// queries the same way: <c>+</c> is a space, and keys they do not own keep their original encoding and order.
 /// </summary>
 internal static class QueryPairs
 {
