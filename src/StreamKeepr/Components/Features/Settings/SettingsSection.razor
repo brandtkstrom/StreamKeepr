@@ -9,6 +9,13 @@
         @ChildContent
     </div>
 }
+else if (Bare)
+{
+    @* Inside a Settings tab the tab names the panel, so there is no card and no heading. *@
+    <section class="sk-settings-bare" aria-label="@Title" @attributes="AdditionalAttributes">
+        @ChildContent
+    </section>
+}
 else
 {
     <MudBlazor.MudPaper Elevation="0" Outlined="true" Class="sk-panel sk-settings-section">
@@ -25,6 +32,9 @@ else
 }
 
 @code {
+    /// <summary>Renders only the content, for a panel inside the Settings tabs.</summary>
+    [Parameter] public bool Bare { get; set; }
+
     /// <summary>The heading's id, unique on the page; the section is labelled by it.</summary>
     [Parameter, EditorRequired] public string HeadingId { get; set; } = "";
 

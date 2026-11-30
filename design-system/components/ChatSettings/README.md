@@ -1,8 +1,10 @@
-Settings › Chat: viewer preferences for the chat replay — one Chat sync offset, one Show badges switch, one font size and one font weight, each applying to every recording.
+Settings › Chat: viewer preferences for the chat replay — a live preview, one Chat sync offset, one font size, one font weight and one Show badges switch, each applying to every recording.
 
 ## Build it from
 
-- A `SettingsSection` titled "Chat" after the `Chat` icon, between **Channels** and **Connection status**. Unlike those, it is the viewer's own preference, not channel data, so it shows signed out too, under the "Connect Twitch to manage channels" panel.
+- Inside the Chat tab it renders bare (the tab names it); signed out it is a `SettingsSection` titled "Chat" after the `Chat` icon. Unlike Channels and Account, it is the viewer's own preference, not channel data, so it shows signed out too, under the "Connect Twitch to manage channels" panel.
+- **Preview**, first: a bordered `drawer-background` box (`role="group"`, "Chat preview", `[data-chat-preview]`) of two fixed sample messages in the chat pane's row styles, rendered by Blazor, not the pane's module: one with a "Mod" badge chip and one with a Twitch emote (Kappa, from the Twitch emote CDN). It carries `--sk-chat-font-scale` and `--sk-chat-font-weight` and `data-badges`, so it follows font size (including mid-drag), weight and Show badges as they change.
+- Then, in order: Chat sync, Chat font size, Chat font weight, Show badges. Each range's native input is 40px tall for touch, though only a 4px track and 16px thumb show.
 - **Chat sync**: the slider the chat pane's footer used to hold, now one app-wide offset.
   - The top line: a `Tune` icon, "Chat sync" in `label` (the slider's `<label>`), the current offset right-aligned in `timecode` ("+1.5 s", "−3.0 s"; "0.0 s" in `text-secondary`), and a small `RestartAlt` icon button, "Reset chat sync to 0".
   - Below, a slider from −30 s to +30 s (`ChatReader.MaxSyncOffsetSeconds`) in 0.5 s steps, "Earlier" at the left and "Later" at the right in `caption`, at most 420px wide. It is centred on 0 with a tick there. The track is `primary` at 24%, and the fill runs from the centre to the thumb in `primary`, so the direction and size of the shift read at a glance. `aria-valuetext` reads "1.5 seconds later" or "3 seconds earlier".
@@ -15,7 +17,7 @@ Settings › Chat: viewer preferences for the chat replay — one Chat sync offs
   - Below, a native range with "Smaller" at the left and "Larger" at the right in `caption`, at most 420px wide, filled from the left in `primary`; `aria-valuetext` reads "100 percent". Keyboard is the browser's: ←/→ 5%, Home/End 85%/145%.
   - Under it, one line of help in `caption`, `text-secondary`: "Scales chat replay text, emotes and badges on every recording."
   - Stored in `UiPreferences` (`chatFontScale`, 85–145, default 100). It scales message text, names, emotes and badge images/chips; badges and emotes grow above 100% (10px floor, badge images 18px at 100%) and never shrink; replies and gaps keep `caption`. A change persists and applies to an open pane at once without a refetch or a log rebuild.
-- **Chat font weight**: a native select labelled "Chat font weight", led by the `FormatBold` icon, offering Normal (400), Medium (500) and Bold (700), 400 by default, with one line of help: "Sets message text weight; usernames stay bold."
+- **Chat font weight**: a native select labelled "Chat font weight", led by the `FormatBold` icon, offering Normal, Medium and Bold (400, 500 and 700), 400 by default, with one line of help: "Sets message text weight; usernames stay bold."
   - Stored in `UiPreferences` (`chatFontWeight`, default 400). It sets message text only; usernames stay 700, and replies, gaps and badges keep their design weights. A change persists and applies to an open pane at once.
 
 ## Compact presentation (chat-preferences popover, #380)

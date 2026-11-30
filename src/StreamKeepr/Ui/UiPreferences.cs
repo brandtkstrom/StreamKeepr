@@ -31,7 +31,7 @@ public sealed class UiPreferences
 
     /// <summary>The weights Settings › Chat offers, with their labels, in the design system's three steps.</summary>
     public static IReadOnlyList<(int Value, string Label)> ChatFontWeightOptions { get; } =
-        [(400, "Normal (400)"), (500, "Medium (500)"), (700, "Bold (700)")];
+        [(400, "Normal"), (500, "Medium"), (700, "Bold")];
 
     /// <summary>Whether <paramref name="weight"/> is one of <see cref="ChatFontWeightOptions"/>.</summary>
     public static bool IsChatFontWeight(int weight) =>
