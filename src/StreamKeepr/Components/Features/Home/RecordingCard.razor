@@ -56,6 +56,16 @@
         </span>
     </span>
 </a>
+@* Beside the link, never inside it: Keep is its own control, so a click on it never opens the
+   recording. The host positions it (.sk-card-item). *@
+@if (CanKeep)
+{
+    <button type="button"
+            class="sk-card-keep"
+            aria-label="@($"{RecordingKeep.ActionLabel(Recording)} recording: {Recording.Title}")"
+            data-card-keep
+            @onclick="() => OnKeep.InvokeAsync(Recording)">@(Recording.IsKept ? IslandIcon.Svg("PushPin") : IslandIcon.OutlinedSvg("PushPin"))<span>@RecordingKeep.ActionLabel(Recording)</span></button>
+}
 
 @code {
     [Parameter, EditorRequired] public RecordingView Recording { get; set; } = null!;
@@ -69,6 +79,12 @@
 
     /// <summary>The Expiring soon row: the meta line counts down to the expiry instead of dating the recording.</summary>
     [Parameter] public bool ShowExpiry { get; set; }
+
+    /// <summary>Shows the Keep action (signed-in admins). The same command as the library row and Details.</summary>
+    [Parameter] public bool CanKeep { get; set; }
+
+    /// <summary>Raised with this card's recording when its Keep action is used.</summary>
+    [Parameter] public EventCallback<RecordingView> OnKeep { get; set; }
 
     [Parameter] public TimeZoneInfo TimeZone { get; set; } = TimeZoneInfo.Utc;
 

@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using Microsoft.Playwright;
 using static StreamKeepr.E2E.LibraryJourneyTests;
 
@@ -33,7 +34,7 @@ public sealed class KeepJourneyTests : IAsyncLifetime
         await new LibraryJourneyTests(_app).AssertAxeCleanAsync(page, "keep-details");
 
         ILocator unkeep = await TitleBlock.MenuItemAsync(page, "data-keep");
-        Assert.Contains("Don't keep", await unkeep.InnerTextAsync());
+        Assert.Contains("Stop keeping", await unkeep.InnerTextAsync());
         await unkeep.ClickAsync();
 
         await Feedback.Snackbar(page, "Recording no longer kept").WaitForAsync();
@@ -55,7 +56,7 @@ public sealed class KeepJourneyTests : IAsyncLifetime
 
         await Feedback.Snackbar(page, "Recording kept").WaitForAsync();
         await Assertions.Expect(item.Locator("[data-kept-badge]")).ToHaveTextAsync("Kept");
-        await Assertions.Expect(item.Locator("button[data-row-keep]")).ToHaveAttributeAsync("aria-pressed", "true");
+        await Assertions.Expect(item.Locator("button[data-row-keep]")).ToHaveAttributeAsync("aria-label", new Regex("^Stop keeping recording"));
         await new LibraryJourneyTests(_app).AssertAxeCleanAsync(page, "keep-library-row");
 
         await item.Locator("button[data-row-delete]").ClickAsync();

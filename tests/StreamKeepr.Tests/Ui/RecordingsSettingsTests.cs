@@ -38,8 +38,8 @@ public sealed class RecordingsSettingsTests
 
     [Theory]
     [InlineData(null, "Off. Recordings are kept until an admin deletes them.")]
-    [InlineData(5, "Recordings are deleted 5 days after they end. Open recordings are never deleted.")]
-    [InlineData(1, "Recordings are deleted 1 day after they end. Open recordings are never deleted.")]
+    [InlineData(5, "Recordings are deleted 5 days after they end, unless you keep them first. Open recordings are never deleted.")]
+    [InlineData(1, "Recordings are deleted 1 day after they end, unless you keep them first. Open recordings are never deleted.")]
     public async Task Viewers_see_the_current_value_read_only(int? days, string expected)
     {
         await using BunitContext context = CreateContext(new FakeRetentionSettingsView { Days = days }, admin: false);

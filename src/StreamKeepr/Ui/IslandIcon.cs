@@ -20,17 +20,27 @@ public static class IslandIcon
 
     /// <summary>The decorative SVG for <paramref name="name"/>, e.g. <c>PlayArrow</c>.</summary>
     /// <exception cref="ArgumentException">No Material Rounded glyph has that name.</exception>
-    public static MarkupString Svg(string name)
+    public static MarkupString Svg(string name) => Build(name, typeof(MudBlazor.Icons.Material.Rounded));
+
+    /// <summary>
+    /// The Material Outlined glyph, for the "off" half of a filled/outlined pair (design system:
+    /// fill shows an "on" state only). Outlined glyphs are not mirrored in island-icons.js, so
+    /// only Blazor-rendered controls use them.
+    /// </summary>
+    /// <exception cref="ArgumentException">No Material Outlined glyph has that name.</exception>
+    public static MarkupString OutlinedSvg(string name) => Build(name, typeof(MudBlazor.Icons.Material.Outlined));
+
+    private static MarkupString Build(string name, Type family)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(name);
-        return Cache.GetOrAdd(name, static key =>
+        return Cache.GetOrAdd($"{family.Name}:{name}", _ =>
         {
-            FieldInfo? field = typeof(MudBlazor.Icons.Material.Rounded).GetField(key, BindingFlags.Public | BindingFlags.Static);
+            FieldInfo? field = family.GetField(name, BindingFlags.Public | BindingFlags.Static);
             if (field?.GetValue(null) is not string glyph)
-                throw new ArgumentException($"Icons.Material.Rounded has no glyph named '{key}'.", nameof(name));
+                throw new ArgumentException($"Icons.Material.{family.Name} has no glyph named '{name}'.", nameof(name));
 
             return new MarkupString(
-                $"<svg viewBox=\"0 0 24 24\" aria-hidden=\"true\" focusable=\"false\" data-icon=\"{key}\">{glyph}</svg>");
+                $"<svg viewBox=\"0 0 24 24\" aria-hidden=\"true\" focusable=\"false\" data-icon=\"{name}\">{glyph}</svg>");
         });
     }
 }

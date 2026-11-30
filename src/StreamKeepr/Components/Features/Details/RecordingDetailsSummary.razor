@@ -191,7 +191,7 @@
                     @* Keep is for signed-in admins only and, unlike Delete, works on an open session. *@
                     @if (_signedIn)
                     {
-                        <MudBlazor.MudMenuItem Icon="@MudBlazor.Icons.Material.Rounded.PushPin"
+                        <MudBlazor.MudMenuItem Icon="@(Recording.IsKept ? MudBlazor.Icons.Material.Rounded.PushPin : MudBlazor.Icons.Material.Outlined.PushPin)"
                                                OnClick="ToggleKeepAsync"
                                                data-keep="true">@RecordingKeep.ActionLabel(Recording)</MudBlazor.MudMenuItem>
                     }

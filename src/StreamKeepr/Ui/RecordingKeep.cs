@@ -4,7 +4,7 @@ using StreamKeepr.Infrastructure.Storage;
 namespace StreamKeepr.Ui;
 
 /// <summary>
-/// Keep and Don't keep as the title block and the library row run them: one authorized call to
+/// Keep and Stop keeping as the title block and the library row run them: one authorized call to
 /// <see cref="IRecordingAdmin"/> and one user-visible outcome. The library's change
 /// notification then updates every open circuit, so nothing is applied locally.
 /// </summary>
@@ -12,7 +12,7 @@ public static class RecordingKeep
 {
     public const string SessionEnded = "Your Twitch session ended. Reconnect to keep recordings.";
 
-    public static string ActionLabel(RecordingView recording) => recording.IsKept ? "Don't keep" : "Keep";
+    public static string ActionLabel(RecordingView recording) => recording.IsKept ? "Stop keeping" : "Keep";
 
     /// <summary>Flips <paramref name="recording"/>'s kept flag and reports the outcome.</summary>
     public static async Task ToggleAsync(

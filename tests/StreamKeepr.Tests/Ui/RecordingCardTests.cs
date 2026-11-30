@@ -110,6 +110,39 @@ public sealed class RecordingCardTests
             .Where(text => !text.Ancestors<IElement>().Any(element => element.GetAttribute("aria-hidden") == "true"))
             .Select(text => text.Data)).Trim();
 
+    [Fact]
+    public async Task The_keep_action_is_part_of_the_card_beside_its_link_and_names_the_next_action()
+    {
+        await using BunitContext context = CreateContext();
+        var raised = new List<RecordingView>();
+        RecordingView unkept = Recording("r1", RecordingState.Partial, title: "Practice");
+
+        IRenderedComponent<RecordingCard> without = Render(context, unkept);
+        Assert.Empty(without.FindAll("[data-card-keep]"));
+
+        IRenderedComponent<RecordingCard> cut = context.Render<RecordingCard>(parameters => parameters
+            .Add(card => card.Recording, unkept)
+            .Add(card => card.StreamerName, "Nightjar TV")
+            .Add(card => card.Now, Now)
+            .Add(card => card.CanKeep, true)
+            .Add(card => card.OnKeep, recording => raised.Add(recording)));
+
+        IElement keep = cut.Find("[data-card-keep]");
+        Assert.Equal("Keep recording: Practice", keep.GetAttribute("aria-label"));
+        Assert.Null(keep.GetAttribute("aria-pressed"));
+        Assert.Equal("Keep", keep.TextContent.Trim());
+        Assert.Null(keep.Closest("a"));
+        keep.Click();
+        Assert.Equal([unkept], raised);
+
+        IRenderedComponent<RecordingCard> kept = context.Render<RecordingCard>(parameters => parameters
+            .Add(card => card.Recording, unkept with { IsKept = true })
+            .Add(card => card.StreamerName, "Nightjar TV")
+            .Add(card => card.Now, Now)
+            .Add(card => card.CanKeep, true));
+        Assert.Equal("Stop keeping recording: Practice", kept.Find("[data-card-keep]").GetAttribute("aria-label"));
+    }
+
     private static string? ProgressWidth(IRenderedComponent<RecordingCard> cut) =>
         cut.Find("[data-progress] i").GetAttribute("style")?.Replace("width:", "", StringComparison.Ordinal);
 

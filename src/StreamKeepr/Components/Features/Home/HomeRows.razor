@@ -100,16 +100,6 @@
                     {
                         <li @key="recording.Id" class="sk-card-item">
                             @Card(recording, RecordingCardSize.Default, showExpiry: true)
-                            @if (_signedIn)
-                            {
-                                @* Beside the card link, never inside it: Keep is its own control. The library's
-                                   change then drops the card from every open circuit. *@
-                                <button type="button"
-                                        class="sk-card-keep"
-                                        aria-label="@($"Keep recording: {recording.Title}")"
-                                        data-card-keep
-                                        @onclick="() => KeepAsync(recording)">@IslandIcon.Svg("PushPin")<span>Keep</span></button>
-                            }
                         </li>
                     }
                 </ul>
@@ -226,6 +216,8 @@
                        AvatarUrl="@streamer?.AvatarUrl"
                        Size="size"
                        ShowExpiry="showExpiry"
+                       CanKeep="@(showExpiry && _signedIn)"
+                       OnKeep="KeepAsync"
                        TimeZone="@Clock.TimeZone"
                        Now="@Clock.Now" />
     };

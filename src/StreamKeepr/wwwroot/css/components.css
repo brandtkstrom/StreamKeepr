@@ -335,13 +335,12 @@ body[data-sk-reconnect="show"] .sk-drawer-note.mud-alert, body[data-sk-reconnect
 }
 .sk-row-del:is(:hover, :focus-visible)::after { opacity: 1; }
 .sk-row-item:has(.sk-row-keep) .sk-row { padding-right: 76px; } /* room for Keep and Delete */
-/* Keep sits left of Delete. Pressed (kept) it stays visible in the primary colour. */
+/* Keep sits left of Delete. A command: the glyph is filled when kept and outlined when not, in the action colour; primary is left to the focus ring. */
 .sk-row-keep {
   position: absolute; top: var(--space-1); right: calc(var(--space-1) + 32px); display: grid; place-items: center; width: 32px; height: 32px; padding: 0;
   border: 0; border-radius: var(--radius-full); background: transparent; color: var(--action-default); cursor: pointer;
 }
 .sk-row-keep svg[data-icon] { width: 20px; height: 20px; fill: currentColor; }
-.sk-row-keep[aria-pressed="true"] { color: var(--primary); }
 .sk-row-keep:hover { background: color-mix(in srgb, var(--primary) 12%, transparent); }
 .sk-row-keep:focus-visible { outline: 2px solid var(--primary); outline-offset: -2px; }
 .sk-row-keep::after {

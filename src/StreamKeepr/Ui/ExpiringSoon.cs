@@ -21,9 +21,9 @@ public static class ExpiringSoon
             .ThenBy(recording => recording.Id, StringComparer.Ordinal);
 
     /// <summary>
-    /// "Expires in 5 h", "Expires in 12 min", or "Deleting soon" once the expiry has been
-    /// reached. Hours round down and minutes round up, so the text never promises more time than
-    /// is left.
+    /// "Expires in 5h 12m", "Expires in 12m", or "Deleting soon" once the expiry has been
+    /// reached (the sweep runs hourly, so it can show for up to an hour). The text never promises more time than is left: a partial minute rounds up only under an hour. Hours and minutes use the design
+    /// system's duration format ("2h 14m"); a whole hour drops the minutes ("5h").
     /// </summary>
     public static string Countdown(DateTimeOffset expiresAt, DateTimeOffset now)
     {
@@ -31,8 +31,14 @@ public static class ExpiringSoon
         if (left <= TimeSpan.Zero)
             return "Deleting soon";
 
-        return left < TimeSpan.FromHours(1)
-            ? $"Expires in {(int)Math.Ceiling(left.TotalMinutes)} min"
-            : $"Expires in {(int)left.TotalHours} h";
+        // Under an hour a partial minute rounds up ("1m", never "0m"); from an hour up it
+        // rounds down, so "24h" is never shown for a session with a second less than that.
+        int minutes = left < TimeSpan.FromHours(1)
+            ? (int)Math.Ceiling(left.TotalMinutes)
+            : (int)left.TotalMinutes;
+        (int hours, int rest) = Math.DivRem(minutes, 60);
+        return hours == 0 ? $"Expires in {rest}m"
+            : rest == 0 ? $"Expires in {hours}h"
+            : $"Expires in {hours}h {rest}m";
     }
 }
