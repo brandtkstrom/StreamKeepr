@@ -1,12 +1,18 @@
 @using System.Globalization
 @using StreamKeepr.Infrastructure.Storage
 @inject UiPreferences Preferences
+@inject IJSRuntime JS
+@inject ILogger<ChatSettings> Logger
+@implements IAsyncDisposable
 
 @* Design system: ChatSettings. The viewer's own chat preferences, so it renders signed out too.
    Chat sync is one offset for every recording, kept in UiPreferences; an open ChatPane listens
    for the change and refetches.
    A native range rather than MudSlider: MudSlider fills from its minimum, and this fill runs
    from the centre (0) to the thumb.
+   Both sliders repaint their readout, fill and aria-valuetext, and the live preview's size, in
+   the browser on `input` (ChatSettings.razor.js), so a drag step never crosses the circuit;
+   `change` saves here.
    "Show badges" is the viewer's one switch for badges, whether catalog images or their text
    fallback chips. It hides both. *@
 <SettingsSection HeadingId="sk-settings-chat"
@@ -17,7 +23,8 @@
                  class="sk-chat-settings"
                  data-chat-settings>
     @* A live sample of the three appearance preferences. Rendered here, not by the chat pane's
-       module, so it follows a range while it is dragged (_shownScale) as well as a saved change.
+       module, so it follows a range while it is dragged (ChatSettings.razor.js) as well as a saved
+       change (_shownScale).
        The rows reuse the pane's row classes; .sk-chat-preview carries the same variables. *@
     @if (!Compact)
     {
@@ -38,12 +45,13 @@
             </div>
         </div>
     }
-    <div class="sk-chat-sync" role="group" aria-labelledby="@Id("sk-chat-sync-label")" aria-describedby="@Id("sk-chat-sync-help")">
+    <div class="sk-chat-sync" data-chat-slider-group role="group" aria-labelledby="@Id("sk-chat-sync-label")" aria-describedby="@Id("sk-chat-sync-help")">
         <div class="sk-chat-sync-head">
             @IslandIcon.Svg("Tune")
             <label class="sk-chat-sync-label" id="@Id("sk-chat-sync-label")" for="@Id("sk-chat-sync-range")">Chat sync</label>
             <span class="sk-chat-sync-value"
                   data-chat-sync-value
+                  data-chat-slider-value
                   data-zero="@(_shown == 0 ? "true" : "false")"
                   aria-hidden="true">@FormatOffset(_shown)</span>
             <button type="button"
@@ -66,8 +74,8 @@
                    value="@Invariant(_sliderValue)"
                    style="@FillStyle(_shown)"
                    aria-valuetext="@ValueText(_shown)"
-                   @oninput="OnInput"
                    @onchange="OnChangeAsync"
+                   data-chat-slider="offset"
                    data-chat-sync-range />
         </div>
         <div class="sk-chat-sync-ends" aria-hidden="true">
@@ -79,13 +87,14 @@
         Shifts chat on every recording, to match the delay between the stream and its chat.
     </p>
     <div class="sk-chat-font"
+         data-chat-slider-group
          role="group"
          aria-labelledby="@Id("sk-chat-font-scale-label")"
          aria-describedby="@Id("sk-chat-font-scale-help")">
         <div class="sk-chat-font-head">
             @IslandIcon.Svg("FormatSize")
             <label class="sk-chat-font-label" id="@Id("sk-chat-font-scale-label")" for="@Id("sk-chat-font-scale")">Chat font size</label>
-            <span class="sk-chat-font-value" data-chat-font-value aria-hidden="true">@FormatScale(_shownScale)</span>
+            <span class="sk-chat-font-value" data-chat-font-value data-chat-slider-value aria-hidden="true">@FormatScale(_shownScale)</span>
         </div>
         <div class="sk-chat-font-slider">
             <input id="@Id("sk-chat-font-scale")"
@@ -97,8 +106,8 @@
                    value="@Invariant(_sliderScale)"
                    style="@ScaleFillStyle(_shownScale)"
                    aria-valuetext="@ScaleValueText(_shownScale)"
-                   @oninput="OnFontScaleInput"
                    @onchange="OnFontScaleChangeAsync"
+                   data-chat-slider="percent"
                    data-chat-font-scale />
         </div>
         <div class="sk-chat-font-ends" aria-hidden="true">
@@ -171,7 +180,8 @@
     private static readonly string FontScaleMax = Invariant(UiPreferences.ChatFontScaleMax);
     private static readonly string FontScaleStep = Invariant(UiPreferences.ChatFontScaleStep);
 
-    // What the readout shows: the thumb while dragging, the saved offset otherwise.
+    // What the readout shows: the saved offset. While a thumb moves the browser repaints the
+    // readout itself (ChatSettings.razor.js); this is rendered again once `change` saves.
     private double _shown;
 
     // The slider's value as the server renders it. The browser owns the thumb once it is shown:
@@ -188,6 +198,11 @@
 
     private int _weight;
 
+    private const string Module = "./Components/Features/Settings/ChatSettings.razor.js";
+
+    private IJSObjectReference? _module;
+    private bool _installed;
+
     protected override void OnInitialized()
     {
         _shown = _sliderValue = Preferences.ChatSyncOffset;
@@ -195,11 +210,47 @@
         _weight = Preferences.ChatFontWeight;
     }
 
-    // Dragging only redraws the readout; the offset is saved, and chat refetched, on change.
-    private void OnInput(ChangeEventArgs args)
+    protected override async Task OnAfterRenderAsync(bool firstRender)
     {
-        if (TryParse(args.Value, out double value))
-            _shown = value;
+        if (!firstRender)
+            return;
+
+        try
+        {
+            _module ??= await JS.InvokeAsync<IJSObjectReference>("import", Module);
+            await _module.InvokeVoidAsync("install");
+            _installed = true;
+        }
+        catch (JSException ex)
+        {
+            // The sliders still work and save; only the live readout while dragging is lost.
+            Logger.LogDebug(ex, "The Chat settings module could not install its slider readouts.");
+        }
+        catch (JSDisconnectedException)
+        {
+            // The circuit ended before the page finished its first render.
+        }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        try
+        {
+            if (_module is not null)
+            {
+                if (_installed)
+                    await _module.InvokeVoidAsync("uninstall");
+                await _module.DisposeAsync();
+            }
+        }
+        catch (JSException ex)
+        {
+            Logger.LogDebug(ex, "The Chat settings module could not remove its slider listener.");
+        }
+        catch (JSDisconnectedException)
+        {
+            // The circuit is gone, and its listener with it.
+        }
     }
 
     private async Task OnChangeAsync(ChangeEventArgs args)
@@ -229,13 +280,6 @@
 
         Preferences.SetChatShowBadges(show);
         await Preferences.PersistAsync();
-    }
-
-    // Dragging only redraws the readout; the scale is saved, and applied to the pane, on change.
-    private void OnFontScaleInput(ChangeEventArgs args)
-    {
-        if (TryParseInt(args.Value, out int value))
-            _shownScale = value;
     }
 
     private async Task OnFontScaleChangeAsync(ChangeEventArgs args)

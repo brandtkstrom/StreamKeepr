@@ -55,20 +55,19 @@ public sealed class ChatSettingsTests
     }
 
     [Fact]
-    public async Task Dragging_updates_the_readout_and_the_drag_end_saves_the_offset()
+    public async Task The_drag_end_saves_the_offset_and_renders_its_readout()
     {
         await using BunitContext context = HomePlayerTests.CreateContext(out _, out _);
         UiPreferences preferences = context.Services.GetRequiredService<UiPreferences>();
         IRenderedComponent<ChatSettings> cut = context.Render<ChatSettings>();
 
-        cut.Find("[data-chat-sync-range]").Input("1.5");
-
-        Assert.Equal("+1.5 s", cut.Find("[data-chat-sync-value]").TextContent.Trim());
+        // `input` has no server handler: the browser repaints the readout while the thumb moves.
         Assert.Equal(0, preferences.ChatSyncOffset);
 
         cut.Find("[data-chat-sync-range]").Change("1.5");
 
         Assert.Equal(1.5, preferences.ChatSyncOffset);
+        Assert.Equal("+1.5 s", cut.Find("[data-chat-sync-value]").TextContent.Trim());
         Assert.Equal("1.5 seconds later", cut.Find("[data-chat-sync-range]").GetAttribute("aria-valuetext"));
     }
 
@@ -82,7 +81,6 @@ public sealed class ChatSettingsTests
 
         foreach (string value in new[] { "0.5", "1", "1.5" })
         {
-            cut.Find("[data-chat-sync-range]").Input(value);
             cut.Find("[data-chat-sync-range]").Change(value);
         }
 
@@ -185,20 +183,18 @@ public sealed class ChatSettingsTests
     }
 
     [Fact]
-    public async Task Dragging_the_font_size_updates_the_readout_and_the_drag_end_saves()
+    public async Task The_font_size_drag_end_saves_and_renders_its_readout()
     {
         await using BunitContext context = HomePlayerTests.CreateContext(out _, out _);
         UiPreferences preferences = context.Services.GetRequiredService<UiPreferences>();
         IRenderedComponent<ChatSettings> cut = context.Render<ChatSettings>();
 
-        cut.Find("[data-chat-font-scale]").Input("120");
-
-        Assert.Equal("120%", cut.Find("[data-chat-font-value]").TextContent.Trim());
         Assert.Equal(100, preferences.ChatFontScale);
 
         cut.Find("[data-chat-font-scale]").Change("120");
 
         Assert.Equal(120, preferences.ChatFontScale);
+        Assert.Equal("120%", cut.Find("[data-chat-font-value]").TextContent.Trim());
         Assert.Equal("120 percent", cut.Find("[data-chat-font-scale]").GetAttribute("aria-valuetext"));
         JSRuntimeInvocation write = Assert.Single(
             context.JSInterop.Invocations, call => call.Identifier == "skPrefs.writeUi");
@@ -214,7 +210,6 @@ public sealed class ChatSettingsTests
 
         foreach (string value in new[] { "105", "110", "115" })
         {
-            cut.Find("[data-chat-font-scale]").Input(value);
             cut.Find("[data-chat-font-scale]").Change(value);
         }
 
@@ -273,14 +268,14 @@ public sealed class ChatSettingsTests
     }
 
     [Fact]
-    public async Task The_preview_follows_the_drag_the_weight_and_the_badges_switch()
+    public async Task The_preview_follows_the_saved_size_the_weight_and_the_badges_switch()
     {
         await using BunitContext context = HomePlayerTests.CreateContext(out _, out _);
         IRenderedComponent<ChatSettings> cut = context.Render<ChatSettings>();
         Assert.Contains("--sk-chat-font-scale: 100", cut.Find("[data-chat-preview]").GetAttribute("style"));
 
-        // Mid-drag: input only, nothing saved yet.
-        cut.Find("[data-chat-font-scale]").Input("130");
+        // The drag end: mid-drag the browser sets the variable itself (ChatSettings.razor.js).
+        cut.Find("[data-chat-font-scale]").Change("130");
         Assert.Contains("--sk-chat-font-scale: 130", cut.Find("[data-chat-preview]").GetAttribute("style"));
 
         cut.Find("[data-chat-font-weight]").Change("700");
