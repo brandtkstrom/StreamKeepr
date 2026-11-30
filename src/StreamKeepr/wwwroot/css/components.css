@@ -6,7 +6,6 @@
 :root {
   --sk-error-container: color-mix(in srgb, var(--error) calc(var(--tint-opacity) * 100%), transparent);
   --sk-font-sans: var(--font-sans);
-  --sk-icon-button: var(--player-button);
   --sk-on-error-container: var(--text-primary);
   --sk-on-primary-container: var(--text-primary);
   --sk-on-secondary-container: var(--text-primary);

@@ -10,7 +10,7 @@ The `/settings` page, the only settings destination (ADR-0016): the app's Settin
   3. **Chat** (`Chat`): `ChatSettings`.
   4. **Connection status** (`Wifi`): `ConnectionStatus`.
 - Signed out, the "Connect Twitch to manage channels" panel with the Twitch button (and the expired chip when the session lapsed), then **Chat**, which is the viewer's own preference and needs no sign-in.
-- Render the note, the sections and the signed-out panel as one shared component (`SettingsSections`), so the page and the sheet never drift. Each section is its own component, so the sheet can place them.
+- Render the note, the sections and the signed-out panel as one shared component (`SettingsSections`), Each section is its own component, so the page can place them independently.
 - Below `Breakpoint.Md`, Settings is current in the bottom bar, and the page pads its bottom by `bottom-bar-height`.
 
 Everything maps to `Settings.razor`. The app is dark only, so there is no theme setting.
