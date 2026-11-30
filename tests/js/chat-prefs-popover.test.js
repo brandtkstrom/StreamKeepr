@@ -1,0 +1,153 @@
+import { afterEach, describe, expect, it } from "vitest";
+import {
+  dispose,
+  init,
+} from "../../src/StreamKeepr/Components/Features/Chat/ChatPreferencesPopover.razor.js";
+
+const MARKUP = `
+  <div id="host">
+    <div class="sk-chat-prefs" data-chat-prefs>
+      <button type="button" data-chat-prefs-trigger aria-expanded="false" aria-controls="panel"
+              aria-label="Chat preferences">Aa</button>
+      <div id="panel" data-chat-prefs-panel hidden>
+        <button type="button" data-chat-prefs-close aria-label="Close chat preferences">x</button>
+        <div data-chat-settings>
+          <button type="button" id="reset">Reset</button>
+          <input type="range" id="range" />
+        </div>
+        <a href="/settings#chat" id="link">Chat settings</a>
+      </div>
+    </div>
+    <button type="button" id="outside">Elsewhere</button>
+    <div id="inert-area">Nothing focusable</div>
+  </div>`;
+
+const mount = () => {
+  document.body.innerHTML = MARKUP;
+  const root = document.querySelector("[data-chat-prefs]");
+  init(root);
+  return {
+    root,
+    trigger: document.querySelector("[data-chat-prefs-trigger]"),
+    panel: document.querySelector("[data-chat-prefs-panel]"),
+  };
+};
+
+const press = (key, target = document.activeElement ?? document.body, init = {}) => {
+  const event = new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, ...init });
+  target.dispatchEvent(event);
+  return event;
+};
+
+afterEach(() => {
+  const root = document.querySelector("[data-chat-prefs]");
+  if (root) dispose(root);
+  document.body.innerHTML = "";
+});
+
+describe("chat preferences popover", () => {
+  it("starts closed and opens from the trigger, focusing the panel's first control", () => {
+    const { trigger, panel } = mount();
+    expect(panel.hidden).toBe(true);
+
+    trigger.click();
+
+    expect(panel.hidden).toBe(false);
+    expect(trigger.getAttribute("aria-expanded")).toBe("true");
+    expect(document.activeElement.id).toBe("reset");
+  });
+
+  it("closes from the trigger again, and from the close control, returning focus to the trigger", () => {
+    const { trigger, panel } = mount();
+    trigger.click();
+    trigger.click();
+    expect(panel.hidden).toBe(true);
+    expect(trigger.getAttribute("aria-expanded")).toBe("false");
+
+    trigger.click();
+    document.querySelector("[data-chat-prefs-close]").click();
+    expect(panel.hidden).toBe(true);
+    expect(document.activeElement).toBe(trigger);
+  });
+
+  it("closes on Escape from inside the panel and returns focus to the trigger", () => {
+    const { trigger, panel } = mount();
+    trigger.click();
+
+    const event = press("Escape");
+
+    expect(panel.hidden).toBe(true);
+    expect(document.activeElement).toBe(trigger);
+    // The chat pane's own Escape handler yields to a handled key.
+    expect(event.defaultPrevented).toBe(true);
+  });
+
+  it("ignores Escape while closed, held, or modified", () => {
+    const { trigger, panel } = mount();
+    const closedPress = press("Escape", document.body);
+    expect(closedPress.defaultPrevented).toBe(false);
+
+    trigger.click();
+    press("Escape", document.activeElement, { repeat: true });
+    press("Escape", document.activeElement, { shiftKey: true });
+    expect(panel.hidden).toBe(false);
+  });
+
+  it("closes on a pointer press outside and returns focus to the trigger when focus lands nowhere", async () => {
+    const { trigger, panel } = mount();
+    trigger.click();
+
+    // A press on a non-focusable area leaves focus on the body once its default action runs.
+    document.querySelector("#inert-area").dispatchEvent(new Event("pointerdown", { bubbles: true }));
+    document.activeElement.blur();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(panel.hidden).toBe(true);
+    expect(trigger.getAttribute("aria-expanded")).toBe("false");
+    expect(document.activeElement).toBe(trigger);
+  });
+
+  it("keeps the focus a pressed control took when the press closes the panel", async () => {
+    const { trigger, panel } = mount();
+    trigger.click();
+    const outside = document.querySelector("#outside");
+
+    outside.dispatchEvent(new Event("pointerdown", { bubbles: true }));
+    outside.focus();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(panel.hidden).toBe(true);
+    expect(document.activeElement).toBe(outside);
+  });
+
+  it("stays open for presses inside the panel and on the trigger", () => {
+    const { trigger, panel } = mount();
+    trigger.click();
+
+    document.querySelector("#range").dispatchEvent(new Event("pointerdown", { bubbles: true }));
+    trigger.dispatchEvent(new Event("pointerdown", { bubbles: true }));
+
+    expect(panel.hidden).toBe(false);
+  });
+
+  it("closes when the chat pane closes, without taking focus", () => {
+    const { trigger, panel } = mount();
+    trigger.click();
+    document.querySelector("#outside").focus();
+
+    document.dispatchEvent(new CustomEvent("sk:chat", { detail: { available: true, open: false } }));
+
+    expect(panel.hidden).toBe(true);
+    expect(trigger.getAttribute("aria-expanded")).toBe("false");
+    expect(document.activeElement.id).toBe("outside");
+  });
+
+  it("stops listening after dispose", () => {
+    const { root, trigger, panel } = mount();
+    dispose(root);
+
+    trigger.click();
+
+    expect(panel.hidden).toBe(true);
+  });
+});

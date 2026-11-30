@@ -976,7 +976,7 @@ export function createPlayer(
   // Global shortcuts while a recording is open; the decision lives in player-keys.js.
   on(doc, "keydown", (event) => {
     if (!view) return;
-    if (event.target instanceof Element && event.target.closest("[data-sk-chat]")) return;
+    if (event.target instanceof Element && event.target.closest("[data-sk-chat], [data-chat-prefs]")) return;
     const action = playerAction(event, doc);
     if (!action) return;
     event.preventDefault();

@@ -46,6 +46,9 @@
             @* A close control, not a toggle (#333): the module closes the pane and persists the
                closed state, then returns focus to the player's Chat button when focus was inside
                the pane. Escape does the same; the phone tab renders no header. *@
+            @* The preferences popover (#380): its own Blazor component with its own module, outside
+               the JS-owned log. The phone tab has no header; Home renders it beside the pane. *@
+            <ChatPreferencesPopover />
             <button type="button"
                     class="sk-chat-close"
                     data-sk="chat-close"

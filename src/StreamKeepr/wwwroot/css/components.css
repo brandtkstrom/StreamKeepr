@@ -743,7 +743,7 @@ mark.sk-mark { background: var(--highlight); color: var(--highlight-contrast-tex
    the player's height and the log scrolls; without it every new message grows the pane and
    pushes the sync footer down the page. */
 .sk-chat {
-  --sk-chat-font-scale: 100; --sk-chat-font-weight: 400;
+  position: relative; --sk-chat-font-scale: 100; --sk-chat-font-weight: 400;
   width: 100%; flex: none; display: flex; flex-direction: column; min-height: 0; overflow: hidden; contain: size;
   background: var(--drawer-background); border: 1px solid var(--lines-default); border-radius: var(--radius-lg); color: var(--text-primary);
 }
@@ -837,6 +837,38 @@ mark.sk-mark { background: var(--highlight); color: var(--highlight-contrast-tex
 .sk-chat-text img { height: 2em; width: auto; vertical-align: middle; }
 .sk-chat-text a, .sk-chat-reply a { color: var(--primary); text-decoration: underline; text-underline-offset: 2px; }
 .sk-chat-footer { display: flex; flex: none; flex-wrap: wrap; align-items: center; justify-content: center; gap: var(--space-2); padding: var(--space-2) var(--space-3); border-top: 1px solid var(--divider); }
+/* Chat preferences popover (design system: ChatPane, ChatSettings; #380). The trigger is a 40px
+   icon button like Close. The panel is the compact ChatSettings plus a scope note, flat on the
+   surface with one divider and no shadow. It is anchored under the header (desktop) or under the
+   Chat tab's control row (phone) and stops short of the pane's foot, so the newest messages stay
+   visible and keep updating below it. */
+.sk-chat-prefs-trigger {
+  flex: none; display: inline-grid; place-items: center; width: 40px; height: 40px; padding: 0;
+  border: 0; border-radius: var(--radius-full); background: transparent;
+  color: var(--action-default); cursor: pointer;
+}
+.sk-chat-prefs-trigger:hover,
+.sk-chat-prefs-trigger[aria-expanded="true"] { background: color-mix(in srgb, var(--text-primary) calc(var(--hover-opacity) * 100%), transparent); }
+.sk-chat-prefs-trigger svg[data-icon], .sk-chat-prefs-panel svg[data-icon] { display: block; width: 24px; height: 24px; fill: currentColor; flex: none; }
+.sk-chat-prefs-trigger:focus-visible, .sk-chat-prefs-panel :focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+.sk-chat-prefs-panel {
+  position: absolute; z-index: 2; left: 0; right: 0; top: 65px; max-height: calc(100% - 65px - 96px);
+  overflow-y: auto; padding: var(--space-2) var(--space-3) var(--space-3);
+  display: flex; flex-direction: column; gap: var(--space-2);
+  background: var(--drawer-background); color: var(--text-primary); border-bottom: 1px solid var(--divider);
+}
+.sk-chat-prefs-panel[hidden] { display: none; }
+.sk-chat-prefs-head { display: flex; align-items: center; gap: var(--space-2); min-height: 40px; }
+.sk-chat-prefs-title { flex: 1; min-width: 0; font: var(--text-subtitle1); letter-spacing: var(--text-subtitle1-letter-spacing); }
+.sk-chat-prefs-panel svg[data-icon] { color: var(--action-default); }
+/* The popover is the compact form: the scope note replaces the per-control help lines. */
+.sk-chat-prefs-panel .sk-chat-settings-help { display: none; }
+.sk-chat-prefs-note { margin: 0; color: var(--text-secondary); font: var(--text-caption); letter-spacing: var(--text-caption-letter-spacing); }
+.sk-chat-prefs-note a { color: var(--primary); text-decoration: underline; }
+.sk-chat-prefs[data-placement="tab"] { display: flex; justify-content: flex-end; padding: var(--space-1) var(--space-2) 0; }
+.sk-watch-chat-tab { position: relative; }
+.sk-watch-chat-tab .sk-chat-prefs-panel { top: 49px; max-height: calc(100% - 49px - 96px); border: 1px solid var(--lines-default); border-top: 0; }
+
 /* Settings › Chat (design system: ChatSettings). Chat sync is a native range drawn like MudSlider
    Color.Primary; ChatSettings sets --sk-sync-lo and --sk-sync-hi (0–1 along the track) so the
    fill runs from the centre to the thumb. */

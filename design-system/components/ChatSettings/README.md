@@ -18,6 +18,10 @@ Settings › Chat: viewer preferences for the chat replay — one Chat sync offs
 - **Chat font weight**: a native select labelled "Chat font weight", led by the `FormatBold` icon, offering Normal (400), Medium (500) and Bold (700), 400 by default, with one line of help: "Sets message text weight; usernames stay bold."
   - Stored in `UiPreferences` (`chatFontWeight`, default 400). It sets message text only; usernames stay 700, and replies, gaps and badges keep their design weights. A change persists and applies to an open pane at once.
 
+## Compact presentation (chat-preferences popover, #380)
+
+`ChatSettings` has a second presentation, `Compact`, used by the chat pane's preferences popover (`ChatPane` card). It is the same component and the same controls, never a copy: Chat sync, Show badges, Chat font size and Chat font weight (and the emote toggles once they exist), persisted through `UiPreferences` exactly as on the Settings page. It differs only in chrome: no `SettingsSection` card, icon or heading (the popover supplies its title "Chat preferences"), and the per-control help lines are hidden because the popover's own note, "Applies to every recording." with a link to Settings › Chat (`/settings#chat`), replaces them. `[data-chat-settings]` stays on the root.
+
 ## Rules
 
 - One offset for every recording. There is no per-recording offset.
@@ -25,7 +29,7 @@ Settings › Chat: viewer preferences for the chat replay — one Chat sync offs
 - The font size scales conversation text, names, emotes and badges (upward only, 10px floor; badge images are 18px at 100%). Replies, gaps, the badge weights and the pane's header/footer keep their design sizes/weights.
 - The size slider renders its `value` once; the browser owns the thumb afterwards, for the same slow-round-trip reason as Chat sync.
 - The badge switch hides both badge images and their text chips; there is no second switch.
-- The Settings sheet opens over a playing recording, so a change applies to the open chat pane at once: the pane refetches around the playhead with the new offset. Playback never stops.
+- A change applies to the open chat pane at once, whether it is made on the Settings page, in the Settings sheet or in the chat pane's preferences popover: the pane refetches around the playhead with the new offset. The popover is how a viewer changes chat without leaving playback (ADR-0016).
 - Positive shows chat later, negative earlier, the same sign the chat endpoint's `syncOffsetSec` takes.
 
 ## Later (planned, not built)
