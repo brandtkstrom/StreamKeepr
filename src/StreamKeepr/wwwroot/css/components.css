@@ -1501,6 +1501,8 @@ body:has([data-bottom-nav]) .mud-snackbar-location-bottom-left {
 .sk-settings-tab:hover { background: color-mix(in srgb, var(--text-primary) calc(var(--hover-opacity) * 100%), transparent); }
 .sk-settings-tab[aria-selected="true"] { color: var(--text-primary); border-bottom-color: var(--primary); }
 .sk-settings-tab:focus-visible { outline: 2px solid var(--primary); outline-offset: -2px; }
+/* Four tabs: tighter padding on a phone so the strip never scrolls the page sideways. */
+@media (max-width: 480px) { .sk-settings-tab { padding: 0 var(--space-2); gap: var(--space-1); } }
 .sk-settings-tab-count { min-width: 20px; padding: 0 6px; border-radius: var(--radius-full); background: color-mix(in srgb, var(--text-primary) 12%, transparent); font: var(--text-caption); text-align: center; }
 .sk-settings-panel { display: flex; flex-direction: column; gap: var(--space-4); }
 .sk-settings-panel[hidden] { display: none; }

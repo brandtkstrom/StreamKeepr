@@ -1,0 +1,222 @@
+@using System.Globalization
+@using StreamKeepr.Infrastructure.Retention
+@implements IDisposable
+@inject IRetentionSettingsView Retention
+@inject ILogger<RecordingsSettings> Logger
+
+@* The Recordings tab (ADR-0017): the retention period, an app setting for every viewer, so only
+   a signed-in admin can change it; others see the current value read-only. Turning it on
+   prefills 5 days. Unlike the other settings it does not save as you type: a change that turns
+   retention on or shortens it first shows how many recordings the next cleanup would delete and
+   asks to confirm; with nothing to delete it saves at once. The view enforces the admin rule and
+   the 1-365 range server-side; disabling the controls is only the signal. *@
+<SettingsSection HeadingId="sk-settings-recordings"
+                 Title="Recordings"
+                 Icon="@MudBlazor.Icons.Material.Rounded.VideoLibrary"
+                 Bare="Bare"
+                 class="sk-recordings-settings"
+                 data-recordings-settings>
+    <AuthorizeView>
+        <Authorized Context="auth">
+            <div class="sk-retention" role="group" aria-labelledby="sk-retention-label" aria-describedby="sk-retention-help">
+                <p class="sk-chat-emotes-label" id="sk-retention-label">Automatic deletion</p>
+                <label class="sk-chat-badges">
+                    <input type="checkbox"
+                           class="sk-chat-badges-input"
+                           checked="@_enabled"
+                           aria-describedby="sk-retention-help"
+                           @onchange="OnToggled"
+                           data-retention-toggle />
+                    <span>Delete recordings automatically</span>
+                </label>
+                @if (_enabled)
+                {
+                    <div class="sk-retention-days">
+                        <label for="sk-retention-days">Delete after (days)</label>
+                        <input id="sk-retention-days"
+                               class="sk-retention-days-input"
+                               type="number"
+                               inputmode="numeric"
+                               min="@IRetention.MinDays"
+                               max="@IRetention.MaxDays"
+                               step="1"
+                               value="@_daysText"
+                               aria-describedby="sk-retention-help"
+                               aria-invalid="@(_error is null ? null : "true")"
+                               @oninput="OnDaysInput"
+                               data-retention-days />
+                    </div>
+                }
+                <p class="sk-chat-settings-help" id="sk-retention-help" data-retention-help>@Summary</p>
+                @if (_error is not null)
+                {
+                    <p class="sk-field-error" role="alert" data-retention-error>@_error</p>
+                }
+                <MudBlazor.MudButton Variant="MudBlazor.Variant.Filled"
+                                     Color="MudBlazor.Color.Primary"
+                                     Disabled="@(!IsDirty || _saving)"
+                                     OnClick="SaveAsync"
+                                     data-retention-save>Save</MudBlazor.MudButton>
+            </div>
+        </Authorized>
+        <NotAuthorized Context="auth">
+            <p class="sk-retention-value" data-retention-value>@Summary</p>
+            <p class="sk-chat-settings-help" data-retention-signin>Sign in to change.</p>
+        </NotAuthorized>
+    </AuthorizeView>
+</SettingsSection>
+
+<ConfirmDialog Visible="@(_pending is not null)"
+               VisibleChanged="OnConfirmVisibleChanged"
+               Title="Delete expired recordings?"
+               ConfirmLabel="Save"
+               HookPrefix="retention"
+               Busy="@_saving"
+               OnCancel="CancelPending"
+               OnConfirm="ConfirmPendingAsync">
+    <MudBlazor.MudAlert Severity="MudBlazor.Severity.Error"
+                        Variant="MudBlazor.Variant.Text"
+                        Dense="true"
+                        role="note"
+                        data-retention-confirm-text>
+        @Count(_pendingExpired) will be deleted at the next cleanup. Deleted recordings cannot be recovered.
+    </MudBlazor.MudAlert>
+</ConfirmDialog>
+
+@code {
+    private bool _enabled;
+    private string _daysText = "";
+    private string? _error;
+    private bool _saving;
+    private int? _pending;
+    private int _pendingExpired;
+
+    /// <summary>Renders only the content, for the Settings tab panel.</summary>
+    [Parameter] public bool Bare { get; set; }
+
+    protected override void OnInitialized()
+    {
+        LoadDraft();
+        Retention.Changed += OnRetentionChanged;
+    }
+
+    // A change from another circuit replaces an untouched draft; one being edited is left alone.
+    private void OnRetentionChanged() => _ = InvokeAsync(() =>
+    {
+        if (!IsDirty)
+            LoadDraft();
+        StateHasChanged();
+    });
+
+    private void LoadDraft()
+    {
+        _enabled = Retention.Days is not null;
+        _daysText = Retention.Days?.ToString(CultureInfo.InvariantCulture) ?? "";
+    }
+
+    private string Summary => Retention.Days is { } days
+        ? $"Recordings are deleted {days} {(days == 1 ? "day" : "days")} after they end. Open recordings are never deleted."
+        : "Off. Recordings are kept until an admin deletes them.";
+
+    // The period the draft stands for: null is Off. Invalid text is not a period.
+    private bool TryDraft(out int? days)
+    {
+        days = null;
+        if (!_enabled)
+            return true;
+
+        if (int.TryParse(_daysText, NumberStyles.None, CultureInfo.InvariantCulture, out int parsed) &&
+            parsed is >= IRetention.MinDays and <= IRetention.MaxDays)
+        {
+            days = parsed;
+            return true;
+        }
+
+        return false;
+    }
+
+    private bool IsDirty => !TryDraft(out int? days) || days != Retention.Days;
+
+    private static string Count(int expired) =>
+        expired == 1 ? "1 recording" : $"{expired.ToString(CultureInfo.InvariantCulture)} recordings";
+
+    private void OnToggled(ChangeEventArgs args)
+    {
+        if (args.Value is not bool enabled)
+            return;
+
+        _error = null;
+        _enabled = enabled;
+        if (enabled && string.IsNullOrWhiteSpace(_daysText))
+            _daysText = (Retention.Days ?? IRetention.SuggestedDays).ToString(CultureInfo.InvariantCulture);
+    }
+
+    private void OnDaysInput(ChangeEventArgs args)
+    {
+        _error = null;
+        _daysText = args.Value?.ToString() ?? "";
+    }
+
+    private async Task SaveAsync()
+    {
+        _error = null;
+        if (!TryDraft(out int? days))
+        {
+            _error = $"Enter a whole number of days from {IRetention.MinDays} to {IRetention.MaxDays}.";
+            return;
+        }
+
+        int expired = Retention.ExpiredIfSetTo(days);
+        if (expired > 0)
+        {
+            _pending = days;
+            _pendingExpired = expired;
+            return;
+        }
+
+        await PersistAsync(days);
+    }
+
+    private async Task ConfirmPendingAsync()
+    {
+        if (_pending is { } days)
+            await PersistAsync(days);
+    }
+
+    private void CancelPending() => _pending = null;
+
+    private void OnConfirmVisibleChanged(bool visible)
+    {
+        if (!visible)
+            _pending = null;
+    }
+
+    private async Task PersistAsync(int? days)
+    {
+        _saving = true;
+        try
+        {
+            await Retention.SetDaysAsync(days, CancellationToken.None);
+        }
+        catch (UnauthorizedAccessException)
+        {
+            _error = "Sign in with Twitch to change recordings settings.";
+        }
+        catch (ArgumentOutOfRangeException)
+        {
+            _error = $"Enter a whole number of days from {IRetention.MinDays} to {IRetention.MaxDays}.";
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            Logger.LogWarning(ex, "Saving the retention period failed.");
+            _error = "The retention period could not be saved.";
+        }
+        finally
+        {
+            _saving = false;
+            _pending = null;
+        }
+    }
+
+    public void Dispose() => Retention.Changed -= OnRetentionChanged;
+}

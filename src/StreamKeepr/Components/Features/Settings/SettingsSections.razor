@@ -11,7 +11,7 @@
 @implements IDisposable
 
 @* Spec: docs/details-auth-settings-contract.md §8; design system: SettingsPage. The content
-   of the /settings page (Channels · Chat · Account tabs).
+   of the /settings page (Channels · Chat · Recordings · Account tabs).
    Signed out it never creates a ChannelsView, which is the server-side guard for channel data
    and changes; Chat is the viewer's own preference, so it shows either way. *@
 <AuthorizeView>
@@ -47,6 +47,9 @@
         <div role="tabpanel" id="@PanelId(SettingsTab.Chat)" aria-labelledby="@TabId(SettingsTab.Chat)" hidden="@(_tab != SettingsTab.Chat)" class="sk-settings-panel" data-settings-panel="chat">
             <ChatSettings Bare="true" />
         </div>
+        <div role="tabpanel" id="@PanelId(SettingsTab.Recordings)" aria-labelledby="@TabId(SettingsTab.Recordings)" hidden="@(_tab != SettingsTab.Recordings)" class="sk-settings-panel" data-settings-panel="recordings">
+            <RecordingsSettings Bare="true" />
+        </div>
         <div role="tabpanel" id="@PanelId(SettingsTab.Account)" aria-labelledby="@TabId(SettingsTab.Account)" hidden="@(_tab != SettingsTab.Account)" class="sk-settings-panel" data-settings-panel="account">
             <AccountSettings User="context.User" />
         </div>
@@ -67,6 +70,8 @@
         </MudBlazor.MudPaper>
         @* The viewer's own preference: it needs no sign-in. *@
         <ChatSettings />
+        @* Read-only here: only a signed-in admin changes the period. *@
+        <RecordingsSettings />
     </NotAuthorized>
 </AuthorizeView>
 
@@ -101,7 +106,7 @@
 </SettingsSection>
 
 @code {
-    private static readonly SettingsTab[] AllTabs = [SettingsTab.Channels, SettingsTab.Chat, SettingsTab.Account];
+    private static readonly SettingsTab[] AllTabs = [SettingsTab.Channels, SettingsTab.Chat, SettingsTab.Recordings, SettingsTab.Account];
 
     private readonly ElementReference[] _tabButtons = new ElementReference[AllTabs.Length];
     private SettingsTab _tab;

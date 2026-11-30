@@ -168,9 +168,63 @@ public sealed class SettingsJourneyTests(MockAppFixture app)
         await Journey.WaitForUrlAsync(page, url => new Uri(url).AbsolutePath == "/");
     }
 
+    [Fact]
+    public async Task An_admin_turns_retention_on_in_Recordings_and_Details_shows_the_expiry()
+    {
+        await using Journey session = await OpenAsync(app);
+        IPage page = session.Page;
+        await session.GotoAsync($"{app.BaseUrl}/settings#recordings", JourneyReady.Shell);
+
+        await Assertions.Expect(page.Locator("[role=tab][aria-selected=true]"))
+            .ToHaveAttributeAsync("data-settings-tab", "recordings");
+        ILocator toggle = page.Locator("[data-retention-toggle]");
+        await toggle.WaitForAsync();
+        await new LibraryJourneyTests(app).AssertAxeCleanAsync(page, "settings-recordings");
+
+        try
+        {
+            await toggle.CheckAsync();
+            Assert.Equal("5", await page.Locator("[data-retention-days]").InputValueAsync());
+            // 365 days expires nothing, so saving needs no confirmation.
+            await page.Locator("[data-retention-days]").FillAsync("365");
+            await page.Locator("[data-retention-save]").ClickAsync();
+            await Assertions.Expect(page.Locator("[data-retention-help]"))
+                .ToContainTextAsync("deleted 365 days after they end");
+            await new LibraryJourneyTests(app).AssertAxeCleanAsync(page, "settings-recordings-on");
+
+            await session.GotoAsync(app.BaseUrl, JourneyReady.Shell);
+            await session.OpenRecordingAsync(await LibraryHooks.RowAsync(page, LibraryHooks.SavedRow));
+            await page.Locator("[data-details-expires]").WaitForAsync();
+            await new LibraryJourneyTests(app).AssertAxeCleanAsync(page, "details-expiry");
+        }
+        catch
+        {
+            // Report the failure itself: cleanup would fail on a page that is already gone.
+            await ResetRetentionAsync(session, page).ContinueWith(_ => { }, TaskScheduler.Default);
+            throw;
+        }
+
+        await ResetRetentionAsync(session, page);
+    }
+
+    // The mock app is shared: leave retention Off for the other journeys.
+    private async Task ResetRetentionAsync(Journey session, IPage page)
+    {
+        await session.GotoAsync($"{app.BaseUrl}/settings#recordings", JourneyReady.Shell);
+        ILocator on = page.Locator("[data-retention-toggle]");
+        await on.WaitForAsync();
+        if (await on.IsCheckedAsync())
+        {
+            await on.UncheckAsync();
+            await page.Locator("[data-retention-save]").ClickAsync();
+            await Assertions.Expect(page.Locator("[data-retention-help]")).ToContainTextAsync("Off.");
+        }
+    }
+
     [Theory]
     [InlineData("", "channels")]
     [InlineData("#chat", "chat")]
+    [InlineData("#recordings", "recordings")]
     [InlineData("#account", "account")]
     [InlineData("#twitch", "account")]
     public async Task The_fragment_selects_the_tab_and_switching_adds_no_history_entry(string fragment, string selected)

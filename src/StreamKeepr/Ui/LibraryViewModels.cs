@@ -56,7 +56,8 @@ public sealed record RecordingView(
     string PlaylistUrl,
     double? ResumeSec,
     IReadOnlyList<Chapter> Chapters,
-    bool HasChat = false);
+    bool HasChat = false,
+    DateTimeOffset? ExpiresAt = null);
 
 /// <summary>Free and total bytes for the recordings volume.</summary>
 public sealed record StorageView(long FreeBytes, long TotalBytes);

@@ -39,6 +39,27 @@ public sealed class RecordingDetailsTests
     }
 
     [Fact]
+    public async Task A_complete_recording_shows_when_it_expires_in_the_viewers_time_zone()
+    {
+        await using BunitContext context = CreateContext(out _, timeZoneId: "Asia/Tokyo");
+
+        IRenderedComponent<RecordingDetails> cut = Render(
+            context, Recording() with { ExpiresAt = new DateTimeOffset(2026, 12, 4, 1, 0, 0, TimeSpan.Zero) });
+
+        Assert.Equal("Dec 4, 10:00 AM", cut.Find("[data-details-expires]").TextContent.Trim());
+    }
+
+    [Fact]
+    public async Task A_recording_without_an_expiry_shows_no_expiry_fact()
+    {
+        await using BunitContext context = CreateContext(out _);
+
+        IRenderedComponent<RecordingDetails> cut = Render(context, Recording());
+
+        Assert.Empty(cut.FindAll("[data-details-expires]"));
+    }
+
+    [Fact]
     public async Task The_title_is_measured_after_render_and_when_the_recording_changes()
     {
         await using BunitContext context = CreateContext(out BunitJSModuleInterop module);

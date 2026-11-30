@@ -90,6 +90,8 @@ public sealed class SettingsPageTests
     [InlineData("/settings", "channels")]
     [InlineData("/settings#channels", "channels")]
     [InlineData("/settings#chat", "chat")]
+    [InlineData("/settings#recordings", "recordings")]
+    [InlineData("/settings#Recordings", "recordings")]
     [InlineData("/settings#account", "account")]
     [InlineData("/settings#twitch", "account")]
     [InlineData("/settings#unknown", "channels")]
@@ -99,7 +101,7 @@ public sealed class SettingsPageTests
 
         IRenderedComponent<Settings> cut = context.Render<Settings>();
 
-        Assert.Equal(["channels", "chat", "account"], cut.FindAll("[role=tab]").Select(tab => tab.GetAttribute("data-settings-tab")));
+        Assert.Equal(["channels", "chat", "recordings", "account"], cut.FindAll("[role=tab]").Select(tab => tab.GetAttribute("data-settings-tab")));
         Assert.Equal(selected, Assert.Single(cut.FindAll("[role=tab][aria-selected=true]")).GetAttribute("data-settings-tab"));
         // One panel is visible at a time, and it is the selected tab's.
         Assert.Equal(selected, Assert.Single(cut.FindAll("[role=tabpanel]:not([hidden])")).GetAttribute("data-settings-panel"));
@@ -664,6 +666,7 @@ public sealed class SettingsPageTests
         context.Services.AddSingleton<StreamKeepr.Infrastructure.Emotes.IEmoteProviderSettings>(
             new StreamKeepr.Tests.Emotes.FakeEmoteProviderSettings());
         context.Services.AddScoped<IEmoteSettingsView, EmoteSettingsView>();
+        context.Services.AddSingleton<IRetentionSettingsView>(new StreamKeepr.Tests.Retention.FakeRetentionSettingsView());
         context.Services.AddSingleton<TimeProvider>(new FakeTimeProvider());
         // Settings › Chat reads the viewer's chat sync offset.
         context.Services.AddSingleton<IClientStateStore>(new TestClientStateStore());
