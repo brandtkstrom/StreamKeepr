@@ -21,10 +21,23 @@ public interface IRecordingAdmin
 }
 
 /// <summary>
-/// Deletes one complete session: checks authorization and the export lease, holds the session
-/// lock, re-reads the session record, then removes the library entry, the record with every
-/// row that cascades from it, the folder (best effort), and the cached watch progress. Export
-/// files live outside the session folder and are kept.
+/// The delete itself, with no authorization check: for callers that act without a user, such as
+/// the retention sweep. A caller that acts for a user goes through <see cref="IRecordingAdmin"/>.
+/// </summary>
+public interface IRecordingDeleter
+{
+    /// <summary>Permanently deletes a complete recording and its folder.</summary>
+    /// <exception cref="KeyNotFoundException">The recording is not in the library, or was already deleted.</exception>
+    /// <exception cref="InvalidOperationException">The recording is still being captured, is being exported or deleted, or cannot be resolved.</exception>
+    Task DeleteAsync(string recordingId, CancellationToken ct);
+}
+
+/// <summary>
+/// Administers one session. A user's delete authorizes, then runs the shared delete core
+/// (<see cref="IRecordingDeleter"/>): it checks the export lease, holds the session lock,
+/// re-reads the session record, then removes the library entry, the record with every row that
+/// cascades from it, the folder (best effort), and the cached watch progress. Export files live
+/// outside the session folder and are kept.
 /// </summary>
 public sealed class RecordingAdmin(
     RecordingLibrary library,
@@ -33,7 +46,7 @@ public sealed class RecordingAdmin(
     IExportLeaseRegistry leases,
     IStorageMonitor storage,
     IOptions<StorageOptions> storageOptions,
-    ILogger<RecordingAdmin> logger) : IRecordingAdmin
+    ILogger<RecordingAdmin> logger) : IRecordingAdmin, IRecordingDeleter
 {
     public async Task SetKeptAsync(
         string recordingId,
@@ -41,7 +54,8 @@ public sealed class RecordingAdmin(
         ClaimsPrincipal user,
         CancellationToken ct)
     {
-        (_, string directory) = Resolve(recordingId, user, "keep");
+        Authorize(recordingId, user, "keep");
+        (_, string directory) = Locate(recordingId, "keep");
 
         await sessions.SetKeptAsync(directory, kept, ct).ConfigureAwait(false);
     }
@@ -51,7 +65,13 @@ public sealed class RecordingAdmin(
         ClaimsPrincipal user,
         CancellationToken ct)
     {
-        (RecordingSummary summary, string directory) = Resolve(recordingId, user, "delete");
+        Authorize(recordingId, user, "delete");
+        await DeleteAsync(recordingId, ct).ConfigureAwait(false);
+    }
+
+    public async Task DeleteAsync(string recordingId, CancellationToken ct)
+    {
+        (RecordingSummary summary, string directory) = Locate(recordingId, "delete");
 
         // The guard closes the check-then-delete race with ExportService.Start: once it is
         // held, no new export can acquire the recording until the folder is gone.
@@ -109,18 +129,19 @@ public sealed class RecordingAdmin(
             sessions.ForgetLock(directory);
     }
 
-    /// <summary>
-    /// The shared front of every admin operation: an authenticated caller, a recording in the
-    /// library, and a folder that resolves inside the recordings root.
-    /// </summary>
-    private (RecordingSummary Summary, string Directory) Resolve(
-        string recordingId, ClaimsPrincipal user, string verb)
+    /// <summary>The caller must name a recording and be an authenticated admin.</summary>
+    private static void Authorize(string recordingId, ClaimsPrincipal user, string verb)
     {
-        string pastTense = verb == "keep" ? "kept" : "deleted";
         ArgumentException.ThrowIfNullOrWhiteSpace(recordingId);
         ArgumentNullException.ThrowIfNull(user);
         if (user.Identity?.IsAuthenticated != true)
             throw new UnauthorizedAccessException($"Connect Twitch to {verb} recordings.");
+    }
+
+    /// <summary>A recording in the library whose folder resolves inside the recordings root.</summary>
+    private (RecordingSummary Summary, string Directory) Locate(string recordingId, string verb)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(recordingId);
 
         RecordingSummary summary = library.Find(recordingId)
             ?? throw new KeyNotFoundException("That recording is not in the library.");
@@ -131,7 +152,8 @@ public sealed class RecordingAdmin(
                 [summary.Channel, summary.Id],
                 out string directory))
         {
-            throw new InvalidOperationException($"That recording cannot be {pastTense}.");
+            throw new InvalidOperationException(
+                $"That recording cannot be {(verb == "keep" ? "kept" : "deleted")}.");
         }
 
         return (summary, directory);
