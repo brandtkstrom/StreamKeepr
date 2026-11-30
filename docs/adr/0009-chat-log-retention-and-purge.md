@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted (2026-11-13). Scoped to the private-home-use project posture. The storage format ("Do not add a database" and the JSONL layout) is superseded by ADR-0014; the retention, tombstone, purge and cap rules stand.
+Accepted (2026-11-13). Scoped to the private-home-use project posture. The storage format ("Do not add a database" and the JSONL layout) is superseded by ADR-0014; the retention, tombstone, purge and cap rules stand. ADR-0017 adds automatic deletion of expired sessions; a chat log is still deleted with its session, whichever way the session is deleted.
 
 ## Context
 
