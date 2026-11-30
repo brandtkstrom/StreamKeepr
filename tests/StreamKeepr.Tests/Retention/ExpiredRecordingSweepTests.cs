@@ -264,7 +264,7 @@ public sealed class ExpiredRecordingSweepTests : IDisposable
         public async Task WaitForDeletesAsync(int count)
         {
             while (Deleted.Count < count)
-                await _signal.WaitAsync(TimeSpan.FromSeconds(5));
+                await _signal.WaitAsync();
         }
     }
 }

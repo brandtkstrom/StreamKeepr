@@ -888,6 +888,16 @@ mark.sk-mark { background: var(--highlight); color: var(--highlight-contrast-tex
 .sk-chat-badges > svg[data-icon] { flex: none; width: 20px; height: 20px; color: var(--action-default); }
 .sk-chat-badges-input { flex: none; inline-size: 18px; block-size: 18px; margin: 0; accent-color: var(--primary); cursor: pointer; }
 .sk-chat-emotes { margin-top: var(--space-4); }
+/* Recordings settings: the retention days field sits on the same 40px row rhythm as the chat toggles. */
+.sk-retention { display: flex; flex-direction: column; align-items: flex-start; gap: var(--space-2); max-width: 420px; }
+.sk-retention-days { display: flex; align-items: center; gap: var(--space-3); min-height: 40px; color: var(--text-primary); font: var(--text-label); letter-spacing: var(--text-label-letter-spacing); }
+.sk-retention-days-input {
+  inline-size: 88px; block-size: 40px; padding: 0 var(--space-3); border: 1px solid var(--lines-default); border-radius: var(--radius-md);
+  background: var(--surface-raised); color: var(--text-primary); font: var(--text-body2); font-variant-numeric: tabular-nums;
+}
+.sk-retention-days-input:focus-visible { outline: 2px solid var(--primary); outline-offset: 1px; }
+.sk-retention-days-input[aria-invalid="true"] { border-color: var(--error); }
+.sk-retention-value { margin: 0; color: var(--text-primary); font: var(--text-body2); }
 .sk-chat-emotes-label { margin: 0; color: var(--text-secondary); font: var(--text-label); letter-spacing: var(--text-label-letter-spacing); }
 .sk-chat-emote { margin-top: 0; }
 .sk-chat-badges-input:disabled, .sk-chat-badges:has(.sk-chat-badges-input:disabled) { cursor: not-allowed; }
