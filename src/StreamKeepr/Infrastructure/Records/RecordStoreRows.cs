@@ -44,6 +44,20 @@ public sealed class EmoteProviderSettingRow
     public bool Enabled { get; set; }
 }
 
+/// <summary>
+/// The app-wide retention period (ADR-0017): a single row whose <see cref="Days"/> is null while
+/// retention is Off. The row's existence records that the first-start value has been applied, so
+/// <c>Retention:Days</c> is never read again.
+/// </summary>
+public sealed class RetentionSettingRow
+{
+    public const int SingletonId = 1;
+
+    public int Id { get; set; } = SingletonId;
+
+    public int? Days { get; set; }
+}
+
 /// <summary>One recording session; final aggregates are null until it is finalized.</summary>
 public sealed class SessionRow
 {

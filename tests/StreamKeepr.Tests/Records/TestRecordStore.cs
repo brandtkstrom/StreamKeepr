@@ -6,6 +6,7 @@ using StreamKeepr.Configuration;
 using StreamKeepr.Infrastructure.Emotes;
 using StreamKeepr.Tests.Emotes;
 using StreamKeepr.Infrastructure.Records;
+using StreamKeepr.Infrastructure.Retention;
 using StreamKeepr.Infrastructure.Storage;
 using StreamKeepr.Tests.Hosting;
 
@@ -112,6 +113,28 @@ internal sealed class TestRecordStore : IDisposable
         EmoteProviderSettingsStore store = CreateEmoteSettings(await StartAsync(), seeds, providerIds);
         await store.LoadAsync(CancellationToken.None);
         return store;
+    }
+
+    /// <summary>One process start: runs the startup step, then seeds and loads the retention setting.</summary>
+    internal async Task<RetentionStore> LoadRetentionAsync(
+        int? seed, TimeProvider? clock = null, RecordingLibrary? library = null)
+    {
+        RetentionStore store = CreateRetention(await StartAsync(), seed, clock, library);
+        await store.LoadAsync(CancellationToken.None);
+        return store;
+    }
+
+    internal RetentionStore CreateRetention(
+        RecordStoreState state, int? seed, TimeProvider? clock = null, RecordingLibrary? library = null)
+    {
+        TimeProvider time = clock ?? TimeProvider.System;
+        return new RetentionStore(
+            Contexts,
+            state,
+            library ?? new RecordingLibrary(time, NullLogger<RecordingLibrary>.Instance),
+            Options.Create(new RetentionOptions { Days = seed }),
+            time,
+            NullLogger<RetentionStore>.Instance);
     }
 
     /// <summary>Starts the store once and returns a loaded channel store over it.</summary>

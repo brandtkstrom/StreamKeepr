@@ -1,3 +1,4 @@
+using StreamKeepr.Infrastructure.Retention;
 using StreamKeepr.Infrastructure.Runtime;
 using StreamKeepr.Infrastructure.Storage;
 
@@ -18,6 +19,7 @@ public sealed class LibraryView : ILibraryView
     private readonly DvrStatus _dvrStatus;
     private readonly IStorageMonitor _storage;
     private readonly IProgressStore _progress;
+    private readonly IRetention _retention;
     private readonly TimeProvider _clock;
     private readonly object _gate = new();
 
@@ -36,6 +38,7 @@ public sealed class LibraryView : ILibraryView
         DvrStatus dvrStatus,
         IStorageMonitor storage,
         IProgressStore progress,
+        IRetention retention,
         TimeProvider clock)
     {
         ArgumentNullException.ThrowIfNull(library);
@@ -43,6 +46,7 @@ public sealed class LibraryView : ILibraryView
         ArgumentNullException.ThrowIfNull(dvrStatus);
         ArgumentNullException.ThrowIfNull(storage);
         ArgumentNullException.ThrowIfNull(progress);
+        ArgumentNullException.ThrowIfNull(retention);
         ArgumentNullException.ThrowIfNull(clock);
 
         _library = library;
@@ -50,6 +54,7 @@ public sealed class LibraryView : ILibraryView
         _dvrStatus = dvrStatus;
         _storage = storage;
         _progress = progress;
+        _retention = retention;
         _clock = clock;
 
         lock (_gate)
@@ -60,6 +65,7 @@ public sealed class LibraryView : ILibraryView
         _dvrStatus.Changed += OnSourceChanged;
         _storage.Changed += OnSourceChanged;
         _progress.Changed += OnSourceChanged;
+        _retention.Changed += OnSourceChanged;
     }
 
     public event Action? Changed;
@@ -135,7 +141,7 @@ public sealed class LibraryView : ILibraryView
         lock (_gate)
         {
             RecordingView candidate = BuildRecording(
-                summary, _clock.GetUtcNow(), _dvrStatus.Current, _progress);
+                summary, _clock.GetUtcNow(), _dvrStatus.Current, _progress, _retention);
 
             if (_recordingsById.TryGetValue(id, out RecordingView? existing) &&
                 Equivalent(existing, candidate))
@@ -171,6 +177,7 @@ public sealed class LibraryView : ILibraryView
         _dvrStatus.Changed -= OnSourceChanged;
         _storage.Changed -= OnSourceChanged;
         _progress.Changed -= OnSourceChanged;
+        _retention.Changed -= OnSourceChanged;
         timer?.Dispose();
     }
 
@@ -231,7 +238,7 @@ public sealed class LibraryView : ILibraryView
 
         foreach (RecordingSummary summary in _library.All)
         {
-            RecordingView candidate = BuildRecording(summary, now, status, _progress);
+            RecordingView candidate = BuildRecording(summary, now, status, _progress, _retention);
             if (_recordingsById.TryGetValue(summary.Id, out RecordingView? existing) &&
                 Equivalent(existing, candidate))
             {
@@ -288,7 +295,8 @@ public sealed class LibraryView : ILibraryView
         RecordingSummary summary,
         DateTimeOffset now,
         IReadOnlyDictionary<string, DvrSnapshot> status,
-        IProgressStore progress)
+        IProgressStore progress,
+        IRetention retention)
     {
         bool hasActiveJob = summary.IsRecording &&
             status.TryGetValue(summary.Channel, out DvrSnapshot? snapshot) &&
@@ -318,7 +326,8 @@ public sealed class LibraryView : ILibraryView
             // Live recordings resume too: a viewer who left the live edge has a position.
             ResumeSec: progress.Get(summary.Id),
             summary.Chapters,
-            summary.HasChat);
+            summary.HasChat,
+            retention.ExpiryOf(summary));
     }
 
     private static StreamerView BuildStreamer(
@@ -460,6 +469,7 @@ public sealed class LibraryView : ILibraryView
         left.ThumbnailUrl == right.ThumbnailUrl &&
         left.PlaylistUrl == right.PlaylistUrl &&
         left.ResumeSec == right.ResumeSec &&
+        left.ExpiresAt == right.ExpiresAt &&
         left.Chapters.SequenceEqual(right.Chapters);
 
     private bool SameRecordings(Dictionary<string, RecordingView> next)

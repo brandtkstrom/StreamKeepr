@@ -4,6 +4,7 @@ using Microsoft.Extensions.Time.Testing;
 using StreamKeepr.Configuration;
 using StreamKeepr.Domain;
 using StreamKeepr.Infrastructure.Records;
+using StreamKeepr.Infrastructure.Retention;
 using StreamKeepr.Infrastructure.Runtime;
 using StreamKeepr.Infrastructure.Storage;
 using StreamKeepr.Ui;
@@ -334,6 +335,41 @@ public sealed class LibraryViewTests
     }
 
     [Fact]
+    public async Task A_complete_recording_shows_its_expiry_and_an_open_one_or_retention_off_shows_none()
+    {
+        using Harness harness = await Harness.CreateAsync("alpha");
+        harness.Add(Summary("done", "alpha", Now.AddDays(-2)));
+        harness.Add(Summary("open", "alpha", Now.AddHours(-1), recording: true));
+
+        Assert.Null(harness.View.Find("done")!.ExpiresAt);
+
+        await harness.Retention.SetDaysAsync(5, default);
+        harness.Clock.Advance(TimeSpan.FromSeconds(1));
+
+        Assert.Equal(Now.AddDays(-2).AddHours(1).AddDays(5), harness.View.Find("done")!.ExpiresAt);
+        Assert.Null(harness.View.Find("open")!.ExpiresAt);
+    }
+
+    [Fact]
+    public async Task Changing_the_period_moves_every_displayed_expiry_without_a_restart()
+    {
+        using Harness harness = await Harness.CreateAsync("alpha");
+        harness.Add(Summary("a", "alpha", Now.AddDays(-2)));
+        harness.Add(Summary("b", "alpha", Now.AddDays(-1)));
+        await harness.Retention.SetDaysAsync(5, default);
+        harness.Clock.Advance(TimeSpan.FromSeconds(1));
+        int changes = 0;
+        harness.View.Changed += () => changes++;
+
+        await harness.Retention.SetDaysAsync(10, default);
+        harness.Clock.Advance(TimeSpan.FromSeconds(1));
+
+        Assert.Equal(1, changes);
+        Assert.Equal(Now.AddDays(-2).AddHours(1).AddDays(10), harness.View.Find("a")!.ExpiresAt);
+        Assert.Equal(Now.AddDays(-1).AddHours(1).AddDays(10), harness.View.Find("b")!.ExpiresAt);
+    }
+
+    [Fact]
     public async Task Streamer_metadata_comes_from_the_channel_store()
     {
         using Harness harness = await Harness.CreateAsync("alpha");
@@ -415,9 +451,11 @@ public sealed class LibraryViewTests
             MutableDiskSpace disk,
             StorageMonitor storage,
             ProgressStore progress,
+            RetentionStore retention,
             LibraryView view)
         {
             Progress = progress;
+            Retention = retention;
             _root = root;
             Clock = clock;
             Library = library;
@@ -443,6 +481,8 @@ public sealed class LibraryViewTests
         public LibraryView View { get; }
 
         public ProgressStore Progress { get; }
+
+        public RetentionStore Retention { get; }
 
         public static async Task<Harness> CreateAsync(params string[] logins)
         {
@@ -476,9 +516,11 @@ public sealed class LibraryViewTests
                 NullLogger<StorageMonitor>.Instance);
             var progress = new ProgressStore(
                 library, records.Contexts, recordStore, clock, NullLogger<ProgressStore>.Instance);
-            var view = new LibraryView(library, channels, status, storage, progress, clock);
+            RetentionStore retention = records.CreateRetention(recordStore, seed: null, clock, library);
+            await retention.LoadAsync(CancellationToken.None);
+            var view = new LibraryView(library, channels, status, storage, progress, retention, clock);
 
-            return new Harness(root, clock, library, channels, status, disk, storage, progress, view);
+            return new Harness(root, clock, library, channels, status, disk, storage, progress, retention, view);
         }
 
         public void Add(RecordingSummary summary)

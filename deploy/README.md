@@ -70,6 +70,7 @@ The rest of the settings are commented out under `environment:` in `compose.yaml
 | `Twitch__Channels__0` | To watch a first channel on a fresh deployment. After that, add and remove channels in **Settings**. |
 | `Storage__MinFreeGb` | To change when recording stops for low disk space (default 10 GB). |
 | `Storage__DatabaseMinFreeGb` | To change the free space the data volume needs for startup and for each new recording part (default 1 GB). |
+| `Retention__Days` | To start with a retention period (1–365 days) on a fresh install. Used only on the first start; afterwards change it in **Settings › Recordings**. Absent means Off. |
 | `Recorder__Quality` | To record something other than Streamlink's `best`. |
 | `Twitch__EventSubTransport` | To try `Conduit` push: it uses the app credentials, keeps working without an admin signed in, and covers far more than five channels. The default `WebSocket` needs a signed-in admin. Setting it back to `WebSocket` deletes the conduit on the next start. |
 | `Hosting__ForwardedHeaders__…` | When the app runs behind an HTTPS reverse proxy. See the next section. |

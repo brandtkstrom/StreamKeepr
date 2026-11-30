@@ -79,6 +79,16 @@
                     <span class="sub num" data-details-time>@TimeRangeLabel</span>
                 </dd>
             </div>
+            @* Only while retention is on, and only for a complete recording (ADR-0017). *@
+            @if (Recording.ExpiresAt is { } expiresAt)
+            {
+                <div class="sk-fact" data-details-expiry>
+                    <dt>
+                        <MudBlazor.MudIcon Icon="@MudBlazor.Icons.Material.Rounded.HourglassBottom" aria-hidden="true" />Expires
+                    </dt>
+                    <dd><span class="num" data-details-expires>@Format.MonthDayTime(Clock.ToLocal(expiresAt))</span></dd>
+                </div>
+            }
             <div class="sk-fact">
                 <dt>
                     <MudBlazor.MudIcon Icon="@MudBlazor.Icons.Material.Rounded.Timer" aria-hidden="true" />@DurationLabel

@@ -20,6 +20,7 @@ using StreamKeepr.Infrastructure.Emotes;
 using StreamKeepr.Infrastructure.Http;
 using StreamKeepr.Infrastructure.Media;
 using StreamKeepr.Infrastructure.Records;
+using StreamKeepr.Infrastructure.Retention;
 using StreamKeepr.Infrastructure.Runtime;
 using StreamKeepr.Infrastructure.Storage;
 using StreamKeepr.Infrastructure.Telemetry;
@@ -188,6 +189,12 @@ try
 
     builder.Services.AddLinksOptions();
 
+    // Retention:Days only seeds the first start; the record store holds the period after that.
+    builder.Services.AddOptions<RetentionOptions>()
+           .BindConfiguration(RetentionOptions.SectionName)
+           .ValidateDataAnnotations()
+           .ValidateOnStart();
+
     builder.Services.AddOptions<ChatOptions>()
            .BindConfiguration(ChatOptions.SectionName)
            .ValidateDataAnnotations()
@@ -237,6 +244,8 @@ try
     builder.Services.AddSingleton<EmoteProviderSettingsStore>();
     builder.Services.AddSingleton<IEmoteProviderSettings>(
         services => services.GetRequiredService<EmoteProviderSettingsStore>());
+    builder.Services.AddSingleton<RetentionStore>();
+    builder.Services.AddSingleton<IRetention>(services => services.GetRequiredService<RetentionStore>());
     builder.Services.AddSingleton<EmoteCatalogService>();
     builder.Services.AddSingleton<BadgeCatalogService>();
     builder.Services.AddSingleton<IExportLeaseRegistry, ExportLeaseRegistry>();
@@ -329,6 +338,8 @@ try
     builder.Services.AddHostedService(services => services.GetRequiredService<ProgressStore>());
     // Seeds each emote provider's app setting once, then loads the stored flags.
     builder.Services.AddHostedService(services => services.GetRequiredService<EmoteProviderSettingsStore>());
+    // Seeds the retention period once, then loads it.
+    builder.Services.AddHostedService(services => services.GetRequiredService<RetentionStore>());
     // One FFmpeg export at a time, independent of any circuit.
     builder.Services.AddHostedService(services => services.GetRequiredService<ExportService>());
 
@@ -396,6 +407,7 @@ try
     builder.Services.AddScoped<ILibraryView>(services => services.GetRequiredService<LibraryView>());
     builder.Services.AddScoped<IChannelsView, ChannelsView>();
     builder.Services.AddScoped<IEmoteSettingsView, EmoteSettingsView>();
+    builder.Services.AddScoped<IRetentionSettingsView, RetentionSettingsView>();
     builder.Services.AddScoped<IConnectionStatusView, ConnectionStatusView>();
 
     builder.Services.AddRazorComponents()

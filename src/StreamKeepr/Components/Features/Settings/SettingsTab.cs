@@ -5,13 +5,14 @@ public enum SettingsTab
 {
     Channels,
     Chat,
+    Recordings,
     Account,
 }
 
 public static class SettingsTabs
 {
     /// <summary>
-    /// The tab a URL's fragment selects: <c>#chat</c>, <c>#account</c> and its older alias
+    /// The tab a URL's fragment selects: <c>#chat</c>, <c>#recordings</c>, <c>#account</c> and its older alias
     /// <c>#twitch</c>. Anything else, including no fragment, is Channels.
     /// </summary>
     public static SettingsTab FromUri(string uri)
@@ -20,6 +21,7 @@ public static class SettingsTabs
         return fragment.ToLowerInvariant() switch
         {
             "#chat" => SettingsTab.Chat,
+            "#recordings" => SettingsTab.Recordings,
             "#account" or "#twitch" => SettingsTab.Account,
             _ => SettingsTab.Channels,
         };
@@ -29,6 +31,7 @@ public static class SettingsTabs
     public static string Fragment(this SettingsTab tab) => tab switch
     {
         SettingsTab.Chat => "chat",
+        SettingsTab.Recordings => "recordings",
         SettingsTab.Account => "account",
         _ => "channels",
     };
