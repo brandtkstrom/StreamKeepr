@@ -651,6 +651,111 @@ public sealed class ChatLogStoreTests : IDisposable
         Assert.Contains(new ChatQueryGap(50, 60, 50), result.Gaps);
     }
 
+    [Theory]
+    [InlineData(4, 7, 10, 6)]
+    [InlineData(-2, 1, 4, 0)]
+    [InlineData(0, 3, 6, 2)]
+    public async Task Window_shifts_a_captured_gap_by_the_sync_offset_like_messages(
+        double offset, double gapFrom, double gapTo, double messageAt)
+    {
+        ChatReader reader = CreateWithCapturedGap();
+
+        ChatQueryResult result = await QueryAsync(reader, 0, 20, offset);
+
+        Assert.Equal(messageAt, Assert.Single(result.Messages).Mt);
+        Assert.Equal([new ChatQueryGap(gapFrom, gapTo, 3)], result.Gaps);
+    }
+
+    [Fact]
+    public async Task Window_clamps_a_shifted_gap_at_zero()
+    {
+        ChatReader reader = CreateWithCapturedGap();
+
+        ChatQueryResult result = await QueryAsync(reader, 0, 20, -4);
+
+        Assert.Equal([new ChatQueryGap(0, 2, 3)], result.Gaps);
+    }
+
+    [Fact]
+    public async Task Window_clips_a_shifted_gap_to_the_returned_window()
+    {
+        ChatReader reader = CreateWithCapturedGap();
+
+        ChatQueryResult result = await QueryAsync(reader, 0, 8, 4);
+
+        Assert.Equal([new ChatQueryGap(7, 8, 3)], result.Gaps);
+    }
+
+    [Theory]
+    [InlineData(4, 7, 10, 6)]
+    [InlineData(-2, 1, 4, 0)]
+    [InlineData(0, 3, 6, 2)]
+    public async Task Tail_shifts_a_captured_gap_by_the_sync_offset_like_messages(
+        double offset, double gapFrom, double gapTo, double messageAt)
+    {
+        ChatReader reader = CreateWithCapturedGap();
+
+        ChatQueryResult result = await reader.QueryTailAsync(
+            _summary, 20, 300, offset, CancellationToken.None);
+
+        Assert.Equal(messageAt, Assert.Single(result.Messages).Mt);
+        Assert.Equal([new ChatQueryGap(gapFrom, gapTo, 3)], result.Gaps);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Truncated_gap_shifts_its_start_and_ends_at_the_window_end(bool tail)
+    {
+        var options = new ChatOptions { MaxBytesPerSession = 1 };
+        (ChatLogStore store, ChatReader reader) = Create(options);
+        WritePlaylist(store.SessionDirectory(_summary));
+        store.OpenSession(_summary, ChatSources.Anonymous);
+        store.Append("chan", Message("a", 2, "first"));
+        store.Append("chan", Message("b", 13, "dropped by the cap"));
+        store.CloseSession(_summary.Id, finalize: true);
+
+        ChatQueryResult result = tail
+            ? await reader.QueryTailAsync(_summary, 20, 300, 4, CancellationToken.None)
+            : await QueryAsync(reader, 0, 20, 4);
+
+        ChatQueryGap gap = Assert.Single(result.Gaps);
+        Assert.Equal(6, gap.From);
+        Assert.Equal(20, gap.To);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Part_gap_shifts_by_the_sync_offset_and_stays_a_single_point(bool tail)
+    {
+        (ChatLogStore store, ChatReader reader) = Create(new ChatOptions());
+        string directory = store.SessionDirectory(_summary);
+        WritePlaylist(directory);
+        WritePlaylist(directory, part: 2, pdt: Pdt.AddSeconds(60 + 90));
+        store.OpenSession(_summary, ChatSources.Anonymous);
+        store.Append("chan", Message("a", 55, "before the outage"));
+        store.CloseSession(_summary.Id, finalize: true);
+        RecordingSummary summary = _summary with { DurationSeconds = 120, PartCount = 2 };
+
+        ChatQueryResult result = tail
+            ? await reader.QueryTailAsync(summary, 70, 300, 4, CancellationToken.None)
+            : await QueryAsync(reader, 50, 70, 4, summary);
+
+        Assert.Equal([new ChatQueryGap(64, 64, 90)], result.Gaps);
+    }
+
+    private ChatReader CreateWithCapturedGap()
+    {
+        (ChatLogStore store, ChatReader reader) = Create(new ChatOptions());
+        WritePlaylist(store.SessionDirectory(_summary));
+        store.OpenSession(_summary, ChatSources.Anonymous);
+        store.Append("chan", Message("a", 2, "first"));
+        store.Append("chan", new ChatSourceEvent.Dropped("chan", At(6), At(3), At(6), Count: 40));
+        store.CloseSession(_summary.Id, finalize: true);
+        return reader;
+    }
+
     [Fact]
     public async Task Window_reports_older_and_newer_chat_outside_it()
     {

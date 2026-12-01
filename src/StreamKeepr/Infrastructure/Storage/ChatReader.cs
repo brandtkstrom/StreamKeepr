@@ -124,7 +124,7 @@ public sealed class ChatReader(
         if (tail)
             from = messages.Count > 0 ? messages[0].Mt : to;
 
-        IReadOnlyList<ChatQueryGap> gaps = BuildGaps(events, timeline, from, to);
+        IReadOnlyList<ChatQueryGap> gaps = BuildGaps(events, timeline, from, to, offset);
         string resultState = summary.IsRecording ? ChatStates.Recording : ChatStates.Complete;
         return new ChatQueryResult(
             summary.Id,
@@ -284,6 +284,9 @@ public sealed class ChatReader(
         }
     }
 
+    /// <summary>Where a mapped media time shows once the sync offset applies; never before 0.</summary>
+    private static double ShownAt(double mapped, double offset) => Math.Max(0, mapped + offset);
+
     private static int CompareMessages(ChatQueryMessage left, ChatQueryMessage right)
     {
         int byTime = left.Mt.CompareTo(right.Mt);
@@ -296,7 +299,8 @@ public sealed class ChatReader(
         IReadOnlyList<ChatEventRow> events,
         ChatTimeline timeline,
         double from,
-        double to)
+        double to,
+        double offset)
     {
         var gaps = new List<ChatQueryGap>();
         foreach (ChatEventRow gap in events)
@@ -305,12 +309,12 @@ public sealed class ChatReader(
             {
                 ChatEventKinds.Gap or ChatEventKinds.Dropped when gap.FromAt is { } start &&
                                                                   gap.ToAt is { } end =>
-                    (timeline.MapGapEndToMedia(start), timeline.MapGapEndToMedia(end),
+                    (Shifted(timeline.MapGapEndToMedia(start)), Shifted(timeline.MapGapEndToMedia(end)),
                         (end - start) / 1000d),
 
                 // A truncated log is open-ended: nothing after the cap was captured.
                 ChatEventKinds.Truncated =>
-                    (timeline.MapGapEndToMedia(gap.FromAt ?? gap.At), to, double.NaN),
+                    (Shifted(timeline.MapGapEndToMedia(gap.FromAt ?? gap.At)), to, double.NaN),
 
                 _ => (null, null, 0),
             };
@@ -318,7 +322,10 @@ public sealed class ChatReader(
         }
 
         foreach ((double mediaAt, double seconds) in timeline.PartGaps())
-            AddGap(mediaAt, mediaAt, seconds);
+            AddGap(Shifted(mediaAt), Shifted(mediaAt), seconds);
+
+        // Gaps sit on the same shifted timeline as messages, so the two never drift apart.
+        double? Shifted(double? mapped) => mapped is { } value ? ShownAt(value, offset) : null;
 
         void AddGap(double? gapFrom, double? gapTo, double seconds)
         {
@@ -402,7 +409,7 @@ public sealed class ChatReader(
 
         /// <summary>Where the row shows on the media timeline after the offset; null outside every part.</summary>
         public double? Media(ChatMessageRow row) =>
-            timeline.MapToMedia(row.At) is { } mapped ? Math.Max(0, mapped + offset) : null;
+            timeline.MapToMedia(row.At) is { } mapped ? ShownAt(mapped, offset) : null;
 
         public ChatQueryMessage ToQueryMessage(ChatMessageRow row, double media) =>
             new(
