@@ -1,10 +1,11 @@
-// Chat replay pane. Blazor renders the skeleton once; this module owns the log, polling,
-// auto-scroll, the C shortcut, the header's Close control and Escape (with focus return), and
-// applies the viewer's chat sync offset, font size and weight, which .NET sends from
-// Settings › Chat. The player owns the <video> element.
+// Chat replay pane. Blazor renders the skeleton once; this module owns the log, auto-scroll, the C
+// shortcut, the header's Close control and Escape (with focus return), and applies the viewer's
+// chat sync offset, font size and weight, which .NET sends from Settings › Chat. Which chat window
+// is loaded and how it is fetched belongs to /js/chat-transport.js. The player owns the <video>.
 import { callDotNet } from "/js/circuit.js";
 import { setIcon } from "/js/island-icons.js";
 import { shortcutBlocked } from "/js/player-keys.js";
+import { createChatTransport, messageKey } from "/js/chat-transport.js";
 import { isLiveState } from "/js/recording-state.js";
 import { isEditable } from "/js/shortcuts.js";
 
@@ -27,25 +28,6 @@ const CHAT_STATES = Object.freeze({
   disconnected: { icon: "WifiOff", label: "Chat disconnected" },
 });
 
-const POLL_MS = 500;
-// After a failed fetch, wait before the next attempt; the wait doubles up to the cap.
-const RETRY_MIN_MS = 1000;
-const RETRY_MAX_MS = 30_000;
-const WINDOW_AFTER_SEC = 120;
-// Each continuation re-reads this much before what is loaded; ids dedupe the overlap.
-const OVERLAP_SEC = 5;
-// A complete recording fetches its next window when the playhead gets this close to its end.
-const LOOKAHEAD_SEC = 30;
-// Scrollback kept and rendered. Older rows drop off the top so a 12-hour live session does not
-// grow the DOM forever. Not the fetch limit; the server's limits arrive in the load payload.
-const MAX_ROWS = 1000;
-// A fresh tail starts at the playhead, so after it loads the pane fetches older chat in chunks
-// until the log overflows, the chat starts, or it has reached this far back from the tail's
-// oldest row.
-const BACKFILL_CHUNK_SEC = 120;
-const BACKFILL_MAX_SEC = 1800;
-// A playhead move larger than this between events is a seek, not playback.
-const SEEK_SEC = 2;
 // The glide to the newest row is a critically damped spring on the distance left. Rows that
 // arrive mid-glide add distance without resetting its speed, so busy chat flows on instead of
 // stopping and starting with every batch, as a restarted native smooth scroll does. Higher
@@ -101,8 +83,6 @@ function escapeOwned(event, doc) {
   return doc.querySelector(ESCAPE_OWNERS) !== null || doc.querySelector(LIBRARY_OPEN) !== null;
 }
 
-const clamp = (value, min, max) => Math.min(Math.max(value, min), max);
-
 function validColor(value) {
   return typeof value === "string" && /^#[0-9a-f]{6}$/i.test(value) ? value : null;
 }
@@ -137,13 +117,6 @@ export function readableNameColor(value, ground) {
   if (!color || !ground) return color;
   const [light, dark] = [luminance(hexChannels(color)), luminance(ground)].sort((a, b) => b - a);
   return (light + 0.05) / (dark + 0.05) >= 4.5 ? color : null;
-}
-
-function apiUrl(recordingId) {
-  return new URL(
-    `/api/recordings/${encodeURIComponent(recordingId)}/chat`,
-    window.location.origin,
-  );
 }
 
 function emotesUrl(recordingId) {
@@ -376,32 +349,9 @@ export function createChatPane(root, {
   // The phone Chat tab owns the disclosure: no toggle or C may close it (#175).
   let fixedOpen = false;
   let disposed = false;
-  let currentTime = 0;
-  let paused = true;
   // The playhead's paused flag from the previous event, so only a pause -> play transition
   // reattaches the log; a rate change or seek while already playing must not.
   let wasPaused = true;
-  let loaded = false;
-  // Media time through which every message has been fetched. Continuations start here.
-  let loadedTo = 0;
-  // loadedTo is the last row of a window the limit cut short; continue from it exactly, since
-  // re-reading an overlap could refill the limit with rows already loaded in a busy chat.
-  let loadedToIsRow = false;
-  // A complete recording's window reached the end of its chat; nothing more to fetch.
-  let endReached = false;
-  // The loaded range last requested, raised as old rows are dropped. A playhead before
-  // windowFrom, or past windowTo while the first load is in flight, needs a fresh fetch.
-  let windowFrom = 0;
-  let windowTo = 0;
-  // The playhead the in-flight fresh fetch was for; a larger move while it loads is a seek.
-  let requestedPlayhead = 0;
-  let loading = false;
-  let retryAt = 0;
-  let retryDelay = RETRY_MIN_MS;
-  let controller = null;
-  let messages = new Map();
-  let gaps = [];
-  let syncOffset = 0;
   // The viewer's "Show badges" preference. The root attribute drives the pane rule that hides
   // images and chips, so a change costs no rebuild and keeps the viewer's place.
   let showBadges = root?.dataset.badges !== "false";
@@ -429,9 +379,6 @@ export function createChatPane(root, {
   let glideVelocity = 0;
   // Sub-pixel progress a display that rounds scrollTop to whole pixels would drop.
   let glideCarry = 0;
-  let pollTimer = 0;
-  // The backfill in progress, if any. It has its own request so polls never abort it.
-  let backfill = null;
   let emoteCatalog = new Map();
   // Codes whose image failed stay text for this recording, even when the log rebuilds.
   let failedEmotes = new Set();
@@ -451,6 +398,16 @@ export function createChatPane(root, {
   let badgeVersion = 0;
   // The pane's background, read once per render for the name-contrast check.
   let ground = null;
+
+  // The transport owns which chat window is loaded and how it is fetched; the pane draws what it
+  // publishes and is the only DOM owner. Catalogs, typography and preferences stay here.
+  const transport = createChatTransport({
+    fetch: fetchImpl,
+    origin: window.location.origin,
+    isHidden: () => document.hidden,
+    logFull,
+    onChange: onTransportChange,
+  });
 
   function status(state) {
     const node = el["chat-state"];
@@ -484,12 +441,10 @@ export function createChatPane(root, {
     root.dataset.open = open ? "true" : "false";
     if (el["chat-body"]) el["chat-body"].inert = !open;
     announce();
+    transport.setOpen(open);
     if (open) {
-      startPolling();
       maybeFetchEmotes();
       maybeFetchBadges();
-    } else {
-      stopPolling();
     }
   }
 
@@ -592,45 +547,6 @@ export function createChatPane(root, {
     }
   }
 
-  /**
-   * Fetches the newest tail at the playhead. Single-flight and backed off after a failure,
-   * unless `replace` is set: a seek or sync change supersedes the request in flight.
-   */
-  function loadCurrentTail({ replace = false } = {}) {
-    if (!open || !view) return;
-    if (!replace && (loading || Date.now() < retryAt)) return;
-    void fetchChat(currentTime, currentTime, { fresh: true, tail: true });
-  }
-
-  /**
-   * Keeps the chat current as the playhead moves. A live pane polls the newest tail at the
-   * playhead; a complete recording reads ahead with the window query, starting from what is
-   * already loaded. A playhead that has run too far past the loaded chat starts a fresh tail
-   * instead, so a request never exceeds the endpoint's window cap.
-   */
-  function continueChat() {
-    if (!open || !view || !loaded || loading || Date.now() < retryAt) return;
-    if (currentTime > loadedTo + WINDOW_AFTER_SEC) {
-      resetWindow();
-      loadCurrentTail({ replace: true });
-      return;
-    }
-    if (liveState()) {
-      // A live poll fills the newest tail at the playhead; the tail is authoritative for it.
-      void fetchChat(currentTime, currentTime, { tail: true });
-      return;
-    }
-    // A complete recording keeps reading ahead with the window query: the tail wants the newest
-    // rows, but forward filling must start at what is already loaded, not at its newest row.
-    void fetchChat(Math.max(0, loadedToIsRow ? loadedTo : loadedTo - OVERLAP_SEC),
-      Math.max(loadedTo, currentTime) + WINDOW_AFTER_SEC);
-  }
-
-  function resume() {
-    if (loaded) continueChat();
-    else loadCurrentTail();
-  }
-
   function toggleAndPersist() {
     if (fixedOpen) return;
     setOpen(!open, { returnFocus: true });
@@ -686,26 +602,56 @@ export function createChatPane(root, {
     applyOpen();
     // A closed pane misses the resume path; opening it lands on the current chat.
     jumpToCurrent();
-    resume();
+    transport.resume();
   }
 
-  function resetWindow() {
-    stopBackfill();
-    messages = new Map();
-    gaps = [];
-    loaded = false;
-    loadedTo = 0;
-    loadedToIsRow = false;
-    endReached = false;
-    windowFrom = 0;
-    windowTo = 0;
-    requestedPlayhead = 0;
+  /** The transport dropped its window: the log starts over, following the playhead. */
+  function resetLog() {
     lastRenderKey = "";
     freshLog = true;
     following = true;
     newCount = 0;
     stopScrollbarReveal();
     updateFollowingUi();
+  }
+
+  /** Draws what the transport publishes. */
+  function onTransportChange(change) {
+    switch (change.type) {
+      case "reset":
+        resetLog();
+        break;
+      case "loading":
+        if (change.loading) el["chat-log"]?.setAttribute("aria-busy", "true");
+        else el["chat-log"]?.removeAttribute("aria-busy");
+        break;
+      case "synced": {
+        notice(change.notice);
+        const current = transport.snapshot();
+        view.state = current.state;
+        view.hasChat = current.hasChat;
+        if (!following && change.added > 0) {
+          newCount += change.added;
+          updateFollowingUi();
+        }
+        updateStatus();
+        render();
+        break;
+      }
+      case "backfilled":
+        render();
+        break;
+      case "advanced":
+        // A forward seek within the kept window lands on the seeked chat instead of leaving the
+        // viewer in older scrollback.
+        render({ instant: change.seek });
+        if (change.seek) jumpToCurrent();
+        break;
+      case "failed":
+        status("disconnected");
+        notice(change.notice);
+        break;
+    }
   }
 
   async function load(next) {
@@ -724,8 +670,8 @@ export function createChatPane(root, {
     // Keep a true value when a stale summary payload says false, and keep status in step.
     if (!changed && hadChat) view = { ...next, hasChat: true };
     open = fixedOpen || Boolean(next.open);
+    transport.load(view);
     if (changed) {
-      resetWindow();
       wasPaused = true;
       emoteController?.abort();
       emoteController = null;
@@ -739,7 +685,6 @@ export function createChatPane(root, {
       failedBadges = new Set();
       badgeAttempted = false;
       badgeVersion++;
-      syncOffset = validOffset(next.syncOffsetSec);
       status(next.hasChat ? "loading" : "empty");
       notice("");
     }
@@ -748,213 +693,17 @@ export function createChatPane(root, {
     updateFollowingUi();
     // The same recording reloaded with another offset: apply it like a Settings change.
     if (!changed) setSyncOffset(next.syncOffsetSec);
-    if (view.state === "complete" || view.state === "unavailable") stopPolling();
-    if (open && (changed || !loaded)) loadCurrentTail();
+    transport.settle();
   }
 
-  function startPolling() {
-    if (pollTimer || !view || view.state === "complete" || view.state === "unavailable") return;
-    pollTimer = window.setInterval(() => {
-      if (!open || disposed || paused || document.hidden) return;
-      if (!view || view.state === "complete" || view.state === "unavailable") return;
-      continueChat();
-    }, POLL_MS);
-  }
-
-  function stopPolling() {
-    if (!pollTimer) return;
-    window.clearInterval(pollTimer);
-    pollTimer = 0;
-  }
-
-  async function fetchChat(fromSec, toSec, { fresh = false, tail = false } = {}) {
-    if (disposed || !view || !open || typeof fetchImpl !== "function") return;
-    const from = Math.max(0, Number(fromSec) || 0);
-    const requestedTo = Number(toSec);
-    const fallbackTo = from + WINDOW_AFTER_SEC;
-    // A tail is exactly at its requested point; only a window needs a minimum width.
-    const to = tail
-      ? (Number.isFinite(requestedTo) ? Math.max(0, requestedTo) : fallbackTo)
-      : Math.max(from + 1, Number.isFinite(requestedTo) ? requestedTo : fallbackTo);
-    const playheadAtRequest = currentTime;
-    controller?.abort();
-    controller = new AbortController();
-    if (fresh) {
-      windowFrom = from;
-      // A fresh tail only covers the playhead, but ticks keep arriving while it is in flight;
-      // keep the old window's forward tolerance so an ordinary tick does not abort it.
-      windowTo = to + WINDOW_AFTER_SEC;
-      requestedPlayhead = playheadAtRequest;
-    }
-    const request = controller;
-    loading = true;
-    el["chat-log"]?.setAttribute("aria-busy", "true");
-
-    try {
-      const data = await requestChat(from, to, request.signal, tail);
-      if (disposed || request.signal.aborted) return;
-
-      notice("");
-      view.state = data.state;
-      view.hasChat = Boolean(data.hasChat);
-      retryAt = 0;
-      retryDelay = RETRY_MIN_MS;
-
-      const received = data.messages || [];
-      const added = mergeChat(received, data.gaps);
-
-      // A `starting` or `unavailable` timeline returns no messages, so it proves nothing loaded.
-      const readable = data.state !== "starting" && data.state !== "unavailable";
-      if (tail && readable) reconcileTail(received, data);
-      if (readable) {
-        // A tail response is the newest rows up to toSec, so toSec is the end of what is known.
-        // A window can be cut by the limit, and then its last row is the end instead.
-        const truncated = !tail && received.length >= view.limit;
-        const lastRow = truncated ? Number(received.at(-1).mt) : NaN;
-        let end = truncated ? lastRow : Number(data.toSec);
-        // While live, messages ahead of the playhead may still be written; poll for them again.
-        if (liveState()) end = Math.min(end, playheadAtRequest);
-        if (Number.isFinite(end) && end >= loadedTo) {
-          loadedTo = end;
-          loadedToIsRow = end === lastRow;
-        }
-        // The server clamps toSec to the recording's duration, so a short window is the end.
-        endReached = !liveState() && !truncated && Number(data.toSec) < to - 0.001;
-        if (tail) {
-          const fromRow = Number(data.fromSec);
-          if (Number.isFinite(fromRow)) {
-            // The tail's oldest row can be after the playhead (an empty tail at the start), but
-            // that must not look like a backward seek on every tick before the first message.
-            const anchor = Math.min(fromRow, playheadAtRequest);
-            windowFrom = fresh ? anchor : Math.min(windowFrom, anchor);
-          }
-        }
-      }
-
-      loaded = true;
-      if (!following && added > 0) {
-        newCount += added;
-        updateFollowingUi();
-      }
-      updateStatus();
-      render();
-      if (fresh && readable && data.hasMoreBefore) {
-        const start = Number(data.fromSec);
-        if (Number.isFinite(start) && start > 0) void backfillBefore(start);
-      }
-    } catch (error) {
-      if (error?.name !== "AbortError" && !request.signal.aborted) {
-        retryAt = Date.now() + retryDelay;
-        retryDelay = Math.min(retryDelay * 2, RETRY_MAX_MS);
-        status("disconnected");
-        notice("Chat could not be loaded.");
-        console.debug("Stream Keepr: chat fetch failed; retrying later.", error);
-      }
-    } finally {
-      if (controller === request) {
-        loading = false;
-        controller = null;
-        el["chat-log"]?.removeAttribute("aria-busy");
-      }
-    }
-  }
-
-  async function requestChat(from, to, signal, tail = false) {
-    const url = apiUrl(view.recordingId);
-    if (tail) {
-      url.searchParams.set("tail", "true");
-      url.searchParams.set("toSec", to.toFixed(3));
-    } else {
-      url.searchParams.set("fromSec", from.toFixed(3));
-      url.searchParams.set("toSec", to.toFixed(3));
-    }
-    url.searchParams.set("limit", String(view.limit));
-    url.searchParams.set("syncOffsetSec", syncOffset.toFixed(3));
-    const response = await fetchImpl(url, { signal });
-    if (!response.ok) throw new Error(`chat ${response.status}`);
-    return response.json();
-  }
-
-  /** Adds messages and gaps to the log's data; returns how many messages are new. */
-  function mergeChat(received, newGaps) {
-    let added = 0;
-    for (const message of received) {
-      const key = messageKey(message);
-      if (!messages.has(key)) added++;
-      messages.set(key, message);
-    }
-    for (const gap of newGaps || []) {
-      if (!gaps.some((item) => item.from === gap.from && item.to === gap.to)) gaps.push(gap);
-    }
-    gaps.sort((a, b) => a.from - b.from);
-    return added;
-  }
-
-  /**
-   * A tail response is authoritative for the rows in its returned range: a message the server
-   * omits there was deleted, cleared or redacted. Older scrollback outside the range stays.
-   */
-  function reconcileTail(received, data) {
-    const from = Number(data.fromSec);
-    const to = Number(data.toSec);
-    if (!Number.isFinite(from) || !Number.isFinite(to)) return;
-    const kept = new Set(received.map(messageKey));
-    for (const [key, existing] of messages) {
-      const mt = Number(existing.mt);
-      if (mt >= from && mt <= to && !kept.has(key)) messages.delete(key);
-    }
-  }
-
+  /** Whether the log has filled its box, which ends a backfill. */
   function logFull() {
     const log = el["chat-log"];
     return Boolean(log) && log.scrollHeight > log.clientHeight;
   }
 
-  /**
-   * Fills the log with chat from before a fresh tail, newest chunk first. Stops once the log
-   * overflows, the chat or recording starts, it reaches BACKFILL_MAX_SEC back from the start,
-   * or a chunk hits the limit: the limit keeps a chunk's earliest rows, so a busy chunk would
-   * leave a hole, and a busy chat already fills the log. A failure just ends the backfill.
-   */
-  async function backfillBefore(start) {
-    stopBackfill();
-    const job = { controller: new AbortController() };
-    backfill = job;
-    let to = start;
-    try {
-      while (to > 0 && start - to < BACKFILL_MAX_SEC && !logFull()) {
-        if (disposed || !open || !view) return;
-        const from = Math.max(0, to - BACKFILL_CHUNK_SEC);
-        const data = await requestChat(from, to, job.controller.signal);
-        if (backfill !== job) return;
-        const received = data.messages || [];
-        if (received.length >= view.limit) return;
-        mergeChat(received, data.gaps);
-        windowFrom = Math.min(windowFrom, from);
-        render();
-        if (!data.hasMoreBefore) return;
-        to = from;
-      }
-    } catch (error) {
-      if (error?.name !== "AbortError") {
-        console.debug("Stream Keepr: chat backfill stopped after a failed fetch.", error);
-      }
-    } finally {
-      if (backfill === job) backfill = null;
-    }
-  }
-
-  function stopBackfill() {
-    backfill?.controller.abort();
-    backfill = null;
-  }
-
   function liveState() {
     return isLiveState(view?.state);
-  }
-
-  function messageKey(message) {
-    return message.id || `${message.at}-${message.login}-${message.text}`;
   }
 
   function updateStatus() {
@@ -1126,7 +875,7 @@ export function createChatPane(root, {
     newCount = 0;
     stopScrollbarReveal();
     updateFollowingUi();
-    // Up to MAX_ROWS of scrollback may lie between; an animation would sweep through it all.
+    // Up to the transport's kept scrollback may lie between; an animation would sweep through it all.
     scrollToEnd("instant");
   }
 
@@ -1134,20 +883,9 @@ export function createChatPane(root, {
   function render({ instant = false } = {}) {
     const log = el["chat-log"];
     if (!log) return;
-    let visible = [...messages.values()]
-      .filter((message) => Number(message.mt) <= currentTime + 0.5)
-      .sort((a, b) => a.mt - b.mt || String(a.id).localeCompare(String(b.id)));
-    if (visible.length > MAX_ROWS) {
-      // Drop the oldest scrollback. A seek back before what is kept fetches a fresh tail.
-      for (const message of visible.slice(0, visible.length - MAX_ROWS)) {
-        messages.delete(messageKey(message));
-      }
-      visible = visible.slice(-MAX_ROWS);
-      windowFrom = Math.max(windowFrom, Number(visible[0].mt));
-    }
-    // A gap shows once the playhead reaches it, as a message does. One shown early would sit
+    // Gaps show once the playhead reaches them, as messages do. One shown early would sit
     // below the newest row, and every new row would then go in above it instead of at the end.
-    const reached = gaps.filter((gap) => Number(gap.from) <= currentTime + 0.5);
+    const { messages: visible, gaps: reached } = transport.snapshot();
     // The payload, not just the id: a surviving message can lose its quoted reply under the
     // same id, and that change must reach the log. Each payload is serialized once and its
     // string keys both the change check and the row the item draws.
@@ -1452,52 +1190,13 @@ export function createChatPane(root, {
   function onPlayhead(event) {
     const detail = event.detail || {};
     if (!view || detail.recordingId !== view.recordingId) return;
-    const previous = currentTime;
-    currentTime = Number.isFinite(detail.time) ? detail.time : 0;
     const nowPaused = Boolean(detail.paused);
     const resumed = wasPaused && !nowPaused;
     wasPaused = nowPaused;
-    paused = nowPaused;
     // Starting playback always returns the chat to the playhead, even when the viewer left it
     // in older scrollback during the pause.
     if (resumed) jumpToCurrent();
-
-    if (!loaded) {
-      const moved = Math.abs(currentTime - requestedPlayhead) > SEEK_SEC;
-      if (moved || currentTime < windowFrom || currentTime > windowTo) {
-        // A seek away from the tail being loaded.
-        resetWindow();
-        loadCurrentTail({ replace: true });
-      } else {
-        loadCurrentTail();
-      }
-      return;
-    }
-
-    // Playing on keeps the scrollback; a seek before it, back, or far ahead starts over.
-    // Polls never move windowFrom past the playhead, so they cannot trigger this.
-    const backward = currentTime < previous - SEEK_SEC;
-    const forwardSeek = currentTime > previous + SEEK_SEC;
-    const farForward = currentTime > previous + WINDOW_AFTER_SEC;
-    if (backward || farForward || currentTime < windowFrom) {
-      resetWindow();
-      loadCurrentTail({ replace: true });
-      return;
-    }
-
-    // A forward seek within the kept window lands on the seeked chat instead of leaving the
-    // viewer in older scrollback; resetWindow already handles the cases above.
-    render({ instant: forwardSeek });
-    if (forwardSeek) jumpToCurrent();
-    // A live pane polls on a timer; a complete one reads ahead as the playhead nears the end.
-    if (!liveState() && !endReached && currentTime + LOOKAHEAD_SEC > loadedTo) continueChat();
-  }
-
-  /** An offset within the endpoint's limit; anything else is 0. */
-  function validOffset(value) {
-    const number = Number(value);
-    const max = view?.maxSyncOffsetSec ?? 0;
-    return Number.isFinite(number) ? clamp(number, -max, max) : 0;
+    transport.playhead({ time: detail.time, paused: nowPaused });
   }
 
   /**
@@ -1552,12 +1251,7 @@ export function createChatPane(root, {
    */
   function setSyncOffset(value) {
     if (disposed || !view) return;
-    const next = validOffset(value);
-    if (next === syncOffset) return;
-    syncOffset = next;
-    resetWindow();
-    // A closed pane fetches nothing now; opening it loads a fresh tail with this offset.
-    loadCurrentTail({ replace: true });
+    transport.setSyncOffset(value);
   }
 
   on(el["chat-log"], "scroll", onScroll, { passive: true });
@@ -1585,7 +1279,7 @@ export function createChatPane(root, {
     toggleAndPersist();
   });
   on(document, "visibilitychange", () => {
-    if (!document.hidden && open && !paused) resume();
+    if (!document.hidden) transport.wake();
   });
 
   applyBadges();
@@ -1602,11 +1296,9 @@ export function createChatPane(root, {
     dispose() {
       if (disposed) return;
       disposed = true;
-      controller?.abort();
+      transport.dispose();
       emoteController?.abort();
       badgeController?.abort();
-      stopBackfill();
-      stopPolling();
       stopGlide();
       // The log is left as it is; only the pending idle timer is cancelled, so a disposed pane
       // never writes to it again.
