@@ -150,6 +150,36 @@ public sealed class CatalogCacheTests
     }
 
     [Fact]
+    public async Task A_refresh_in_flight_on_a_stale_slot_is_not_evicted()
+    {
+        CatalogCache<string> cache = Create(capacity: 1);
+        await Get(cache, "k", new FetchCounter("old"));
+        _clock.Advance(Ttl);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        int calls = 0;
+        Task<CatalogScope<string>?> refresh = cache.GetAsync(
+            "k",
+            _ =>
+            {
+                Interlocked.Increment(ref calls);
+                return Gated(release.Task, ["new"]);
+            },
+            Budget(),
+            Budget(),
+            Record);
+
+        // The cache is full and its only slot is refreshing, so another key must not displace it.
+        await Get(cache, "other", new FetchCounter("x"));
+        Task<CatalogScope<string>?> joiner = cache.GetAsync(
+            "k", _ => Task.FromResult<IReadOnlyList<string>>(["dup"]), Budget(), Budget(), Record);
+        release.SetResult();
+        CatalogScope<string>?[] results = await Task.WhenAll(refresh, joiner);
+
+        Assert.Equal(1, calls);
+        Assert.Equal(["new"], results[1]!.Entries);
+    }
+
+    [Fact]
     public async Task A_key_whose_refresh_failed_does_not_keep_a_slot_forever()
     {
         CatalogCache<string> cache = Create(capacity: 1);

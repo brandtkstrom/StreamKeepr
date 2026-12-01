@@ -98,15 +98,16 @@ internal sealed class CatalogCache<T>(TimeProvider clock, TimeSpan ttl, int capa
                 return existing;
 
             // Trim one below the capacity so the slot about to be added still leaves at most
-            // `capacity` keys. A slot is protected while it holds a refresh in flight or a
-            // value; an empty slot whose refresh failed is released and may be evicted.
+            // `capacity` keys. A slot is protected only while its refresh is in flight (the gate
+            // is held), whether or not it already holds a stale value; an idle slot, including
+            // an empty one whose refresh failed, may be evicted.
             BoundedSlotCache.Trim(
                 _slots,
                 capacity == Unbounded ? Unbounded : capacity - 1,
                 clock.GetUtcNow(),
                 ttl,
                 static scope => scope.FetchedAt,
-                static slot => slot.Value is not null || slot.Gate.CurrentCount > 0);
+                static slot => slot.Gate.CurrentCount > 0);
 
             return _slots.Count < capacity
                 ? _slots.GetOrAdd(key, static _ => new SingleFlightSlot<CatalogScope<T>>())
