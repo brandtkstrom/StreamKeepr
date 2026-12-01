@@ -60,14 +60,6 @@ const message = {
   action: false,
 };
 
-function storage() {
-  const data = new Map();
-  return {
-    getItem: (key) => data.get(key) ?? null,
-    setItem: (key, value) => data.set(key, value),
-  };
-}
-
 function fakeFetch(payload = message) {
   return vi.fn(async (url) => ({
     ok: true,
@@ -205,7 +197,7 @@ describe("chat replay pane", () => {
     document.body.innerHTML = MARKUP;
     const root = document.querySelector("[data-sk-chat]");
     const fetch = fakeFetch();
-    const pane = createChatPane(root, { fetch, storage: storage() });
+    const pane = createChatPane(root, { fetch });
 
     await pane.load({ ...VIEW });
     document.dispatchEvent(new CustomEvent("sk:playhead", {
@@ -229,7 +221,6 @@ describe("chat replay pane", () => {
     const invokeMethodAsync = vi.fn().mockResolvedValue(undefined);
     const pane = createChatPane(root, {
       fetch: fakeFetch(),
-      storage: storage(),
       dotNet: { invokeMethodAsync },
     });
     pane.setOpen(true);
@@ -249,7 +240,7 @@ describe("chat replay pane", () => {
     const listen = (event) => announced.push(event.detail);
     document.addEventListener("sk:chat", listen);
 
-    const pane = createChatPane(root, { fetch: fakeFetch(), storage: storage() });
+    const pane = createChatPane(root, { fetch: fakeFetch() });
     pane.setOpen(true);
     document.dispatchEvent(new CustomEvent("sk:chat-toggle"));
     pane.dispose();
@@ -269,7 +260,6 @@ describe("chat replay pane", () => {
     const invokeMethodAsync = vi.fn().mockResolvedValue(undefined);
     const pane = createChatPane(root, {
       fetch: fakeFetch(),
-      storage: storage(),
       dotNet: { invokeMethodAsync },
     });
 
@@ -286,7 +276,6 @@ describe("chat replay pane", () => {
     const invokeMethodAsync = vi.fn().mockResolvedValue(undefined);
     const pane = createChatPane(root, {
       fetch: fakeFetch(),
-      storage: storage(),
       dotNet: { invokeMethodAsync },
     });
     await pane.load({ ...VIEW, open: false, fixedOpen: true });
@@ -310,7 +299,6 @@ describe("chat replay pane", () => {
       const invokeMethodAsync = vi.fn().mockResolvedValue(undefined);
       const pane = createChatPane(root, {
         fetch: fakeFetch(),
-        storage: storage(),
         dotNet: { invokeMethodAsync },
       });
       pane.setOpen(true);
@@ -473,7 +461,6 @@ describe("chat replay pane", () => {
       const invokeMethodAsync = vi.fn().mockResolvedValue(undefined);
       const pane = createChatPane(root, {
         fetch: fakeFetch(),
-        storage: storage(),
         dotNet: { invokeMethodAsync },
       });
       await pane.load({ ...VIEW, open: false, fixedOpen: true });
@@ -494,7 +481,7 @@ describe("chat replay pane", () => {
       { ...message, id: "own", mt: 2, login: "Mock_Nova", display: "Mock_Nova", color: "#123456" },
       { ...message, id: "viewer", mt: 3 },
     ]);
-    const pane = createChatPane(root, { fetch, storage: storage() });
+    const pane = createChatPane(root, { fetch });
 
     await pane.load({ ...VIEW, channelLogin: "mock_nova", channelColor: 5 });
     playhead(10);
@@ -517,7 +504,7 @@ describe("chat replay pane", () => {
       { ...message, id: "bright", mt: 2, color: "#00FF00" },
       { ...message, id: "dark", mt: 3, color: "#9146FF" },
     ]);
-    const pane = createChatPane(root, { fetch, storage: storage() });
+    const pane = createChatPane(root, { fetch });
 
     await pane.load({ ...VIEW });
     playhead(10);
@@ -532,11 +519,11 @@ describe("chat replay pane", () => {
 
   describe("chat sync", () => {
     /** A loaded pane with the playhead at 10 s and its first tail fetched. */
-    async function syncPane(view = VIEW, store = storage()) {
+    async function syncPane(view = VIEW) {
       document.body.innerHTML = MARKUP;
       const root = document.querySelector("[data-sk-chat]");
       const fetch = fakeFetch();
-      const pane = createChatPane(root, { fetch, storage: store });
+      const pane = createChatPane(root, { fetch });
       await pane.load({ ...view });
       playhead(10);
       await flush();
@@ -545,10 +532,11 @@ describe("chat replay pane", () => {
     }
 
     it("sends the viewer's offset from Settings with every fetch", async () => {
-      const store = storage();
       // A per-recording offset an earlier version saved no longer applies.
-      store.setItem("sk-chat", JSON.stringify({ v: 1, offsets: { r1: 9 } }));
-      const { pane, offsets } = await syncPane({ ...VIEW, syncOffsetSec: -4 }, store);
+      const saved = new Map([["sk-chat", JSON.stringify({ v: 1, offsets: { r1: 9 } })]]);
+      vi.stubGlobal("localStorage", { getItem: (key) => saved.get(key) ?? null, setItem: () => {} });
+      const { pane, offsets } = await syncPane({ ...VIEW, syncOffsetSec: -4 });
+      vi.unstubAllGlobals();
 
       expect(offsets().length).toBeGreaterThan(0);
       expect(new Set(offsets())).toEqual(new Set(["-4.000"]));
@@ -587,7 +575,7 @@ describe("chat replay pane", () => {
     document.body.innerHTML = MARKUP;
     const root = document.querySelector("[data-sk-chat]");
     const fetch = vi.fn(() => new Promise(() => {}));
-    const pane = createChatPane(root, { fetch, storage: storage() });
+    const pane = createChatPane(root, { fetch });
 
     await pane.load({ ...VIEW });
     for (let i = 0; i < 6; i++) playhead(0.25 + i * 0.25);
@@ -606,7 +594,7 @@ describe("chat replay pane", () => {
     const fetch = vi.fn((url, { signal }) => new Promise((resolve) => {
       pending.push({ url, signal, resolve });
     }));
-    const pane = createChatPane(root, { fetch, storage: storage() });
+    const pane = createChatPane(root, { fetch });
 
     await pane.load({ ...VIEW });
     playhead(100);
@@ -625,7 +613,7 @@ describe("chat replay pane", () => {
     document.body.innerHTML = MARKUP;
     const root = document.querySelector("[data-sk-chat]");
     const fetch = vi.fn(async () => ({ ok: false, status: 503, json: async () => ({}) }));
-    const pane = createChatPane(root, { fetch, storage: storage() });
+    const pane = createChatPane(root, { fetch });
 
     await pane.load({ ...VIEW });
     await vi.advanceTimersByTimeAsync(0);
@@ -668,7 +656,7 @@ describe("chat replay pane", () => {
         }),
       };
     });
-    const pane = createChatPane(root, { fetch, storage: storage() });
+    const pane = createChatPane(root, { fetch });
 
     await pane.load({ ...VIEW });
     await vi.advanceTimersByTimeAsync(0);
@@ -713,7 +701,7 @@ describe("chat replay pane", () => {
         }),
       };
     });
-    const pane = createChatPane(root, { fetch, storage: storage() });
+    const pane = createChatPane(root, { fetch });
 
     await pane.load({ ...VIEW, state: "recording" });
     await vi.advanceTimersByTimeAsync(0);
@@ -732,7 +720,7 @@ describe("chat replay pane", () => {
   it("toggles with C even while focus is inside the pane and returns focus on close", async () => {
     document.body.innerHTML = MARKUP;
     const root = document.querySelector("[data-sk-chat]");
-    const pane = createChatPane(root, { fetch: fakeFetch(), storage: storage() });
+    const pane = createChatPane(root, { fetch: fakeFetch() });
     pane.setOpen(true);
 
     const log = document.querySelector("[data-sk='chat-log']");
@@ -757,7 +745,7 @@ describe("chat replay pane", () => {
     const fetch = vi.fn((url, { signal }) => new Promise((resolve) => {
       pending.push({ url, signal, resolve });
     }));
-    const pane = createChatPane(root, { fetch, storage: storage() });
+    const pane = createChatPane(root, { fetch });
 
     await pane.load({ ...VIEW });
     playhead(1800);
@@ -776,7 +764,7 @@ describe("chat replay pane", () => {
   it("keeps a captured live chat visible when a stale summary payload arrives", async () => {
     document.body.innerHTML = MARKUP;
     const root = document.querySelector("[data-sk-chat]");
-    const pane = createChatPane(root, { storage: storage() });
+    const pane = createChatPane(root);
 
     await pane.load({ ...VIEW, open: false, state: "recording", hasChat: true });
 
@@ -791,7 +779,7 @@ describe("chat replay pane", () => {
   it("does not call a live timeline gap 'waiting for chat' once chat exists", async () => {
     document.body.innerHTML = MARKUP;
     const root = document.querySelector("[data-sk-chat]");
-    const pane = createChatPane(root, { storage: storage() });
+    const pane = createChatPane(root);
 
     await pane.load({ ...VIEW, open: false, state: "starting", hasChat: true });
     expect(chatState()).toEqual({
@@ -804,7 +792,7 @@ describe("chat replay pane", () => {
   it("spins the Sync glyph while reconnecting, then returns to Wifi on recording", async () => {
     document.body.innerHTML = MARKUP;
     const root = document.querySelector("[data-sk-chat]");
-    const pane = createChatPane(root, { storage: storage() });
+    const pane = createChatPane(root);
 
     await pane.load({ ...VIEW, open: false, state: "reconnecting", hasChat: true });
     expect(chatState()).toEqual({
@@ -822,7 +810,7 @@ describe("chat replay pane", () => {
   it("keeps waiting for chat while reconnecting with no chat captured", async () => {
     document.body.innerHTML = MARKUP;
     const root = document.querySelector("[data-sk-chat]");
-    const pane = createChatPane(root, { storage: storage() });
+    const pane = createChatPane(root);
 
     await pane.load({ ...VIEW, open: false, state: "reconnecting", hasChat: false });
     expect(chatState()).toEqual({
@@ -839,7 +827,7 @@ describe("chat replay pane", () => {
   ])("maps a %s payload with no chat to its icon and label", async (state, expectedState, icon, label) => {
     document.body.innerHTML = MARKUP;
     const root = document.querySelector("[data-sk-chat]");
-    const pane = createChatPane(root, { storage: storage() });
+    const pane = createChatPane(root);
 
     await pane.load({ ...VIEW, open: false, state, hasChat: false });
     expect(chatState()).toEqual({
@@ -865,7 +853,7 @@ describe("chat replay pane", () => {
         messages: [], gaps: [], hasMoreBefore: false, hasMoreAfter: false,
       }),
     }));
-    const pane = createChatPane(root, { fetch, storage: storage() });
+    const pane = createChatPane(root, { fetch });
 
     await pane.load({ ...VIEW, state: "recording" });
     await vi.advanceTimersByTimeAsync(0);
@@ -961,7 +949,7 @@ describe("chat replay pane", () => {
       let now = 600;
       const fetch = chatServer({ state: "recording", liveEdge: () => now + 2 });
       const pane = createChatPane(document.querySelector("[data-sk-chat]"),
-        { fetch, storage: storage() });
+        { fetch });
 
       await pane.load({ ...VIEW, state: "recording" });
       // Join at the live edge, then play on in player-sized steps while the pane polls.
@@ -992,7 +980,7 @@ describe("chat replay pane", () => {
       document.body.innerHTML = MARKUP;
       const fetch = chatServer({ state: "complete", duration: 1000 });
       const pane = createChatPane(document.querySelector("[data-sk-chat]"),
-        { fetch, storage: storage() });
+        { fetch });
 
       await pane.load({ ...VIEW });
       await playThrough(10, 400, 5);
@@ -1012,7 +1000,7 @@ describe("chat replay pane", () => {
       fullLog();
       const fetch = chatServer({ state: "complete", rate: 20, duration: 2000 });
       const pane = createChatPane(document.querySelector("[data-sk-chat]"),
-        { fetch, storage: storage() });
+        { fetch });
 
       await pane.load({ ...VIEW });
       await vi.advanceTimersByTimeAsync(0);
@@ -1035,7 +1023,7 @@ describe("chat replay pane", () => {
       // the 5 s overlap, so a continuation must start at the last row it received.
       const fetch = chatServer({ state: "complete", rate: 20, duration: 1000 });
       const pane = createChatPane(document.querySelector("[data-sk-chat]"),
-        { fetch, storage: storage() });
+        { fetch });
 
       await pane.load({ ...VIEW, limit: 50 });
       await vi.advanceTimersByTimeAsync(0);
@@ -1054,7 +1042,7 @@ describe("chat replay pane", () => {
       document.body.innerHTML = MARKUP;
       const fetch = chatServer({ state: "complete", rate: 25, duration: 1000 });
       const pane = createChatPane(document.querySelector("[data-sk-chat]"),
-        { fetch, storage: storage() });
+        { fetch });
 
       await pane.load({ ...VIEW });
       await playThrough(10, 60, 5);
@@ -1076,7 +1064,7 @@ describe("chat replay pane", () => {
         state: "recording", rate: 0.05, liveEdge: () => now + 2, earlier: true,
       });
       const pane = createChatPane(document.querySelector("[data-sk-chat]"),
-        { fetch, storage: storage() });
+        { fetch });
 
       await pane.load({ ...VIEW, state: "recording" });
       await vi.advanceTimersByTimeAsync(0);
@@ -1096,7 +1084,7 @@ describe("chat replay pane", () => {
       document.body.innerHTML = MARKUP;
       const fetch = chatServer({ state: "complete", rate: 0.05, duration: 10_000, earlier: true });
       const pane = createChatPane(document.querySelector("[data-sk-chat]"),
-        { fetch, storage: storage() });
+        { fetch });
 
       await pane.load({ ...VIEW });
       await vi.advanceTimersByTimeAsync(0);
@@ -1119,7 +1107,7 @@ describe("chat replay pane", () => {
       // first 300 rows would leave a hole before the open window.
       const fetch = chatServer({ state: "complete", rate: 10, duration: 10_000, earlier: true });
       const pane = createChatPane(document.querySelector("[data-sk-chat]"),
-        { fetch, storage: storage() });
+        { fetch });
 
       await pane.load({ ...VIEW });
       await vi.advanceTimersByTimeAsync(0);
@@ -1146,7 +1134,7 @@ describe("chat replay pane", () => {
         ? new Promise((resolve) => { release = () => resolve(server(url, init)); })
         : server(url, init));
       const pane = createChatPane(document.querySelector("[data-sk-chat]"),
-        { fetch, storage: storage() });
+        { fetch });
 
       await pane.load({ ...VIEW });
       await vi.advanceTimersByTimeAsync(0);
@@ -1199,7 +1187,7 @@ describe("chat replay pane", () => {
       document.body.innerHTML = MARKUP;
       const log = layout(document.querySelector("[data-sk='chat-log']"));
       const pane = createChatPane(document.querySelector("[data-sk-chat]"),
-        { fetch, storage: storage() });
+        { fetch });
       await pane.load({ ...view });
       await flush();
       // From here on animation frames run only when a test advances them.
@@ -1555,7 +1543,7 @@ describe("chat replay pane", () => {
           }),
         }));
         const pane = createChatPane(document.querySelector("[data-sk-chat]"),
-          { fetch, storage: storage() });
+          { fetch });
         await pane.load({ ...VIEW, state: "recording" });
         await vi.advanceTimersByTimeAsync(0);
         playing(5);
@@ -1612,7 +1600,7 @@ describe("chat replay pane", () => {
       document.body.innerHTML = MARKUP;
       const log = layout(document.querySelector("[data-sk='chat-log']"));
       const pane = createChatPane(document.querySelector("[data-sk-chat]"),
-        { fetch, storage: storage() });
+        { fetch });
       await pane.load({ ...VIEW });
       await vi.advanceTimersByTimeAsync(0);
       playhead(1000);
@@ -1775,7 +1763,7 @@ describe("chat scrollbar", () => {
     document.body.innerHTML = MARKUP;
     const log = layout(document.querySelector("[data-sk='chat-log']"));
     const pane = createChatPane(document.querySelector("[data-sk-chat]"),
-      { fetch: windowFetch(steady), storage: storage() });
+      { fetch: windowFetch(steady) });
     await pane.load({ ...VIEW });
     await flush();
     // From here on animation frames and the reveal's idle timer run only when advanced.
@@ -1995,7 +1983,7 @@ describe("third-party emotes in the pane", () => {
     document.body.innerHTML = MARKUP;
     const root = document.querySelector("[data-sk-chat]");
     const fetch = emoteFetch([KEKW]);
-    const pane = createChatPane(root, { fetch, storage: storage() });
+    const pane = createChatPane(root, { fetch });
 
     await pane.load({ ...VIEW, emotesEnabled: true });
     await flush();
@@ -2020,7 +2008,7 @@ describe("third-party emotes in the pane", () => {
     document.body.innerHTML = MARKUP;
     const root = document.querySelector("[data-sk-chat]");
     const fetch = emoteFetch([KEKW]);
-    const pane = createChatPane(root, { fetch, storage: storage() });
+    const pane = createChatPane(root, { fetch });
 
     await pane.load({ ...VIEW, emotesEnabled: true });
     await flush();
@@ -2049,7 +2037,7 @@ describe("third-party emotes in the pane", () => {
     const fetch = emoteFetch([catjam], {
       chat: { ...emoteMessage, text: "hello CatJAM" },
     });
-    const pane = createChatPane(root, { fetch, storage: storage() });
+    const pane = createChatPane(root, { fetch });
 
     await pane.load({ ...VIEW, emotesEnabled: true });
     await flush();
@@ -2068,7 +2056,7 @@ describe("third-party emotes in the pane", () => {
     document.body.innerHTML = MARKUP;
     const root = document.querySelector("[data-sk-chat]");
     const fetch = emoteFetch([KEKW]);
-    const pane = createChatPane(root, { fetch, storage: storage() });
+    const pane = createChatPane(root, { fetch });
     const emoteCalls = () =>
       fetch.mock.calls.filter(([url]) => url.pathname === "/api/recordings/r1/emotes").length;
 
@@ -2103,7 +2091,7 @@ describe("third-party emotes in the pane", () => {
     const fetch = emoteFetch([KEKW], {
       chat: { ...emoteMessage, text: "w! hello KEKW" },
     });
-    const pane = createChatPane(root, { fetch, storage: storage() });
+    const pane = createChatPane(root, { fetch });
 
     await pane.load({ ...VIEW, emotesEnabled: true });
     await flush();
@@ -2130,7 +2118,7 @@ describe("third-party emotes in the pane", () => {
     const fetch = emoteFetch([unsafe], {
       chat: { ...emoteMessage, text: "hello UNSAFE" },
     });
-    const pane = createChatPane(root, { fetch, storage: storage() });
+    const pane = createChatPane(root, { fetch });
 
     await pane.load({ ...VIEW, emotesEnabled: true });
     await flush();
@@ -2149,7 +2137,7 @@ describe("third-party emotes in the pane", () => {
     document.body.innerHTML = MARKUP;
     const root = document.querySelector("[data-sk-chat]");
     const fetch = emoteFetch([KEKW]);
-    const pane = createChatPane(root, { fetch, storage: storage() });
+    const pane = createChatPane(root, { fetch });
 
     await pane.load({ ...VIEW, emotesEnabled: false });
     await flush();
@@ -2171,7 +2159,7 @@ describe("third-party emotes in the pane", () => {
     document.body.innerHTML = MARKUP;
     const root = document.querySelector("[data-sk-chat]");
     const fetch = emoteFetch([KEKW]);
-    const pane = createChatPane(root, { fetch, storage: storage() });
+    const pane = createChatPane(root, { fetch });
 
     await pane.load({ ...VIEW, emotesEnabled: true });
     await flush();
@@ -2203,7 +2191,7 @@ describe("third-party emotes in the pane", () => {
         });
       })
       : chatFetch(url, init));
-    const pane = createChatPane(root, { fetch, storage: storage() });
+    const pane = createChatPane(root, { fetch });
 
     await pane.load({ ...VIEW, emotesEnabled: true });
     await flush();
@@ -2227,7 +2215,7 @@ describe("third-party emotes in the pane", () => {
     document.body.innerHTML = MARKUP;
     const root = document.querySelector("[data-sk-chat]");
     const unavailable = emoteFetch([KEKW], { available: false });
-    const pane = createChatPane(root, { fetch: unavailable, storage: storage() });
+    const pane = createChatPane(root, { fetch: unavailable });
 
     await pane.load({ ...VIEW, emotesEnabled: true });
     await flush();
@@ -2242,7 +2230,7 @@ describe("third-party emotes in the pane", () => {
       ? Promise.resolve({ ok: false, status: 503, json: async () => ({}) })
       : fakeFetch(emoteMessage)(url, init));
     const failedPane = createChatPane(document.querySelector("[data-sk-chat]"),
-      { fetch: failing, storage: storage() });
+      { fetch: failing });
     await failedPane.load({ ...VIEW, emotesEnabled: true });
     await flush();
     playhead(10);
@@ -2269,7 +2257,7 @@ describe("third-party emotes in the pane", () => {
         reply: { display: "Bob", login: "bob", text: "KEKW" },
       },
     });
-    const pane = createChatPane(root, { fetch, storage: storage() });
+    const pane = createChatPane(root, { fetch });
 
     await pane.load({ ...VIEW, emotesEnabled: true });
     await flush();
@@ -2315,7 +2303,7 @@ describe("third-party emotes in the pane", () => {
       }
       return chatFetch(url, init);
     });
-    const pane = createChatPane(root, { fetch, storage: storage() });
+    const pane = createChatPane(root, { fetch });
 
     await pane.load({ ...VIEW, emotesEnabled: true });
     await flush();
@@ -2340,7 +2328,7 @@ describe("third-party emotes in the pane", () => {
     document.body.innerHTML = MARKUP;
     const root = document.querySelector("[data-sk-chat]");
     const fetch = emoteFetch([KEKW]);
-    const pane = createChatPane(root, { fetch, storage: storage() });
+    const pane = createChatPane(root, { fetch });
 
     await pane.load({ ...VIEW, emotesEnabled: true });
     await flush();
@@ -2750,7 +2738,6 @@ describe("chat links in the pane", () => {
     const root = document.querySelector("[data-sk-chat]");
     const pane = createChatPane(root, {
       fetch: windowFetch([{ ...message, text: "see https://example.com now", emotes: [] }]),
-      storage: storage(),
     });
 
     await pane.load({ ...VIEW });
@@ -2778,7 +2765,6 @@ describe("chat links in the pane", () => {
         emotes: [],
         reply: { display: "Bob", login: "bob", text: "see https://example.com and KEKW" },
       }]),
-      storage: storage(),
     });
 
     await pane.load({ ...VIEW });
@@ -2802,7 +2788,6 @@ describe("chat links in the pane", () => {
     const text = "a https://one.example/x, b http://two.example/y.";
     const pane = createChatPane(root, {
       fetch: windowFetch([{ ...message, text, emotes: [] }]),
-      storage: storage(),
     });
 
     await pane.load({ ...VIEW });
@@ -2831,7 +2816,6 @@ describe("chat links in the pane", () => {
       fetch: emoteFetch([kappa], {
         chat: { ...message, text: "see https://example.com Kappa", emotes: [] },
       }),
-      storage: storage(),
     });
 
     await pane.load({ ...VIEW, emotesEnabled: true });
@@ -2856,7 +2840,6 @@ describe("chat links in the pane", () => {
         text: "https://example.com/Kappa",
         emotes: [{ id: "25", ranges: [{ from: 20, to: 24 }] }],
       }]),
-      storage: storage(),
     });
 
     await pane.load({ ...VIEW });
@@ -2877,7 +2860,6 @@ describe("chat links in the pane", () => {
     const text = '<b>bold</b> <img src=x onerror="alert(1)"> https://example.com';
     const pane = createChatPane(root, {
       fetch: windowFetch([{ ...message, text, emotes: [] }]),
-      storage: storage(),
     });
 
     await pane.load({ ...VIEW });
@@ -2903,7 +2885,6 @@ describe("chat links in the pane", () => {
         text: "waves at https://example.com",
         emotes: [],
       }]),
-      storage: storage(),
     });
 
     await pane.load({ ...VIEW });
@@ -2922,7 +2903,6 @@ describe("chat links in the pane", () => {
     const root = document.querySelector("[data-sk-chat]");
     const pane = createChatPane(root, {
       fetch: windowFetch([{ ...message, text: "see https://example.com", emotes: [] }]),
-      storage: storage(),
     });
 
     await pane.load({ ...VIEW });
@@ -3059,7 +3039,7 @@ describe("bounded tail fill", () => {
     const fetch = payloadFetch([
       tailPayload({ messages: [older, newest], fromSec: 301, toSec: 600 }),
     ]);
-    const pane = createChatPane(root, { fetch, storage: storage() });
+    const pane = createChatPane(root, { fetch });
 
     await pane.load({ ...VIEW, state: "recording" });
     playhead(600);
@@ -3090,7 +3070,7 @@ describe("bounded tail fill", () => {
       tailPayload({ fromSec: 10, toSec: 600, messages: [row("m1", 10), row("m3", 30)] }),
     ]);
     const pane = createChatPane(document.querySelector("[data-sk-chat]"),
-      { fetch, storage: storage() });
+      { fetch });
 
     await pane.load({ ...VIEW, state: "recording" });
     await vi.advanceTimersByTimeAsync(0);
@@ -3137,7 +3117,7 @@ describe("bounded tail fill", () => {
       // The quote was redacted: the same id comes back without it.
       tailPayload({ fromSec: 1, toSec: 600, messages: withReply(row("m1", 10)) }),
     ]);
-    const pane = createChatPane(root, { fetch, storage: storage() });
+    const pane = createChatPane(root, { fetch });
 
     await pane.load({ ...VIEW, state: "recording" });
     await vi.advanceTimersByTimeAsync(0);
@@ -3191,7 +3171,7 @@ describe("bounded tail fill", () => {
       tailPayload({ fromSec: 0, toSec: 500 }),
     ]);
     const pane = createChatPane(document.querySelector("[data-sk-chat]"),
-      { fetch, storage: storage() });
+      { fetch });
 
     await pane.load({ ...VIEW, state: "recording" });
     await vi.advanceTimersByTimeAsync(0);
@@ -3232,7 +3212,7 @@ describe("bounded tail fill", () => {
       }));
     });
     const pane = createChatPane(document.querySelector("[data-sk-chat]"),
-      { fetch, storage: storage() });
+      { fetch });
 
     await pane.load({ ...VIEW });
     await vi.advanceTimersByTimeAsync(0);
@@ -3255,7 +3235,7 @@ describe("bounded tail fill", () => {
     document.body.innerHTML = MARKUP;
     const fetch = payloadFetch([tailPayload({ fromSec: 1, toSec: 1 })]);
     const pane = createChatPane(document.querySelector("[data-sk-chat]"),
-      { fetch, storage: storage() });
+      { fetch });
 
     await pane.load({ ...VIEW, state: "recording" });
     await vi.advanceTimersByTimeAsync(0);
@@ -3275,7 +3255,7 @@ describe("bounded tail fill", () => {
       tailPayload({ state: "complete", fromSec: 60, toSec: 60 }),
     ]);
     const pane = createChatPane(document.querySelector("[data-sk-chat]"),
-      { fetch, storage: storage() });
+      { fetch });
 
     await pane.load({ ...VIEW });
     await flush();
@@ -3298,7 +3278,7 @@ describe("bounded tail fill", () => {
       tailPayload({ state: "unavailable", fromSec: 0, toSec: 600 }),
     ]);
     const pane = createChatPane(document.querySelector("[data-sk-chat]"),
-      { fetch, storage: storage() });
+      { fetch });
 
     await pane.load({ ...VIEW, state: "recording" });
     await vi.advanceTimersByTimeAsync(0);
@@ -3324,7 +3304,7 @@ describe("bounded tail fill", () => {
       }),
     ]);
     const pane = createChatPane(document.querySelector("[data-sk-chat]"),
-      { fetch, storage: storage() });
+      { fetch });
 
     await pane.load({ ...VIEW });
     await flush();
