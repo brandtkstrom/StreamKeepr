@@ -4,6 +4,7 @@ using System.Text.Json;
 using Microsoft.Extensions.Options;
 using StreamKeepr.Configuration;
 using StreamKeepr.Infrastructure.Emotes;
+using StreamKeepr.Infrastructure.Catalogs;
 
 namespace StreamKeepr.Tests.Emotes;
 
@@ -232,7 +233,7 @@ public sealed class SevenTvEmoteProviderTests
             provider.GetChannelAsync("71092938", CancellationToken.None));
 
         Assert.Equal("7tv", error.ProviderId);
-        Assert.Equal(EmoteProviderFailureKind.InvalidPayload, error.Kind);
+        Assert.Equal(CatalogFailureKind.InvalidPayload, error.Kind);
         Assert.Single(handler.Requests);
     }
 
@@ -286,7 +287,7 @@ public sealed class SevenTvEmoteProviderTests
 
         Assert.Equal("7tv", error.ProviderId);
         Assert.Equal(503, error.HttpStatus);
-        Assert.Equal(EmoteProviderFailureKind.HttpStatus, error.Kind);
+        Assert.Equal(CatalogFailureKind.HttpStatus, error.Kind);
     }
 
     [Fact]
@@ -301,7 +302,7 @@ public sealed class SevenTvEmoteProviderTests
 
         Assert.Equal("7tv", error.ProviderId);
         Assert.Equal(500, error.HttpStatus);
-        Assert.Equal(EmoteProviderFailureKind.HttpStatus, error.Kind);
+        Assert.Equal(CatalogFailureKind.HttpStatus, error.Kind);
     }
 
     [Fact]
@@ -316,7 +317,7 @@ public sealed class SevenTvEmoteProviderTests
 
         Assert.Equal("7tv", error.ProviderId);
         Assert.Null(error.HttpStatus);
-        Assert.Equal(EmoteProviderFailureKind.InvalidPayload, error.Kind);
+        Assert.Equal(CatalogFailureKind.InvalidPayload, error.Kind);
     }
 
     [Fact]
@@ -337,7 +338,7 @@ public sealed class SevenTvEmoteProviderTests
 
         Assert.Equal("7tv", error.ProviderId);
         Assert.Null(error.HttpStatus);
-        Assert.Equal(EmoteProviderFailureKind.TooLarge, error.Kind);
+        Assert.Equal(CatalogFailureKind.TooLarge, error.Kind);
     }
 
     [Fact]

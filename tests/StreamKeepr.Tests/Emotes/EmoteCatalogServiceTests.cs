@@ -2,6 +2,8 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Time.Testing;
 using StreamKeepr.Infrastructure.Emotes;
 using StreamKeepr.Tests.Hosting;
+using StreamKeepr.Infrastructure.Twitch;
+using StreamKeepr.Infrastructure.Catalogs;
 
 namespace StreamKeepr.Tests.Emotes;
 
@@ -25,7 +27,7 @@ public sealed class EmoteCatalogServiceTests
             Enabled = false,
             Global = _ => Succeed(EmoteTestData.Entry()),
         };
-        var resolver = new FakeEmoteChannelResolver("42");
+        var resolver = new FakeTwitchUserIdResolver("42");
         EmoteCatalogService service = Create([provider], resolver);
 
         EmoteCatalogResult result = await service.GetCatalogAsync("chan", CancellationToken.None);
@@ -168,7 +170,7 @@ public sealed class EmoteCatalogServiceTests
             Channel = (_, _) => Fail(
                 new EmoteProviderException("bttv", 500, "BetterTTV unavailable.")),
         };
-        EmoteCatalogService service = Create([provider], new FakeEmoteChannelResolver("42"));
+        EmoteCatalogService service = Create([provider], new FakeTwitchUserIdResolver("42"));
 
         EmoteCatalogResult result = await service.GetCatalogAsync("chan", CancellationToken.None);
 
@@ -190,7 +192,7 @@ public sealed class EmoteCatalogServiceTests
                 new EmoteProviderException("bttv", 500, "BetterTTV unavailable.")),
             Channel = (_, _) => Succeed(EmoteTestData.Entry(code: "CHANNEL")),
         };
-        EmoteCatalogService service = Create([provider], new FakeEmoteChannelResolver("42"));
+        EmoteCatalogService service = Create([provider], new FakeTwitchUserIdResolver("42"));
 
         EmoteCatalogResult result = await service.GetCatalogAsync("chan", CancellationToken.None);
 
@@ -273,7 +275,7 @@ public sealed class EmoteCatalogServiceTests
                 return release.Task;
             },
         };
-        var resolver = new FakeEmoteChannelResolver
+        var resolver = new FakeTwitchUserIdResolver
         {
             Resolve = (login, _) => Task.FromResult<string?>(login == "first" ? "42" : "43"),
         };
@@ -315,7 +317,7 @@ public sealed class EmoteCatalogServiceTests
                 throw new InvalidOperationException("unreachable");
             },
         };
-        EmoteCatalogService service = Create([provider], new FakeEmoteChannelResolver("42"));
+        EmoteCatalogService service = Create([provider], new FakeTwitchUserIdResolver("42"));
 
         Task<EmoteCatalogResult> pending = service.GetCatalogAsync(
             "chan", CancellationToken.None);
@@ -505,7 +507,7 @@ public sealed class EmoteCatalogServiceTests
                 EmoteTestData.Entry(id: "dddddddddddddddddddddddd", code: "BRAZIL"),
                 EmoteTestData.Entry(id: "eeeeeeeeeeeeeeeeeeeeeeee", code: "Brazil")),
         };
-        EmoteCatalogService service = Create([provider], new FakeEmoteChannelResolver("42"));
+        EmoteCatalogService service = Create([provider], new FakeTwitchUserIdResolver("42"));
 
         EmoteCatalogResult result = await service.GetCatalogAsync("chan", CancellationToken.None);
 
@@ -528,7 +530,7 @@ public sealed class EmoteCatalogServiceTests
             },
             Global = _ => Succeed(EmoteTestData.Entry(code: "GLOBAL")),
         };
-        var resolver = new FakeEmoteChannelResolver
+        var resolver = new FakeTwitchUserIdResolver
         {
             Resolve = (login, _) => Task.FromResult<string?>(login),
         };
@@ -556,7 +558,7 @@ public sealed class EmoteCatalogServiceTests
                 return Succeed(EmoteTestData.Entry(code: $"CH{channelId}-{next}"));
             },
         };
-        EmoteCatalogService service = Create([provider], new FakeEmoteChannelResolver("42"));
+        EmoteCatalogService service = Create([provider], new FakeTwitchUserIdResolver("42"));
 
         EmoteCatalogResult first = await service.GetCatalogAsync("chan", CancellationToken.None);
 
@@ -580,7 +582,7 @@ public sealed class EmoteCatalogServiceTests
                 : Succeed(EmoteTestData.Entry(code: "CHANNEL")),
             Global = _ => Succeed(EmoteTestData.Entry(code: "GLOBAL")),
         };
-        EmoteCatalogService service = Create([provider], new FakeEmoteChannelResolver("42"));
+        EmoteCatalogService service = Create([provider], new FakeTwitchUserIdResolver("42"));
 
         await service.GetCatalogAsync("chan", CancellationToken.None);
         _clock.Advance(TimeSpan.FromMinutes(5));
@@ -608,7 +610,7 @@ public sealed class EmoteCatalogServiceTests
         {
             Channel = (_, _) => Task.FromResult<IReadOnlyList<EmoteCatalogEntry>>(entries),
         };
-        EmoteCatalogService service = Create([provider], new FakeEmoteChannelResolver("42"));
+        EmoteCatalogService service = Create([provider], new FakeTwitchUserIdResolver("42"));
 
         EmoteCatalogResult result = await service.GetCatalogAsync("chan", CancellationToken.None);
 
@@ -632,7 +634,7 @@ public sealed class EmoteCatalogServiceTests
                 return release.Task;
             },
         };
-        EmoteCatalogService service = Create([provider], new FakeEmoteChannelResolver("42"));
+        EmoteCatalogService service = Create([provider], new FakeTwitchUserIdResolver("42"));
 
         Task<EmoteCatalogResult> first = service.GetCatalogAsync("chan", CancellationToken.None);
         await started.Task;
@@ -660,7 +662,7 @@ public sealed class EmoteCatalogServiceTests
                 return Succeed(EmoteTestData.Entry(code: "CHANNEL"));
             },
         };
-        EmoteCatalogService service = Create([provider], new FakeEmoteChannelResolver("42"));
+        EmoteCatalogService service = Create([provider], new FakeTwitchUserIdResolver("42"));
 
         EmoteCatalogResult result = await service.GetCatalogAsync("chan", CancellationToken.None);
 
@@ -687,7 +689,7 @@ public sealed class EmoteCatalogServiceTests
     [Fact]
     public async Task A_cold_global_catalog_is_served_when_the_resolver_consumes_the_budget()
     {
-        var resolver = new FakeEmoteChannelResolver { Hang = true };
+        var resolver = new FakeTwitchUserIdResolver { Hang = true };
         var provider = new StubEmoteProvider
         {
             Global = _ => Succeed(EmoteTestData.Entry(code: "GLOBAL")),
@@ -713,7 +715,7 @@ public sealed class EmoteCatalogServiceTests
     public async Task Channel_resolution_is_inside_the_three_second_budget()
     {
         var hang = false;
-        var resolver = new FakeEmoteChannelResolver
+        var resolver = new FakeTwitchUserIdResolver
         {
             Resolve = async (_, ct) =>
             {
@@ -765,7 +767,7 @@ public sealed class EmoteCatalogServiceTests
             },
             Global = _ => Succeed(EmoteTestData.Entry(code: "GLOBAL")),
         };
-        EmoteCatalogService service = Create([provider], new FakeEmoteChannelResolver("42"));
+        EmoteCatalogService service = Create([provider], new FakeTwitchUserIdResolver("42"));
 
         await service.GetCatalogAsync("chan", CancellationToken.None);
         _clock.Advance(TimeSpan.FromMinutes(5));
@@ -800,7 +802,7 @@ public sealed class EmoteCatalogServiceTests
                 return Succeed(EmoteTestData.Entry(code: "CHANNEL"));
             },
         };
-        var resolver = new FakeEmoteChannelResolver
+        var resolver = new FakeTwitchUserIdResolver
         {
             Resolve = (login, _) => Task.FromResult<string?>(login == "chan" ? "42" : null),
         };
@@ -829,9 +831,9 @@ public sealed class EmoteCatalogServiceTests
     [InlineData("too-large")]
     public async Task Payload_failures_log_a_reason_and_never_a_fake_http_status(string reason)
     {
-        EmoteProviderFailureKind kind = reason == "invalid-payload"
-            ? EmoteProviderFailureKind.InvalidPayload
-            : EmoteProviderFailureKind.TooLarge;
+        CatalogFailureKind kind = reason == "invalid-payload"
+            ? CatalogFailureKind.InvalidPayload
+            : CatalogFailureKind.TooLarge;
         var provider = new StubEmoteProvider
         {
             Global = _ => Fail(new EmoteProviderException("bttv", null, "bad body", kind)),
@@ -876,13 +878,13 @@ public sealed class EmoteCatalogServiceTests
 
     private EmoteCatalogService Create(
         IEnumerable<IEmoteProvider> providers,
-        FakeEmoteChannelResolver? resolver = null,
+        FakeTwitchUserIdResolver? resolver = null,
         IEmoteProviderSettings? settings = null)
     {
         IEmoteProvider[] all = [.. providers];
         return new(
             all,
-            resolver ?? new FakeEmoteChannelResolver(),
+            resolver ?? new FakeTwitchUserIdResolver(),
             settings ?? FakeEmoteProviderSettings.For(all),
             _clock,
             _loggerFactory.CreateLogger<EmoteCatalogService>());

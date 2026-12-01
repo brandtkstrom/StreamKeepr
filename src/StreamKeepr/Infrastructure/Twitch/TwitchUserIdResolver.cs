@@ -1,10 +1,10 @@
 using System.Collections.Concurrent;
 using StreamKeepr.Configuration;
 using StreamKeepr.Domain;
+using StreamKeepr.Infrastructure.Catalogs;
 using StreamKeepr.Infrastructure.Storage;
-using StreamKeepr.Infrastructure.Twitch;
 
-namespace StreamKeepr.Infrastructure.Emotes;
+namespace StreamKeepr.Infrastructure.Twitch;
 
 /// <summary>
 /// Resolves a Twitch login to its numeric user ID. On a cache miss the persisted channel list
@@ -12,11 +12,11 @@ namespace StreamKeepr.Infrastructure.Emotes;
 /// know) is cached for five minutes with single-flight so replay does not repeat lookups. The
 /// cache is bounded; above the limit, expired entries and then arbitrary entries are pruned.
 /// </summary>
-internal sealed class EmoteChannelResolver(
+internal sealed class TwitchUserIdResolver(
     ChannelStore store,
     IStreamPoller poller,
     TimeProvider clock,
-    ILogger<EmoteChannelResolver> logger) : IEmoteChannelResolver
+    ILogger<TwitchUserIdResolver> logger) : ITwitchUserIdResolver
 {
     public static readonly TimeSpan CacheTtl = TimeSpan.FromMinutes(5);
 
@@ -38,7 +38,7 @@ internal sealed class EmoteChannelResolver(
 
         if (slot is null)
         {
-            BoundedEmoteCache.Trim(
+            BoundedSlotCache.Trim(
                 _cache,
                 CacheLimit,
                 now,
@@ -69,11 +69,11 @@ internal sealed class EmoteChannelResolver(
             }
             catch (Exception exception) when (!ct.IsCancellationRequested)
             {
-                // A transient failure is not cached; replay still serves global emotes.
-                (int? httpStatus, string reason) = EmoteFailure.Describe(exception);
+                // A transient failure is not cached; callers serve the global catalog only.
+                (int? httpStatus, string reason) = CatalogFailure.Describe(exception);
                 logger.LogWarning(
                     exception,
-                    "Twitch user ID resolution failed for {Login}; serving global emotes only " +
+                    "Twitch user ID resolution failed for {Login}; serving global entries only " +
                     "(HTTP {HttpStatus}): {Reason}",
                     login,
                     httpStatus,
@@ -81,7 +81,7 @@ internal sealed class EmoteChannelResolver(
                 return null;
             }
 
-            string? userId = EmoteCatalogRules.IsValidChannelId(profile?.UserId)
+            string? userId = TwitchUserId.IsValid(profile?.UserId)
                 ? profile!.UserId
                 : null;
             slot.Value = new CachedResolution(userId, clock.GetUtcNow());
@@ -101,7 +101,7 @@ internal sealed class EmoteChannelResolver(
         foreach (ChannelEntry entry in store.Snapshot)
         {
             if (string.Equals(entry.Login, login, StringComparison.OrdinalIgnoreCase) &&
-                EmoteCatalogRules.IsValidChannelId(entry.UserId))
+                TwitchUserId.IsValid(entry.UserId))
             {
                 return entry.UserId;
             }

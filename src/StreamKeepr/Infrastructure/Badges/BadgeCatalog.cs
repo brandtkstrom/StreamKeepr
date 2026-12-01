@@ -1,3 +1,5 @@
+using StreamKeepr.Infrastructure.Catalogs;
+
 namespace StreamKeepr.Infrastructure.Badges;
 
 /// <summary>One badge image a catalog publishes for a set and version.</summary>
@@ -72,33 +74,21 @@ internal static class BadgeCatalogRules
     }
 }
 
-/// <summary>Why a badge catalog refresh failed, so diagnostics never report a fake success status.</summary>
-internal enum BadgeCatalogFailureKind
-{
-    HttpStatus,
-    InvalidPayload,
-    TooLarge,
-}
-
 /// <summary>A badge source failure with the context the service's one warning needs.</summary>
 internal sealed class BadgeCatalogException(
     int? httpStatus,
     string message,
-    BadgeCatalogFailureKind kind = BadgeCatalogFailureKind.HttpStatus) : Exception(message)
+    CatalogFailureKind kind = CatalogFailureKind.HttpStatus)
+    : CatalogSourceException(httpStatus, message, kind)
 {
-    /// <summary>The HTTP status, or null when the failure is not an HTTP response.</summary>
-    public int? HttpStatus { get; } = httpStatus;
-
-    public BadgeCatalogFailureKind Kind { get; } = kind;
-
     public static BadgeCatalogException HttpFailure(int status) =>
         new(status, $"The Twitch badge catalog request failed with HTTP {status}.");
 
     public static BadgeCatalogException InvalidPayload() =>
         new(null, "Twitch returned an invalid badge catalog.",
-            BadgeCatalogFailureKind.InvalidPayload);
+            CatalogFailureKind.InvalidPayload);
 
     public static BadgeCatalogException ResponseTooLarge() =>
         new(null, "The Twitch badge catalog response exceeded the response size limit.",
-            BadgeCatalogFailureKind.TooLarge);
+            CatalogFailureKind.TooLarge);
 }

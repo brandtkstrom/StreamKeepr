@@ -7,6 +7,7 @@ using StreamKeepr.Infrastructure.Badges;
 using StreamKeepr.Infrastructure.Twitch;
 using StreamKeepr.Tests.Emotes;
 using StreamKeepr.Tests.Twitch;
+using StreamKeepr.Infrastructure.Catalogs;
 
 namespace StreamKeepr.Tests.Badges;
 
@@ -300,7 +301,7 @@ public sealed class TwitchBadgeSourceTests
         BadgeCatalogException error = await Assert.ThrowsAsync<BadgeCatalogException>(
             () => CreateSource(handler).GetGlobalAsync(CancellationToken.None));
 
-        Assert.Equal(BadgeCatalogFailureKind.TooLarge, error.Kind);
+        Assert.Equal(CatalogFailureKind.TooLarge, error.Kind);
         Assert.Null(error.HttpStatus);
     }
 
@@ -315,7 +316,7 @@ public sealed class TwitchBadgeSourceTests
         BadgeCatalogException error = await Assert.ThrowsAsync<BadgeCatalogException>(
             () => CreateSource(handler).GetGlobalAsync(CancellationToken.None));
 
-        Assert.Equal(BadgeCatalogFailureKind.InvalidPayload, error.Kind);
+        Assert.Equal(CatalogFailureKind.InvalidPayload, error.Kind);
         Assert.Null(error.HttpStatus);
     }
 
@@ -328,7 +329,7 @@ public sealed class TwitchBadgeSourceTests
         BadgeCatalogException error = await Assert.ThrowsAsync<BadgeCatalogException>(
             () => CreateSource(handler).GetGlobalAsync(CancellationToken.None));
 
-        Assert.Equal(BadgeCatalogFailureKind.HttpStatus, error.Kind);
+        Assert.Equal(CatalogFailureKind.HttpStatus, error.Kind);
         Assert.Equal(503, error.HttpStatus);
     }
 

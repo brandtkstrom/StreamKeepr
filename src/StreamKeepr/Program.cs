@@ -239,9 +239,9 @@ try
     builder.Services.AddSingleton<ChatTimelineCache>();
     builder.Services.AddSingleton<ChatReader>();
     builder.Services.AddSingleton<TwitchChatParser>();
-    builder.Services.AddSingleton<EmoteChannelResolver>();
-    builder.Services.AddSingleton<IEmoteChannelResolver>(
-        services => services.GetRequiredService<EmoteChannelResolver>());
+    builder.Services.AddSingleton<TwitchUserIdResolver>();
+    builder.Services.AddSingleton<ITwitchUserIdResolver>(
+        services => services.GetRequiredService<TwitchUserIdResolver>());
     builder.Services.AddSingleton<EmoteProviderSettingsStore>();
     builder.Services.AddSingleton<IEmoteProviderSettings>(
         services => services.GetRequiredService<EmoteProviderSettingsStore>());
