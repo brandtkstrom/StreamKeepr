@@ -236,6 +236,7 @@ try
 
     // Chat capture is a best-effort read-only tap; it never participates in recording decisions.
     builder.Services.AddSingleton<ChatLogStore>();
+    builder.Services.AddSingleton<ChatTimelineCache>();
     builder.Services.AddSingleton<ChatReader>();
     builder.Services.AddSingleton<TwitchChatParser>();
     builder.Services.AddSingleton<EmoteChannelResolver>();
