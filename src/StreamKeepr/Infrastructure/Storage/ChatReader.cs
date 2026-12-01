@@ -7,13 +7,13 @@ namespace StreamKeepr.Infrastructure.Storage;
 /// <summary>
 /// Reads bounded media-time windows and newest-N tails of a session's chat from the record
 /// store and applies tombstones, deduplication, and the per-recording sync offset. A media
-/// window becomes a wall-clock <c>At</c> range through the part playlists, so each read is one
-/// indexed range query by session.
+/// window becomes a wall-clock <c>At</c> range through the cached part timeline, so each read
+/// is one indexed range query by session.
 /// </summary>
 public sealed class ChatReader(
     ChatLogStore store,
-    IOptions<ChatOptions> options,
-    ILogger<ChatReader> logger)
+    ChatTimelineCache timelines,
+    IOptions<ChatOptions> options)
 {
     /// <summary>The largest per-recording sync nudge, in either direction.</summary>
     public const double MaxSyncOffsetSeconds = 30;
@@ -85,7 +85,8 @@ public sealed class ChatReader(
         string source = chat?.Source ?? ChatSources.None;
         int leadIn = chat?.LeadInSeconds ?? options.Value.LeadInSeconds;
 
-        ChatTimeline timeline = ChatTimeline.Build(directory, leadIn, logger);
+        ChatTimeline timeline = await timelines.GetAsync(
+            summary.Id, directory, leadIn, summary.IsRecording, ct);
         if (!timeline.HasParts)
         {
             string state = summary.IsRecording ? ChatStates.Starting : ChatStates.Unavailable;

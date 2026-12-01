@@ -61,7 +61,13 @@ internal sealed class ChatTestRecords
             logger ?? NullLogger<ChatLogStore>.Instance);
 
     public static ChatReader CreateReader(ChatLogStore store, ChatOptions options) =>
-        new(store, Options.Create(options), NullLogger<ChatReader>.Instance);
+        new(
+            store,
+            new ChatTimelineCache(
+                FilePartPlaylistSource.Instance,
+                new RecordingLibrary(TimeProvider.System, NullLogger<RecordingLibrary>.Instance),
+                NullLogger<ChatTimelineCache>.Instance),
+            Options.Create(options));
 
     public ChatSessionRow? ChatSession(string sessionId)
     {

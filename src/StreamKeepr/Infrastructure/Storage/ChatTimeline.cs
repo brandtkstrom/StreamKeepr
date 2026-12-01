@@ -1,5 +1,3 @@
-using StreamKeepr.Infrastructure.Media;
-
 namespace StreamKeepr.Infrastructure.Storage;
 
 /// <summary>
@@ -24,67 +22,32 @@ public sealed class ChatTimeline
     public bool HasParts => _parts.Count > 0;
 
     /// <summary>
-    /// Reads the part playlists. An unreadable part is logged and left out, so chat for it is
-    /// unmapped rather than placed at a wrong time.
+    /// Stitches parsed parts, in part order, onto one media timeline. A part without a program
+    /// date time still advances the media clock but cannot place chat, so it adds no timing.
     /// </summary>
-    public static ChatTimeline Build(string sessionDirectory, double leadInSeconds, ILogger logger)
+    internal static ChatTimeline Create(IEnumerable<ParsedPart> orderedParts, double leadInSeconds)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(sessionDirectory);
-        ArgumentNullException.ThrowIfNull(logger);
-        if (!Directory.Exists(sessionDirectory))
-            return new ChatTimeline([], leadInSeconds);
-
-        var files = new List<(int Part, string Path)>();
-        try
-        {
-            foreach (string path in Directory.EnumerateFiles(sessionDirectory, PartFiles.PlaylistGlob))
-            {
-                if (PartFiles.TryParsePlaylist(Path.GetFileName(path), out int part) &&
-                    PartFiles.IsValidPart(part))
-                    files.Add((part, path));
-            }
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            logger.LogWarning(ex, "Could not list parts in {Directory}; chat cannot be placed.",
-                sessionDirectory);
-            return new ChatTimeline([], leadInSeconds);
-        }
-
+        ArgumentNullException.ThrowIfNull(orderedParts);
         var parts = new List<PartTiming>();
         double mediaStart = 0;
-        foreach ((int part, string path) in files.OrderBy(item => item.Part))
+        foreach (ParsedPart part in orderedParts)
         {
-            string? playlist = TryRead(path, logger);
-            if (playlist is null)
-                continue;
-
-            PlaylistTimeline timeline;
-            try
-            {
-                timeline = PlaylistTimeline.Parse(playlist);
-            }
-            catch (FormatException ex)
-            {
-                logger.LogWarning(ex, "Part playlist {Path} is malformed; its chat is not placed.", path);
-                continue;
-            }
-
-            double duration = timeline.Duration;
-            if (timeline.FirstProgramDateTime is { } start && duration > 0)
+            if (part.FirstProgramDateTime is { } start && part.Duration > 0)
             {
                 parts.Add(new PartTiming(
-                    part,
+                    part.Part,
                     start.AddSeconds(-leadInSeconds),
                     mediaStart,
-                    duration));
+                    part.Duration));
             }
 
-            mediaStart += duration;
+            mediaStart += part.Duration;
         }
 
         return new ChatTimeline(parts, leadInSeconds);
     }
+
+    internal static ChatTimeline Empty(double leadInSeconds) => new([], leadInSeconds);
 
     /// <summary>Maps a server or local wall-clock timestamp to the stitched media timeline.</summary>
     public double? MapToMedia(long atMs)
@@ -177,22 +140,8 @@ public sealed class ChatTimeline
     private static double Clamp(double value, double min, double max) =>
         Math.Min(Math.Max(value, min), max);
 
-    private static string? TryRead(string path, ILogger logger)
-    {
-        try
-        {
-            using var stream = new FileStream(
-                path, FileMode.Open, FileAccess.Read,
-                FileShare.ReadWrite | FileShare.Delete);
-            using var reader = new StreamReader(stream);
-            return reader.ReadToEnd();
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            logger.LogWarning(ex, "Part playlist {Path} could not be read; its chat is not placed.", path);
-            return null;
-        }
-    }
+    /// <summary>One part playlist's parsed timing, independent of the lead-in.</summary>
+    internal sealed record ParsedPart(int Part, DateTimeOffset? FirstProgramDateTime, double Duration);
 
     private sealed record PartTiming(
         int Part, DateTimeOffset ContentStart, double MediaStart, double Duration);
