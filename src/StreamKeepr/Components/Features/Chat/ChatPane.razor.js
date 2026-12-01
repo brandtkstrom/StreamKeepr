@@ -415,6 +415,9 @@ export function createChatPane(root, {
   // The log's row and gap elements by key. Renders keep them, so new chat appends instead of
   // rebuilding the log, which would jump the scroll position and lose the browser's anchor.
   let rowNodes = new Map();
+  // The content each row was drawn from, by row key. A tail can update a surviving message
+  // under the same id (a redacted reply becomes null), so the content decides a redraw.
+  let rowContents = new Map();
   // What every row's markup depends on (state, emote catalog, background); a change redraws.
   let shellKey = "";
   // A fresh fetch replaces the log and lands at its end without animating.
@@ -1145,7 +1148,11 @@ export function createChatPane(root, {
     // A gap shows once the playhead reaches it, as a message does. One shown early would sit
     // below the newest row, and every new row would then go in above it instead of at the end.
     const reached = gaps.filter((gap) => Number(gap.from) <= currentTime + 0.5);
-    const key = visible.map((message) => message.id).join("|") + "|" +
+    // The payload, not just the id: a surviving message can lose its quoted reply under the
+    // same id, and that change must reach the log. Each payload is serialized once and its
+    // string keys both the change check and the row the item draws.
+    const contents = visible.map((message) => JSON.stringify(message));
+    const key = JSON.stringify(contents) + "|" +
       reached.map((gap) => `${gap.from}:${gap.to}`).join("|") + "|" +
       (view?.state ?? "") + "|" + (view?.hasChat === false ? "empty" : "") +
       `|emotes:${emoteVersion}|badges:${badgeVersion}`;
@@ -1160,11 +1167,13 @@ export function createChatPane(root, {
     shellKey = shell;
     if (rebuild) {
       rowNodes = new Map();
+      rowContents = new Map();
       log.replaceChildren();
     }
 
     if (visible.length === 0) {
       rowNodes = new Map();
+      rowContents = new Map();
       if (view?.state === "starting" || (liveState() && view?.hasChat === false)) {
         log.textContent = "Waiting for the first chat message…";
       } else if (view?.hasChat === false) {
@@ -1176,37 +1185,53 @@ export function createChatPane(root, {
       return;
     }
 
-    // The log in order, as [key, create] pairs; gaps sit where they fall among the messages.
+    // The log in order; gaps sit where they fall among the messages. A message item carries the
+    // content it was drawn from, so a kept row whose content changed redraws in place.
     const items = [];
-    const pushGap = (gap) => items.push([`g:${gap.from}:${gap.to}`, () => renderGap(gap)]);
+    const pushGap = (gap) => items.push({
+      key: `g:${gap.from}:${gap.to}`, content: null, draw: () => renderGap(gap),
+    });
     const gapQueue = [...reached];
-    for (const message of visible) {
+    for (const [index, message] of visible.entries()) {
       while (gapQueue.length > 0 && gapQueue[0].to <= message.mt) pushGap(gapQueue.shift());
       if (gapQueue.length > 0 && gapQueue[0].from <= message.mt) pushGap(gapQueue.shift());
-      items.push([`m:${messageKey(message)}`, () => renderMessage(message)]);
+      items.push({
+        key: `m:${messageKey(message)}`,
+        content: contents[index],
+        draw: (row) => renderMessage(message, row),
+      });
     }
     while (gapQueue.length > 0) pushGap(gapQueue.shift());
 
-    const wanted = new Set(items.map(([itemKey]) => itemKey));
+    const wanted = new Set(items.map((item) => item.key));
     for (const [itemKey, node] of rowNodes) {
       if (!wanted.has(itemKey)) {
         node.remove();
         rowNodes.delete(itemKey);
+        rowContents.delete(itemKey);
       }
     }
     // Walk the log once: kept nodes in place are skipped, so playing on only appends at the end
     // and drops pruned rows from the top. `appended` is a new row after every kept one;
-    // `inserted` is one above a kept row, as backfill adds older chat.
+    // `inserted` is one above a kept row, as backfill adds older chat. `redrawn` is a kept row
+    // whose content changed, such as a surviving reply that is now redacted.
     let cursor = log.firstChild;
     let appended = false;
     let inserted = false;
-    for (const [itemKey, create] of items) {
-      let node = rowNodes.get(itemKey);
+    let redrawn = false;
+    for (const item of items) {
+      let node = rowNodes.get(item.key);
       if (!node) {
-        node = create();
-        rowNodes.set(itemKey, node);
+        node = item.draw();
+        rowNodes.set(item.key, node);
+        rowContents.set(item.key, item.content);
         if (cursor === null) appended = true;
         else inserted = true;
+      } else if (item.content !== null && item.content !== rowContents.get(item.key)) {
+        // Redraw the same node: the viewer keeps their place and the row's identity.
+        item.draw(node);
+        rowContents.set(item.key, item.content);
+        redrawn = true;
       }
       if (node === cursor) {
         cursor = cursor.nextSibling;
@@ -1216,9 +1241,10 @@ export function createChatPane(root, {
     }
 
     // Only new chat at the end animates. Older rows above (backfill) would otherwise leave a
-    // following view on the oldest rows, since anchoring holds no anchor at the top.
-    if (following && (rebuild || appended || inserted)) {
-      scrollToEnd(rebuild || inserted || instant ? "instant" : "smooth");
+    // following view on the oldest rows, since anchoring holds no anchor at the top. A redraw
+    // can shorten a row, so a following view lands on the end again without animating.
+    if (following && (rebuild || appended || inserted || redrawn)) {
+      scrollToEnd(rebuild || inserted || redrawn || instant ? "instant" : "smooth");
     }
     updateFollowingUi();
   }
@@ -1232,12 +1258,13 @@ export function createChatPane(root, {
     return row;
   }
 
-  function renderMessage(message) {
-    const row = document.createElement("div");
+  /** Draws a message row, creating it or redrawing `row` in place when its content changed. */
+  function renderMessage(message, row = document.createElement("div")) {
     row.className = "sk-chat-row";
     row.dataset.messageId = message.id || "";
     row.dataset.mt = String(message.mt);
-    if (message.action) row.classList.add("action");
+    row.classList.toggle("action", Boolean(message.action));
+    row.replaceChildren();
 
     if (message.reply?.text) {
       const reply = document.createElement("div");

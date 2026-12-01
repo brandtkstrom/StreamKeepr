@@ -3105,6 +3105,78 @@ describe("bounded tail fill", () => {
     pane.dispose();
   });
 
+  it("redraws a surviving row in place when its quoted reply is redacted", async () => {
+    vi.useFakeTimers();
+    document.body.innerHTML = MARKUP;
+    const root = document.querySelector("[data-sk-chat]");
+    const log = root.querySelector("[data-sk='chat-log']");
+    // Rows are 20 px, or 30 px with a quote, in a 40 px viewport. A redacted quote shortens
+    // the log, so a following view must land on the new end, not the old one.
+    const height = () => [...log.children].reduce(
+      (sum, row) => sum + (row.querySelector(".sk-chat-reply") ? 30 : 20), 0);
+    let top = 0;
+    const end = () => Math.max(height() - 40, 0);
+    Object.defineProperty(log, "clientHeight", { configurable: true, get: () => 40 });
+    Object.defineProperty(log, "scrollHeight", { configurable: true, get: height });
+    Object.defineProperty(log, "scrollTop", {
+      configurable: true,
+      get: () => top,
+      set: (value) => { top = Math.min(Math.max(Math.round(value), 0), end()); },
+    });
+
+    const quoted = (text) => ({
+      ...row("m1", 10),
+      reply: { display: "Bob", login: "bob", text },
+    });
+    const withReply = (m1) => [row("m0", 1), m1, row("m2", 20)];
+    const fetch = payloadFetch([
+      tailPayload({ toSec: 0 }),
+      tailPayload({ fromSec: 1, toSec: 600, messages: withReply(quoted("the quoted line")) }),
+      // A content change while following: the row redraws and the view stays at the end.
+      tailPayload({ fromSec: 1, toSec: 600, messages: withReply(quoted("an edited line")) }),
+      // The quote was redacted: the same id comes back without it.
+      tailPayload({ fromSec: 1, toSec: 600, messages: withReply(row("m1", 10)) }),
+    ]);
+    const pane = createChatPane(root, { fetch, storage: storage() });
+
+    await pane.load({ ...VIEW, state: "recording" });
+    await vi.advanceTimersByTimeAsync(0);
+    playing(600);
+    await vi.advanceTimersByTimeAsync(0);
+
+    const before = document.querySelector("[data-message-id='m1']");
+    expect(before.querySelector(".sk-chat-reply").textContent).toBe("↳ Bob: the quoted line");
+    expect(log.scrollTop).toBe(end());
+
+    await vi.advanceTimersByTimeAsync(500);
+
+    const edited = document.querySelector("[data-message-id='m1']");
+    expect(edited).toBe(before);
+    expect(edited.querySelector(".sk-chat-reply").textContent).toBe("↳ Bob: an edited line");
+    expect(log.scrollTop).toBe(end());
+    expect(document.querySelector("[data-sk='chat-footer']")).toBeNull();
+
+    // A viewer who scrolled away keeps their place through the redraw.
+    log.dispatchEvent(new WheelEvent("wheel", { deltaY: -100, bubbles: true }));
+    log.scrollTop = 0;
+    log.dispatchEvent(new Event("scroll"));
+    expect(document.querySelector("[data-sk='chat-footer']")).not.toBeNull();
+
+    await vi.advanceTimersByTimeAsync(500);
+
+    const after = document.querySelector("[data-message-id='m1']");
+    expect(after).toBe(before);
+    expect(after.querySelector(".sk-chat-reply")).toBeNull();
+    expect(after.querySelector(".sk-chat-text").textContent).toBe("m1");
+    expect(renderedIds()).toEqual(["m0", "m1", "m2"]);
+    expect(log.scrollTop).toBe(0);
+    expect(document.querySelector("[data-sk='chat-footer']")).not.toBeNull();
+    // One tail per poll: the redraw triggers no refetch or window reset.
+    expect(fetch).toHaveBeenCalledTimes(4);
+
+    pane.dispose();
+  });
+
   it("backfills older chat from the tail's oldest row", async () => {
     vi.useFakeTimers();
     document.body.innerHTML = MARKUP;
