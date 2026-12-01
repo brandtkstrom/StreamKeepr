@@ -6,8 +6,19 @@
 import { callDotNet } from "/js/circuit.js";
 import { setIcon } from "/js/island-icons.js";
 import { shortcutBlocked } from "/js/player-keys.js";
-import { createChatTransport, messageKey } from "/js/chat-transport.js";
+import { createChatTransport } from "/js/chat-transport.js";
 import { createChatScroll } from "/js/chat-scroll.js";
+import {
+  applyTypography,
+  badgeLookupKey,
+  createChatRows,
+  failImage,
+  isHttpsUrl,
+  linkify,
+  matchEmotes,
+  opaqueGround,
+  readableNameColor,
+} from "/js/chat-rows.js";
 import { isLiveState } from "/js/recording-state.js";
 import { isEditable } from "/js/shortcuts.js";
 
@@ -29,17 +40,6 @@ const CHAT_STATES = Object.freeze({
   unavailable: { icon: "CloudOff", label: "Chat unavailable" },
   disconnected: { icon: "WifiOff", label: "Chat disconnected" },
 });
-
-const BADGE_LABELS = {
-  broadcaster: "BROADCASTER",
-  founder: "FOUNDER",
-  lead_moderator: "LEAD MOD",
-  moderator: "MOD",
-  staff: "STAFF",
-  subscriber: "SUB",
-  turbo: "TURBO",
-  vip: "VIP",
-};
 
 // Escape first yields to whatever else owns it: a field being typed in, the library, a dialog,
 // menu or popover, or the browser's own fullscreen. The chat drawer is a
@@ -72,42 +72,6 @@ function escapeOwned(event, doc) {
   return doc.querySelector(ESCAPE_OWNERS) !== null || doc.querySelector(LIBRARY_OPEN) !== null;
 }
 
-function validColor(value) {
-  return typeof value === "string" && /^#[0-9a-f]{6}$/i.test(value) ? value : null;
-}
-
-// WCAG relative luminance of an [r, g, b] colour in 0–255.
-function luminance([r, g, b]) {
-  const linear = (channel) => {
-    const value = channel / 255;
-    return value <= 0.03928 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
-  };
-  return 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b);
-}
-
-function hexChannels(hex) {
-  return [1, 3, 5].map((start) => parseInt(hex.slice(start, start + 2), 16));
-}
-
-/** The pane's ground as [r, g, b], or null when it is not an opaque rgb() colour. */
-function opaqueGround(element) {
-  const match = /^rgba?\((\d+),\s*(\d+),\s*(\d+)(?:,\s*([\d.]+))?\)$/
-    .exec(element ? getComputedStyle(element).backgroundColor : "");
-  if (!match || (match[4] !== undefined && Number(match[4]) < 1)) return null;
-  return match.slice(1, 4).map(Number);
-}
-
-/**
- * A chatter's Twitch colour where it reaches 4.5:1 on the pane's ground (ChatPane card);
- * otherwise null, so the name keeps text-primary. An unreadable ground keeps the colour.
- */
-export function readableNameColor(value, ground) {
-  const color = validColor(value);
-  if (!color || !ground) return color;
-  const [light, dark] = [luminance(hexChannels(color)), luminance(ground)].sort((a, b) => b - a);
-  return (light + 0.05) / (dark + 0.05) >= 4.5 ? color : null;
-}
-
 function emotesUrl(recordingId) {
   return new URL(
     `/api/recordings/${encodeURIComponent(recordingId)}/emotes`,
@@ -120,19 +84,6 @@ function badgesUrl(recordingId) {
     `/api/recordings/${encodeURIComponent(recordingId)}/badges`,
     window.location.origin,
   );
-}
-
-function badgeLookupKey(set, version) {
-  return `${set}/${version}`;
-}
-
-function isHttpsUrl(value) {
-  if (typeof value !== "string") return false;
-  try {
-    return new URL(value).protocol === "https:";
-  } catch {
-    return false;
-  }
 }
 
 /**
@@ -174,154 +125,8 @@ export function buildBadgeCatalog(global = [], channel = []) {
   return catalog;
 }
 
-/**
- * Splits message text into text, Twitch-emote, and third-party-emote segments. Matching runs on
- * code points so a native range cannot split a surrogate pair; only U+0020 separates tokens, and
- * every character between native ranges is preserved. `nativeRanges` are inclusive code-point
- * ranges, as chat messages already store them.
- */
-export function matchEmotes(text, nativeRanges, catalog) {
-  const chars = Array.from(String(text ?? ""));
-  const ranges = [];
-  for (const range of nativeRanges || []) {
-    if (!range || !Number.isInteger(range.from) || !Number.isInteger(range.to)) continue;
-    if (range.from < 0 || range.to < range.from || range.to >= chars.length) continue;
-    ranges.push(range);
-  }
-  ranges.sort((a, b) => a.from - b.from);
-
-  const segments = [];
-  let pending = "";
-
-  const flushText = () => {
-    if (pending !== "") {
-      segments.push({ type: "text", text: pending });
-      pending = "";
-    }
-  };
-
-  const matchToken = (start, end) => {
-    const token = chars.slice(start, end).join("");
-    const entry = catalog?.get(token);
-    if (entry) {
-      flushText();
-      segments.push({ type: "emote", text: token, entry });
-    } else {
-      pending += token;
-    }
-  };
-
-  const matchPlain = (start, end) => {
-    let tokenStart = start;
-    for (let index = start; index < end; index++) {
-      if (chars[index] !== " ") continue;
-      if (tokenStart < index) matchToken(tokenStart, index);
-      pending += " ";
-      tokenStart = index + 1;
-    }
-    if (tokenStart < end) matchToken(tokenStart, end);
-  };
-
-  let cursor = 0;
-  for (const range of ranges) {
-    if (range.from < cursor) continue;
-    matchPlain(cursor, range.from);
-    flushText();
-    segments.push({
-      type: "native",
-      text: chars.slice(range.from, range.to + 1).join(""),
-      id: range.id,
-    });
-    cursor = range.to + 1;
-  }
-  matchPlain(cursor, chars.length);
-  flushText();
-  return segments;
-}
-
-// An absolute http(s) URL, up to whitespace or a character that would end it in prose.
-// Only explicit schemes link; bare domains and protocol-relative values stay text.
-const URL_PATTERN = /\bhttps?:\/\/[^\s<>"']+/gi;
-
-/**
- * The regex only finds http(s) candidates; parsing and the protocol check reject anything that
- * does not normalize to http or https. Returns the normalized href, or null so it stays text.
- */
-function safeHttpUrl(value) {
-  try {
-    const url = new URL(value);
-    return url.protocol === "http:" || url.protocol === "https:" ? url.href : null;
-  } catch {
-    return null;
-  }
-}
-
-const SENTENCE_END = new Set([".", ",", "!", "?", ";", ":", "*"]);
-const BRACKET_PAIRS = { ")": "(", "]": "[", "}": "{" };
-
-/**
- * Cuts a candidate before a comma or semicolon in its host. A host cannot contain either, so
- * "example.com,it" is the URL "example.com" followed by sentence text, not a longer host.
- */
-function cutAuthority(value) {
-  const start = value.indexOf("://") + 3;
-  const rest = value.slice(start);
-  const authorityEnd = rest.search(/[/?#]/);
-  const authority = authorityEnd === -1 ? rest : rest.slice(0, authorityEnd);
-  const hostStart = authority.lastIndexOf("@") + 1;
-  const bad = authority.slice(hostStart).search(/[,;]/);
-  return bad === -1 ? value : value.slice(0, start + hostStart + bad);
-}
-
-/**
- * Drops punctuation that belongs to the sentence around the link. A closing bracket stays when
- * it closes one inside the URL, so a balanced path such as Foo_(bar) links whole.
- */
-function trimUrlEnd(value) {
-  let end = value.length;
-  while (end > 0) {
-    const last = value[end - 1];
-    if (SENTENCE_END.has(last)) {
-      end--;
-      continue;
-    }
-    const opener = BRACKET_PAIRS[last];
-    if (!opener) break;
-    const head = value.slice(0, end);
-    const opens = [...head].filter((character) => character === opener).length;
-    const closes = [...head].filter((character) => character === last).length;
-    if (closes <= opens) break;
-    end--;
-  }
-  return value.slice(0, end);
-}
-
-/**
- * Splits text into plain-text and link segments. Only absolute http:// and https:// URLs link,
- * and a link segment's text is exactly what the chatter typed.
- */
-export function linkify(text) {
-  const value = String(text ?? "");
-  const segments = [];
-  const pattern = new RegExp(URL_PATTERN.source, URL_PATTERN.flags);
-  let cursor = 0;
-  let match;
-  while ((match = pattern.exec(value)) !== null) {
-    const start = match.index;
-    const link = trimUrlEnd(cutAuthority(match[0]));
-    const href = safeHttpUrl(link);
-    if (start > cursor) segments.push({ type: "text", text: value.slice(cursor, start) });
-    segments.push(href === null
-      ? { type: "text", text: link }
-      : { type: "link", text: link, href });
-    cursor = start + link.length;
-    // A candidate can swallow what follows it (a sentence comma in the host, or a second URL).
-    // Re-scan from the accepted end so the remainder is matched on its own.
-    pattern.lastIndex = cursor;
-  }
-  if (cursor < value.length) segments.push({ type: "text", text: value.slice(cursor) });
-  return segments;
-}
+// The row, gap and emote markup lives in /js/chat-rows.js; these keep the pane's public surface.
+export { linkify, matchEmotes, readableNameColor };
 
 export function createChatPane(root, {
   dotNet = null,
@@ -341,17 +146,11 @@ export function createChatPane(root, {
   // The viewer's "Show badges" preference. The root attribute drives the pane rule that hides
   // images and chips, so a change costs no rebuild and keeps the viewer's place.
   let showBadges = root?.dataset.badges !== "false";
-  let lastRenderKey = "";
   // The log's row and gap elements by key. Renders keep them, so new chat appends instead of
   // rebuilding the log, which would jump the scroll position and lose the browser's anchor.
+  // The renderer decides which of them are created, updated or removed.
   let rowNodes = new Map();
-  // The content each row was drawn from, by row key. A tail can update a surviving message
-  // under the same id (a redacted reply becomes null), so the content decides a redraw.
-  let rowContents = new Map();
-  // What every row's markup depends on (state, emote catalog, background); a change redraws.
-  let shellKey = "";
-  // A fresh fetch replaces the log and lands at its end without animating.
-  let freshLog = true;
+  const rows = createChatRows();
   let emoteCatalog = new Map();
   // Codes whose image failed stay text for this recording, even when the log rebuilds.
   let failedEmotes = new Set();
@@ -369,8 +168,6 @@ export function createChatPane(root, {
   let badgeController = null;
   // A badge catalog that arrives after the log is visible must rebuild it exactly once.
   let badgeVersion = 0;
-  // The pane's background, read once per render for the name-contrast check.
-  let ground = null;
 
   // The transport owns which chat window is loaded and how it is fetched; the pane draws what it
   // publishes and is the only DOM owner. Catalogs, typography and preferences stay here.
@@ -447,12 +244,6 @@ export function createChatPane(root, {
   function focusChatButton() {
     const button = ownerDoc.querySelector(PLAYER_CHAT_BUTTON);
     if (button instanceof HTMLElement && !button.hidden) button.focus();
-  }
-
-  function isChannelOwn(message) {
-    const channel = view?.channelLogin;
-    return typeof channel === "string" && channel !== "" &&
-      typeof message.login === "string" && message.login.toLowerCase() === channel.toLowerCase();
   }
 
   function maybeFetchEmotes() {
@@ -592,8 +383,7 @@ export function createChatPane(root, {
 
   /** The transport dropped its window: the log starts over, following the playhead. */
   function resetLog() {
-    lastRenderKey = "";
-    freshLog = true;
+    rows.reset();
     scroll.resetWindow();
   }
 
@@ -644,7 +434,7 @@ export function createChatPane(root, {
     if (typeof next.showBadges === "boolean") setShowBadges(next.showBadges);
     // The root already carries these for the first frame; applying the payload keeps a
     // reinitialized pane in step without a scroll or a log rebuild.
-    applyTypography(next.fontScale, next.fontWeight);
+    applyTypography(root, next.fontScale, next.fontWeight);
     // A session's chat log can appear while the recording is live, but it never disappears.
     // Keep a true value when a stale summary payload says false, and keep status in step.
     if (!changed && hadChat) view = { ...next, hasChat: true };
@@ -713,75 +503,47 @@ export function createChatPane(root, {
     status("complete");
   }
 
-  /** Draws the log. `instant`: a seek within the kept window lands without animating. */
+  /** The display state the renderer draws rows from. */
+  function displayContext() {
+    return {
+      state: view?.state,
+      hasChat: view?.hasChat,
+      channelLogin: view?.channelLogin,
+      channelColor: view?.channelColor,
+      emoteCatalog,
+      failedEmotes,
+      emoteVersion,
+      badgeCatalog,
+      failedBadges,
+      badgeVersion,
+      ground: () => opaqueGround(root),
+    };
+  }
+
+  /** Applies the renderer's plan to the log. `instant`: a seek within the kept window lands without animating. */
   function render({ instant = false } = {}) {
     const log = el["chat-log"];
     if (!log) return;
     // Gaps show once the playhead reaches them, as messages do. One shown early would sit
     // below the newest row, and every new row would then go in above it instead of at the end.
-    const { messages: visible, gaps: reached } = transport.snapshot();
-    // The payload, not just the id: a surviving message can lose its quoted reply under the
-    // same id, and that change must reach the log. Each payload is serialized once and its
-    // string keys both the change check and the row the item draws.
-    const contents = visible.map((message) => JSON.stringify(message));
-    const key = JSON.stringify(contents) + "|" +
-      reached.map((gap) => `${gap.from}:${gap.to}`).join("|") + "|" +
-      (view?.state ?? "") + "|" + (view?.hasChat === false ? "empty" : "") +
-      `|emotes:${emoteVersion}|badges:${badgeVersion}`;
-    if (key === lastRenderKey) return;
-    lastRenderKey = key;
+    const plan = rows.plan(transport.snapshot(), displayContext());
+    if (plan === null) return;
 
-    ground = opaqueGround(root);
-    const shell = [view?.state, view?.hasChat, view?.channelLogin, view?.channelColor,
-      emoteVersion, badgeVersion, ground].join("|");
-    const rebuild = freshLog || shell !== shellKey || rowNodes.size === 0;
-    freshLog = false;
-    shellKey = shell;
-    if (rebuild) {
+    if (plan.rebuild) {
       rowNodes = new Map();
-      rowContents = new Map();
       log.replaceChildren();
     }
 
-    if (visible.length === 0) {
+    if (plan.empty !== null) {
       rowNodes = new Map();
-      rowContents = new Map();
-      if (view?.state === "starting" || (liveState() && view?.hasChat === false)) {
-        log.textContent = "Waiting for the first chat message…";
-      } else if (view?.hasChat === false) {
-        log.textContent = "Chat was not captured for this recording.";
-      } else {
-        log.textContent = "No chat at this point.";
-      }
+      log.textContent = plan.empty;
       scroll.refresh();
       return;
     }
 
-    // The log in order; gaps sit where they fall among the messages. A message item carries the
-    // content it was drawn from, so a kept row whose content changed redraws in place.
-    const items = [];
-    const pushGap = (gap) => items.push({
-      key: `g:${gap.from}:${gap.to}`, content: null, draw: () => renderGap(gap),
-    });
-    const gapQueue = [...reached];
-    for (const [index, message] of visible.entries()) {
-      while (gapQueue.length > 0 && gapQueue[0].to <= message.mt) pushGap(gapQueue.shift());
-      if (gapQueue.length > 0 && gapQueue[0].from <= message.mt) pushGap(gapQueue.shift());
-      items.push({
-        key: `m:${messageKey(message)}`,
-        content: contents[index],
-        draw: (row) => renderMessage(message, row),
-      });
-    }
-    while (gapQueue.length > 0) pushGap(gapQueue.shift());
-
-    const wanted = new Set(items.map((item) => item.key));
-    for (const [itemKey, node] of rowNodes) {
-      if (!wanted.has(itemKey)) {
-        node.remove();
-        rowNodes.delete(itemKey);
-        rowContents.delete(itemKey);
-      }
+    for (const key of plan.remove) {
+      rowNodes.get(key)?.remove();
+      rowNodes.delete(key);
     }
     // Walk the log once: kept nodes in place are skipped, so playing on only appends at the end
     // and drops pruned rows from the top. `appended` is a new row after every kept one;
@@ -791,18 +553,16 @@ export function createChatPane(root, {
     let appended = false;
     let inserted = false;
     let redrawn = false;
-    for (const item of items) {
+    for (const item of plan.items) {
       let node = rowNodes.get(item.key);
-      if (!node) {
+      if (item.op === "create") {
         node = item.draw();
         rowNodes.set(item.key, node);
-        rowContents.set(item.key, item.content);
         if (cursor === null) appended = true;
         else inserted = true;
-      } else if (item.content !== null && item.content !== rowContents.get(item.key)) {
+      } else if (item.op === "update") {
         // Redraw the same node: the viewer keeps their place and the row's identity.
         item.draw(node);
-        rowContents.set(item.key, item.content);
         redrawn = true;
       }
       if (node === cursor) {
@@ -815,207 +575,11 @@ export function createChatPane(root, {
     // Only new chat at the end animates. Older rows above (backfill) would otherwise leave a
     // following view on the oldest rows, since anchoring holds no anchor at the top. A redraw
     // can shorten a row, so a following view lands on the end again without animating.
-    scroll.rendered({ rebuilt: rebuild, appended, inserted, redrawn, instant });
-  }
-
-  function renderGap(gap) {
-    // `seconds` is wall-clock time; a gap between parts is a single point on the media timeline.
-    const seconds = Math.max(1, Math.round(Number(gap.seconds)));
-    const row = document.createElement("div");
-    row.className = "sk-chat-gap";
-    row.textContent = `Chat unavailable for ${seconds}s`;
-    return row;
-  }
-
-  /** Draws a message row, creating it or redrawing `row` in place when its content changed. */
-  function renderMessage(message, row = document.createElement("div")) {
-    row.className = "sk-chat-row";
-    row.dataset.messageId = message.id || "";
-    row.dataset.mt = String(message.mt);
-    row.classList.toggle("action", Boolean(message.action));
-    row.replaceChildren();
-
-    if (message.reply?.text) {
-      const reply = document.createElement("div");
-      reply.className = "sk-chat-reply";
-      const who = message.reply.display || message.reply.login || "";
-      reply.append(document.createTextNode(`↳ ${who}: `));
-      appendLinkified(reply, message.reply.text);
-      row.append(reply);
-    }
-
-    for (const badge of message.badges || []) {
-      row.append(badgeNode(badge));
-    }
-
-    const name = document.createElement("span");
-    name.className = "sk-chat-name";
-    name.dataset.chatName = "";
-    name.textContent = message.display || message.login || "unknown";
-    const channelColor = Number(view?.channelColor);
-    if (isChannelOwn(message) && Number.isInteger(channelColor) && channelColor > 0) {
-      // The streamer's own messages take the channel colour the drawer shows (ChannelColor).
-      name.dataset.channelColor = String(channelColor);
-      name.style.color = `var(--channel-${channelColor})`;
-    } else {
-      const color = readableNameColor(message.color, ground);
-      if (color) name.style.color = color;
-    }
-    row.append(name);
-
-    const colon = document.createElement("span");
-    colon.className = "sk-chat-colon";
-    colon.textContent = ": ";
-    row.append(colon);
-
-    const text = document.createElement("span");
-    text.className = "sk-chat-text";
-    appendText(text, message.text || "", message.emotes || []);
-    row.append(text);
-    return row;
-  }
-
-  function appendText(parent, value, emotes) {
-    // matchEmotes validates ranges against the code-point array, so the bounds check exists once.
-    const ranges = [];
-    for (const emote of emotes) {
-      for (const range of emote.ranges || []) {
-        if (!range) continue;
-        ranges.push({ from: range.from, to: range.to, id: emote.id });
-      }
-    }
-
-    for (const segment of matchEmotes(value, ranges, emoteCatalog)) {
-      if (segment.type === "emote") {
-        parent.append(emoteImage(segment.entry, segment.text));
-      } else if (segment.type === "native") {
-        parent.append(nativeEmoteImage(segment.id, segment.text));
-      } else {
-        appendLinkified(parent, segment.text);
-      }
-    }
-  }
-
-  /** Appends text with absolute http(s) URLs as safe links; message text is never parsed as HTML. */
-  function appendLinkified(parent, value) {
-    for (const segment of linkify(value)) {
-      if (segment.type === "link") {
-        const link = document.createElement("a");
-        link.href = segment.href;
-        link.textContent = segment.text;
-        link.target = "_blank";
-        link.rel = "noopener noreferrer nofollow";
-        parent.append(link);
-      } else {
-        parent.append(document.createTextNode(segment.text));
-      }
-    }
-  }
-
-  /** The shared alt/title and lazy/async attributes for emotes and badges. */
-  function applyImageAttributes(image, { src, srcset, code }) {
-    image.src = src;
-    if (srcset) image.setAttribute("srcset", srcset);
-    image.alt = code;
-    image.title = code;
-    image.setAttribute("loading", "lazy");
-    image.setAttribute("decoding", "async");
-  }
-
-  function nativeEmoteImage(id, name) {
-    if (typeof id !== "string" || !/^[A-Za-z0-9_]+$/.test(id)) {
-      return document.createTextNode(name);
-    }
-    const image = document.createElement("img");
-    const base = `https://static-cdn.jtvnw.net/emoticons/v2/${encodeURIComponent(id)}/default/dark`;
-    applyImageAttributes(image, {
-      src: `${base}/1.0`,
-      srcset: `${base}/1.0 1x, ${base}/2.0 2x, ${base}/3.0 3x`,
-      code: name,
-    });
-    return image;
-  }
-
-  function safeSrcSet(value) {
-    if (typeof value !== "string") return "";
-    const candidates = value.split(",").map((candidate) => candidate.trim()).filter(Boolean);
-    if (candidates.length === 0) return "";
-    for (const candidate of candidates) {
-      if (!isHttpsUrl(candidate.split(/\s+/)[0])) return "";
-    }
-    return candidates.join(", ");
-  }
-
-  /** The set/version lookup key, or null when the stored badge is malformed. */
-  function badgeKey(badge) {
-    if (typeof badge?.set !== "string" || typeof badge?.version !== "string") return null;
-    return badgeLookupKey(badge.set, badge.version);
-  }
-
-  /** The existing text chip, used both for unknown badges and for failed images. */
-  function badgeChip(badge) {
-    const label = BADGE_LABELS[badge.set] || badge.set;
-    const chip = document.createElement("span");
-    chip.className = "sk-chat-badge";
-    chip.dataset.chatBadge = "";
-    chip.textContent = label;
-    chip.title = badge.info ? `${label} ${badge.info}` : label;
-    return chip;
-  }
-
-  /** A catalog image when set and version match, otherwise the text chip. */
-  function badgeNode(badge) {
-    const key = badgeKey(badge);
-    const entry = key ? badgeCatalog.get(key) : null;
-    if (!entry || failedBadges.has(key)) return badgeChip(badge);
-
-    const image = document.createElement("img");
-    image.className = "sk-chat-badge-img";
-    image.dataset.chatBadge = "";
-    applyImageAttributes(image, {
-      src: entry.src,
-      srcset: safeSrcSet(entry.srcset),
-      code: entry.title,
-    });
-    image.title = badge.info ? `${entry.title} ${badge.info}` : entry.title;
-    image.setAttribute("referrerpolicy", "no-referrer");
-    // The error handler replaces this image with its chip; the row never retries it.
-    image.dataset.badgeKey = key;
-    image.dataset.badgeSet = badge.set;
-    image.dataset.badgeInfo = badge.info || "";
-    return image;
-  }
-
-  function emoteImage(entry, code) {
-    if (failedEmotes.has(code) || !isHttpsUrl(entry?.src)) return document.createTextNode(code);
-    const image = document.createElement("img");
-    applyImageAttributes(image, {
-      src: entry.src,
-      srcset: safeSrcSet(entry.srcset),
-      code,
-    });
-    image.setAttribute("referrerpolicy", "no-referrer");
-    // The error handler replaces the image with this code; the row never retries it.
-    image.dataset.emoteCode = code;
-    return image;
+    scroll.rendered({ rebuilt: plan.rebuild, appended, inserted, redrawn, instant });
   }
 
   function onImageError(event) {
-    const image = event.target;
-    const code = image?.dataset?.emoteCode;
-    if (code) {
-      failedEmotes.add(code);
-      image.replaceWith(document.createTextNode(code));
-      return;
-    }
-
-    const key = image?.dataset?.badgeKey;
-    if (!key) return;
-    failedBadges.add(key);
-    image.replaceWith(badgeChip({
-      set: image.dataset.badgeSet,
-      info: image.dataset.badgeInfo || null,
-    }));
+    failImage(event.target, { failedEmotes, failedBadges });
   }
 
   function onPlayhead(event) {
@@ -1029,31 +593,13 @@ export function createChatPane(root, {
   }
 
   /**
-   * Writes the viewer's font size and weight (Settings › Chat) onto the pane root, as the custom
-   * properties the CSS reads and the data attributes the tests read. C# owns the bounds; this
-   * only applies them, so the log reflows without a refetch or a row rebuild. A missing value is
-   * not a number, so an older payload cannot zero the painted state.
-   */
-  function applyTypography(scale, weight) {
-    if (!root) return;
-    if (typeof scale === "number" && Number.isFinite(scale)) {
-      root.dataset.fontScale = String(scale);
-      root.style.setProperty("--sk-chat-font-scale", String(scale));
-    }
-    if (typeof weight === "number" && Number.isFinite(weight)) {
-      root.dataset.fontWeight = String(weight);
-      root.style.setProperty("--sk-chat-font-weight", String(weight));
-    }
-  }
-
-  /**
    * Applies a Settings › Chat typography change to the open pane. A following log stays at its
    * newest row after the reflow; a scrolled-back log keeps the viewer's place, which the
    * browser's scroll anchoring holds. No refetch and no rebuild.
    */
   function setTypography(scale, weight) {
     if (disposed) return;
-    applyTypography(scale, weight);
+    applyTypography(root, scale, weight);
     scroll.reflowed();
   }
 
