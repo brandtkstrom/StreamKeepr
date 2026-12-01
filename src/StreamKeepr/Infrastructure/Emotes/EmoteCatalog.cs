@@ -1,4 +1,4 @@
-using System.Collections.Concurrent;
+using StreamKeepr.Infrastructure.Catalogs;
 
 namespace StreamKeepr.Infrastructure.Emotes;
 
@@ -25,17 +25,6 @@ internal interface IEmoteProvider
 
     /// <summary>Builds the image URLs for a validated entry.</summary>
     EmoteImageSet GetImageSet(EmoteCatalogEntry entry);
-}
-
-/// <summary>
-/// Resolves a channel login to the numeric Twitch user ID that providers key catalogs by.
-/// The production implementation resolves from the stored channel list first and Helix second,
-/// and its five-minute cache memoizes either result.
-/// </summary>
-internal interface IEmoteChannelResolver
-{
-    /// <summary>Returns the numeric user ID, or null when the login cannot be resolved.</summary>
-    Task<string?> ResolveAsync(string login, CancellationToken ct);
 }
 
 /// <summary>
@@ -70,91 +59,15 @@ internal static class BttvEmoteImage
         EmoteImageSet.ForSizes(size => $"{host}/emote/{entry.Id}/{size}.webp");
 }
 
-/// <summary>
-/// Keeps a cache dictionary bounded: above <paramref name="limit"/> entries it first removes
-/// expired slots, then arbitrary slots until the size is back under the limit. The second pass
-/// is what bounds the cache when every entry is still fresh. A caller can protect slots with
-/// <paramref name="canRemove"/>; if every remaining entry is protected, the cache can stay above
-/// the limit until a later trim.
-/// </summary>
-internal static class BoundedEmoteCache
-{
-    public static void Trim<T>(
-        ConcurrentDictionary<string, SingleFlightSlot<T>> cache,
-        int limit,
-        DateTimeOffset now,
-        TimeSpan ttl,
-        Func<T, DateTimeOffset> fetchedAt,
-        Func<SingleFlightSlot<T>, bool>? canRemove = null)
-        where T : class
-    {
-        if (cache.Count <= limit)
-            return;
-
-        foreach (KeyValuePair<string, SingleFlightSlot<T>> entry in cache)
-        {
-            if (canRemove is not null && !canRemove(entry.Value))
-                continue;
-
-            if (entry.Value.Value is not { } value || now - fetchedAt(value) >= ttl)
-                cache.TryRemove(entry.Key, out _);
-        }
-
-        foreach (string key in cache.Keys)
-        {
-            if (cache.Count <= limit)
-                break;
-
-            if (canRemove is not null &&
-                cache.TryGetValue(key, out SingleFlightSlot<T>? slot) &&
-                !canRemove(slot))
-            {
-                continue;
-            }
-
-            cache.TryRemove(key, out _);
-        }
-    }
-}
-
-/// <summary>Why a provider refresh failed, so diagnostics never report a fake success status.</summary>
-internal enum EmoteProviderFailureKind
-{
-    HttpStatus,
-    InvalidPayload,
-    TooLarge,
-}
-
-/// <summary>
-/// One cached value with a single-flight gate. The gate serialises refreshes for one cache key;
-/// callers check <see cref="Value"/> before waiting and again after acquiring the gate.
-/// </summary>
-internal sealed class SingleFlightSlot<T> where T : class
-{
-    private T? _value;
-
-    public SemaphoreSlim Gate { get; } = new(1, 1);
-
-    public T? Value
-    {
-        get => Volatile.Read(ref _value);
-        set => Volatile.Write(ref _value, value);
-    }
-}
-
 /// <summary>A provider failure that carries enough context for the service's single warning.</summary>
 internal sealed class EmoteProviderException(
     string providerId,
     int? httpStatus,
     string message,
-    EmoteProviderFailureKind kind = EmoteProviderFailureKind.HttpStatus) : Exception(message)
+    CatalogFailureKind kind = CatalogFailureKind.HttpStatus)
+    : CatalogSourceException(httpStatus, message, kind)
 {
     public string ProviderId { get; } = providerId;
-
-    /// <summary>The HTTP status, or null when the failure is not an HTTP response.</summary>
-    public int? HttpStatus { get; } = httpStatus;
-
-    public EmoteProviderFailureKind Kind { get; } = kind;
 
     /// <summary>A non-success response from the provider, classified as an HTTP failure.</summary>
     public static EmoteProviderException HttpFailure(
@@ -171,7 +84,7 @@ internal sealed class EmoteProviderException(
             providerId,
             httpStatus: null,
             $"{providerName} returned an invalid {scope} catalog.",
-            EmoteProviderFailureKind.InvalidPayload);
+            CatalogFailureKind.InvalidPayload);
 
     /// <summary>A body larger than <see cref="EmoteCatalogRules.MaxResponseBytes"/>.</summary>
     public static EmoteProviderException ResponseTooLarge(string providerId, string providerName) =>
@@ -179,5 +92,5 @@ internal sealed class EmoteProviderException(
             providerId,
             httpStatus: null,
             $"{providerName} catalog response exceeded the response size limit.",
-            EmoteProviderFailureKind.TooLarge);
+            CatalogFailureKind.TooLarge);
 }

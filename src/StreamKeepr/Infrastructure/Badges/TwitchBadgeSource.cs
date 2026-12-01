@@ -3,7 +3,6 @@ using System.Net.Http.Headers;
 using System.Text.Json;
 using Microsoft.Extensions.Options;
 using StreamKeepr.Configuration;
-using StreamKeepr.Infrastructure.Emotes;
 using StreamKeepr.Infrastructure.Http;
 using StreamKeepr.Infrastructure.Twitch;
 
@@ -30,7 +29,7 @@ internal sealed class TwitchBadgeSource(
     public Task<IReadOnlyList<BadgeCatalogEntry>> GetChannelAsync(
         string broadcasterId, CancellationToken ct)
     {
-        if (!EmoteCatalogRules.IsValidChannelId(broadcasterId))
+        if (!TwitchUserId.IsValid(broadcasterId))
             throw new ArgumentException("A numeric Twitch user ID is required.", nameof(broadcasterId));
 
         return GetCatalogAsync(

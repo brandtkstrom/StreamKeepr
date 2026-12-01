@@ -1,4 +1,5 @@
-using System.Collections.Concurrent;
+using StreamKeepr.Infrastructure.Catalogs;
+using StreamKeepr.Infrastructure.Twitch;
 
 namespace StreamKeepr.Infrastructure.Emotes;
 
@@ -19,107 +20,126 @@ internal sealed record EmoteCatalogResult(
 /// a slow resolver cannot keep a cold global catalog from being fetched inside the shared
 /// three-second budget; channel scopes start once an ID is known. Global catalogs are cached
 /// once per provider and channel catalogs once per provider and channel ID, both for five
-/// minutes with a single in-flight refresh per key. A failed refresh serves that scope's cached
-/// catalog when one exists and otherwise leaves the scope out.
+/// minutes by the shared <see cref="CatalogCache{T}"/>. A failed refresh serves that scope's
+/// cached catalog when one exists and otherwise leaves the scope out. This service keeps only
+/// provider composition, ordering, dedupe, and payload normalization.
 /// </summary>
-internal sealed class EmoteCatalogService(
-    IEnumerable<IEmoteProvider> providers,
-    IEmoteChannelResolver resolver,
-    IEmoteProviderSettings settings,
-    TimeProvider clock,
-    ILogger<EmoteCatalogService> logger)
+internal sealed class EmoteCatalogService
 {
     public static readonly TimeSpan CacheTtl = TimeSpan.FromMinutes(5);
 
     public static readonly TimeSpan ProviderTimeout = TimeSpan.FromSeconds(3);
 
-    // The global cache is bounded by the provider count; channel entries get an explicit cap.
     private const int ChannelCacheLimit = 128;
 
-    private readonly ConcurrentDictionary<string, SingleFlightSlot<CatalogScope>> _globalCatalogs =
-        new(StringComparer.Ordinal);
+    private readonly IEnumerable<IEmoteProvider> _providers;
+    private readonly ITwitchUserIdResolver _resolver;
+    private readonly IEmoteProviderSettings _settings;
+    private readonly TimeProvider _clock;
+    private readonly ILogger<EmoteCatalogService> _logger;
 
-    private readonly ConcurrentDictionary<string, SingleFlightSlot<CatalogScope>> _channelCatalogs =
-        new(StringComparer.Ordinal);
+    // The global cache is bounded by the provider count; channel entries get an explicit cap.
+    private readonly CatalogCache<EmoteCatalogEntry> _globalCatalogs;
+    private readonly CatalogCache<EmoteCatalogEntry> _channelCatalogs;
+
+    public EmoteCatalogService(
+        IEnumerable<IEmoteProvider> providers,
+        ITwitchUserIdResolver resolver,
+        IEmoteProviderSettings settings,
+        TimeProvider clock,
+        ILogger<EmoteCatalogService> logger)
+    {
+        _providers = providers;
+        _resolver = resolver;
+        _settings = settings;
+        _clock = clock;
+        _logger = logger;
+        _globalCatalogs = new(clock, CacheTtl, CatalogCache<EmoteCatalogEntry>.Unbounded);
+        _channelCatalogs = new(clock, CacheTtl, ChannelCacheLimit);
+    }
 
     public async Task<EmoteCatalogResult> GetCatalogAsync(string login, CancellationToken ct)
     {
         // Enablement is an app setting (ADR-0011 addendum); a disabled provider is never called.
-        IEmoteProvider[] enabled = providers.Where(provider => settings.IsEnabled(provider.Id)).ToArray();
+        IEmoteProvider[] enabled = _providers.Where(provider => _settings.IsEnabled(provider.Id)).ToArray();
         if (enabled.Length == 0)
             return EmoteCatalogResult.Unavailable;
 
-        using var budget = new CancellationTokenSource();
-        using ITimer timer = clock.CreateTimer(
-            static state => ((CancellationTokenSource)state!).Cancel(),
-            budget,
-            ProviderTimeout,
-            Timeout.InfiniteTimeSpan);
-        using CancellationTokenSource linked =
-            CancellationTokenSource.CreateLinkedTokenSource(ct, budget.Token);
+        // One shared budget covers the whole provider fan-out and the channel-ID lookup.
+        using var budget = new CatalogBudget(_clock, ProviderTimeout, ct);
+        CancellationToken work = budget.Token;
 
         // Start every global refresh before resolution. A slow resolver then cannot consume the
         // budget before a cold global catalog has started fetching (REQ-012).
-        Task<CatalogScope?>[] globalTasks = enabled
-            .Select(provider => RefreshGlobalAsync(provider, linked.Token, ct))
+        Task<CatalogScope<EmoteCatalogEntry>?>[] globalTasks = enabled
+            .Select(provider => RefreshGlobalAsync(provider, work, ct))
             .ToArray();
 
         string? channelId;
         try
         {
-            channelId = await ResolveChannelAsync(login, linked.Token, ct);
+            channelId = await ResolveChannelAsync(login, work, ct);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
             // The caller left. Observe the refreshes already in flight, then propagate.
-            await Task.WhenAll(globalTasks).ConfigureAwait(false);
+            await ObserveAsync(globalTasks);
             throw;
         }
 
-        Task<CatalogScope?>[] channelTasks = channelId is null
+        Task<CatalogScope<EmoteCatalogEntry>?>[] channelTasks = channelId is null
             ? []
             : enabled
-                .Select(provider => RefreshChannelAsync(provider, channelId, linked.Token, ct))
+                .Select(provider => RefreshChannelAsync(provider, channelId, work, ct))
                 .ToArray();
-
-        Task<CatalogScope?[]> globalResults = Task.WhenAll(globalTasks);
-        Task<CatalogScope?[]> channelResults = Task.WhenAll(channelTasks);
 
         // Wait for both sets before reading either result, so caller cancellation never leaves
         // a started refresh unobserved.
-        await Task.WhenAll(globalResults, channelResults).ConfigureAwait(false);
-        CatalogScope?[] globals = await globalResults.ConfigureAwait(false);
-        CatalogScope?[] channels = await channelResults.ConfigureAwait(false);
+        await ObserveAsync([.. globalTasks, .. channelTasks]);
+        CatalogScope<EmoteCatalogEntry>?[] globals = await Task.WhenAll(globalTasks);
+        CatalogScope<EmoteCatalogEntry>?[] channels = await Task.WhenAll(channelTasks);
 
         var entries = new List<EmoteCatalogItem>();
         var seen = new HashSet<string>(StringComparer.Ordinal);
-        var providerScopes = new List<CatalogScope>(enabled.Length);
+        var served = new List<CatalogScope<EmoteCatalogEntry>>(enabled.Length * 2);
 
         for (int index = 0; index < enabled.Length; index++)
         {
-            CatalogScope? scope = Combine([
+            IEmoteProvider provider = enabled[index];
+
+            // Channel before global within a provider; providers in registration order.
+            foreach (CatalogScope<EmoteCatalogEntry>? scope in new[]
+            {
                 channelId is null ? null : channels[index],
                 globals[index],
-            ]);
-            if (scope is null)
-                continue;
-
-            providerScopes.Add(scope);
-            IEmoteProvider provider = enabled[index];
-            foreach (EmoteCatalogEntry entry in scope.Entries)
+            })
             {
-                if (!seen.Add(entry.Code))
+                if (scope is null)
                     continue;
 
-                entries.Add(new EmoteCatalogItem(
-                    provider.Id, entry, provider.GetImageSet(entry)));
+                served.Add(scope);
+                foreach (EmoteCatalogEntry entry in scope.Entries)
+                {
+                    if (!seen.Add(entry.Code))
+                        continue;
+
+                    entries.Add(new EmoteCatalogItem(
+                        provider.Id, entry, provider.GetImageSet(entry)));
+                }
             }
         }
 
-        return Combine(providerScopes) is { } catalog
-            ? new EmoteCatalogResult(true, catalog.Stale, catalog.FetchedAt, entries)
+        return CatalogScope.Rollup(served) is { } freshness
+            ? new EmoteCatalogResult(true, freshness.Stale, freshness.FetchedAt, entries)
             : EmoteCatalogResult.Unavailable;
     }
+
+    private static Task ObserveAsync(IEnumerable<Task> tasks) =>
+        Task.WhenAll(tasks).ContinueWith(
+            static _ => { },
+            CancellationToken.None,
+            TaskContinuationOptions.ExecuteSynchronously,
+            TaskScheduler.Default);
 
     private async Task<string?> ResolveChannelAsync(
         string login, CancellationToken work, CancellationToken callerCt)
@@ -129,161 +149,47 @@ internal sealed class EmoteCatalogService(
 
         try
         {
-            return await resolver.ResolveAsync(login, work);
+            return await _resolver.ResolveAsync(login, work);
         }
         catch (OperationCanceledException exception) when (!callerCt.IsCancellationRequested)
         {
-            logger.LogWarning(
+            _logger.LogWarning(
                 "Emote channel ID resolution timed out for {Login}; serving global emotes only: {Reason}",
                 login,
-                EmoteFailure.Describe(exception).Reason);
+                CatalogFailure.Describe(exception).Reason);
             return null;
         }
     }
 
-    private Task<CatalogScope?> RefreshGlobalAsync(
-        IEmoteProvider provider, CancellationToken work, CancellationToken callerCt)
-    {
-        SingleFlightSlot<CatalogScope> slot = _globalCatalogs.GetOrAdd(
-            provider.Id, static _ => new SingleFlightSlot<CatalogScope>());
-
-        return RefreshScopeAsync(
-            provider,
-            slot,
-            scope: "global",
-            channelId: null,
+    private Task<CatalogScope<EmoteCatalogEntry>?> RefreshGlobalAsync(
+        IEmoteProvider provider, CancellationToken work, CancellationToken callerCt) =>
+        _globalCatalogs.GetAsync(
+            provider.Id,
+            async token => Normalize(await provider.GetGlobalAsync(token)),
             work,
             callerCt,
-            token => provider.GetGlobalAsync(token));
-    }
+            exception => LogRefreshFailure(provider, "global", null, exception));
 
-    private Task<CatalogScope?> RefreshChannelAsync(
+    private Task<CatalogScope<EmoteCatalogEntry>?> RefreshChannelAsync(
         IEmoteProvider provider,
         string channelId,
         CancellationToken work,
-        CancellationToken callerCt)
-    {
-        string key = $"{provider.Id}:{channelId}";
-        if (!_channelCatalogs.TryGetValue(key, out SingleFlightSlot<CatalogScope>? slot))
-        {
-            BoundedEmoteCache.Trim(
-                _channelCatalogs,
-                ChannelCacheLimit,
-                clock.GetUtcNow(),
-                CacheTtl,
-                static cached => cached.FetchedAt);
-            slot = _channelCatalogs.GetOrAdd(
-                key, static _ => new SingleFlightSlot<CatalogScope>());
-        }
-
-        return RefreshScopeAsync(
-            provider,
-            slot,
-            scope: "channel",
-            channelId,
+        CancellationToken callerCt) =>
+        _channelCatalogs.GetAsync(
+            $"{provider.Id}:{channelId}",
+            async token => Normalize(await provider.GetChannelAsync(channelId, token)),
             work,
             callerCt,
-            token => provider.GetChannelAsync(channelId, token));
-    }
-
-    /// <summary>
-    /// Returns the scope's fresh cache, refreshes it under its single-flight gate, or falls back
-    /// to its stale cache. A failure with no cache leaves the scope out. <see cref="CatalogScope.Stale"/>
-    /// is decided here, when the scope is read, so a later scope's fetch cannot retroactively
-    /// make an earlier fresh catalog stale.
-    /// </summary>
-    private async Task<CatalogScope?> RefreshScopeAsync(
-        IEmoteProvider provider,
-        SingleFlightSlot<CatalogScope> slot,
-        string scope,
-        string? channelId,
-        CancellationToken work,
-        CancellationToken callerCt,
-        Func<CancellationToken, Task<IReadOnlyList<EmoteCatalogEntry>>> fetch)
-    {
-        // The shared budget may have expired during channel-ID resolution or the other scope.
-        if (work.IsCancellationRequested)
-            return Served(slot.Value, clock.GetUtcNow());
-
-        DateTimeOffset now = clock.GetUtcNow();
-        if (IsFresh(slot.Value, now))
-            return slot.Value;
-
-        bool acquired = false;
-        try
-        {
-            try
-            {
-                await slot.Gate.WaitAsync(work);
-                acquired = true;
-            }
-            catch (OperationCanceledException) when (!callerCt.IsCancellationRequested)
-            {
-                return Served(slot.Value, clock.GetUtcNow());
-            }
-
-            now = clock.GetUtcNow();
-            if (IsFresh(slot.Value, now))
-                return slot.Value;
-
-            try
-            {
-                IReadOnlyList<EmoteCatalogEntry> entries = await fetch(work);
-                DateTimeOffset fetchedAt = clock.GetUtcNow();
-                var cached = new CatalogScope(Normalize(entries), fetchedAt);
-                slot.Value = cached;
-                return cached;
-            }
-            catch (Exception exception) when (!callerCt.IsCancellationRequested)
-            {
-                LogRefreshFailure(provider, scope, channelId, exception);
-                return Served(slot.Value, clock.GetUtcNow());
-            }
-        }
-        finally
-        {
-            if (acquired)
-                slot.Gate.Release();
-        }
-    }
-
-    /// <summary>
-    /// Rolls up scopes in order: channel before global within a provider, and providers in
-    /// registration order. The caller supplies the order; this helper only concatenates entries,
-    /// takes the earliest fetch time, and ORs the stale flags decided at scope-read time.
-    /// </summary>
-    private static CatalogScope? Combine(IEnumerable<CatalogScope?> scopes)
-    {
-        CatalogScope[] available = scopes
-            .Where(scope => scope is not null)
-            .Select(scope => scope!)
-            .ToArray();
-        if (available.Length == 0)
-            return null;
-
-        return new CatalogScope(
-            [.. available.SelectMany(scope => scope.Entries)],
-            available.Min(scope => scope.FetchedAt),
-            available.Any(scope => scope.Stale));
-    }
-
-    /// <summary>Marks a cached scope stale when it is older than the TTL at the moment it is read.</summary>
-    private static CatalogScope? Served(CatalogScope? cached, DateTimeOffset now) =>
-        cached is null
-            ? null
-            : cached with { Stale = !IsFresh(cached, now) };
-
-    private static bool IsFresh(CatalogScope? cached, DateTimeOffset now) =>
-        cached is not null && now - cached.FetchedAt < CacheTtl;
+            exception => LogRefreshFailure(provider, "channel", channelId, exception));
 
     private void LogRefreshFailure(
         IEmoteProvider provider, string scope, string? channelId, Exception exception)
     {
-        (int? httpStatus, string reason) = EmoteFailure.Describe(exception);
+        (int? httpStatus, string reason) = CatalogFailure.Describe(exception);
 
         // ChannelId and HttpStatus stay null rather than "global"/"none" so sinks can filter
         // on real IDs and numeric statuses; Scope already says which catalog failed.
-        logger.LogWarning(
+        _logger.LogWarning(
             exception,
             "Emote catalog refresh failed for {ProviderId} {Scope} emotes " +
             "(channel {ChannelId}, HTTP {HttpStatus}): {Reason}",
@@ -300,7 +206,4 @@ internal sealed class EmoteCatalogService(
             .Where(EmoteCatalogRules.IsUsable)
             .Take(EmoteCatalogRules.MaxEntriesPerCatalog)
             .ToArray();
-
-    private sealed record CatalogScope(
-        IReadOnlyList<EmoteCatalogEntry> Entries, DateTimeOffset FetchedAt, bool Stale = false);
 }

@@ -3,6 +3,7 @@ using Microsoft.Extensions.Time.Testing;
 using StreamKeepr.Infrastructure.Badges;
 using StreamKeepr.Tests.Emotes;
 using StreamKeepr.Tests.Hosting;
+using StreamKeepr.Infrastructure.Twitch;
 
 namespace StreamKeepr.Tests.Badges;
 
@@ -58,7 +59,7 @@ public sealed class BadgeCatalogServiceTests
                 ]);
             },
         };
-        var resolver = new FakeEmoteChannelResolver("9100001");
+        var resolver = new FakeTwitchUserIdResolver("9100001");
         BadgeCatalogService service = Create(source, resolver);
 
         BadgeCatalogResult result =
@@ -84,7 +85,7 @@ public sealed class BadgeCatalogServiceTests
             Global = _ => Task.FromResult<IReadOnlyList<BadgeCatalogEntry>>(
                 [BadgeTestData.Entry()]),
         };
-        var resolver = new FakeEmoteChannelResolver();
+        var resolver = new FakeTwitchUserIdResolver();
         BadgeCatalogService service = Create(source, resolver);
 
         BadgeCatalogResult result =
@@ -107,7 +108,7 @@ public sealed class BadgeCatalogServiceTests
                 [BadgeTestData.Entry()]),
             Channel = (_, _) => Task.FromResult<IReadOnlyList<BadgeCatalogEntry>>([]),
         };
-        var resolver = new FakeEmoteChannelResolver("9100001");
+        var resolver = new FakeTwitchUserIdResolver("9100001");
         BadgeCatalogService service = Create(source, resolver);
 
         BadgeCatalogResult result =
@@ -302,7 +303,7 @@ public sealed class BadgeCatalogServiceTests
                 Task.FromResult<IReadOnlyList<BadgeCatalogEntry>>(
                     [BadgeTestData.Entry("bits", broadcasterId)]),
         };
-        var resolver = new FakeEmoteChannelResolver
+        var resolver = new FakeTwitchUserIdResolver
         {
             Resolve = (login, _) => Task.FromResult<string?>(
                 login == "one" ? "111" : "222"),
@@ -333,7 +334,7 @@ public sealed class BadgeCatalogServiceTests
             Channel = (_, _) => throw BadgeCatalogException.HttpFailure(503),
         };
         BadgeCatalogService service =
-            Create(source, new FakeEmoteChannelResolver("9100001"));
+            Create(source, new FakeTwitchUserIdResolver("9100001"));
 
         BadgeCatalogResult result =
             await service.GetCatalogAsync("mock_nova", CancellationToken.None);
@@ -360,7 +361,7 @@ public sealed class BadgeCatalogServiceTests
                 [BadgeTestData.Entry("subscriber", "0", "Nova Subscriber")]),
         };
         BadgeCatalogService service =
-            Create(source, new FakeEmoteChannelResolver("9100001"));
+            Create(source, new FakeTwitchUserIdResolver("9100001"));
 
         BadgeCatalogResult result =
             await service.GetCatalogAsync("mock_nova", CancellationToken.None);
@@ -395,7 +396,7 @@ public sealed class BadgeCatalogServiceTests
             },
         };
         BadgeCatalogService service =
-            Create(source, new FakeEmoteChannelResolver("9100001"));
+            Create(source, new FakeTwitchUserIdResolver("9100001"));
         await service.GetCatalogAsync("mock_nova", CancellationToken.None);
 
         _clock.Advance(BadgeCatalogService.CacheTtl);
@@ -434,7 +435,7 @@ public sealed class BadgeCatalogServiceTests
             },
         };
         BadgeCatalogService service =
-            Create(source, new FakeEmoteChannelResolver("9100001"));
+            Create(source, new FakeTwitchUserIdResolver("9100001"));
         await service.GetCatalogAsync("mock_nova", CancellationToken.None);
 
         _clock.Advance(BadgeCatalogService.CacheTtl);
@@ -465,7 +466,7 @@ public sealed class BadgeCatalogServiceTests
             },
         };
         BadgeCatalogService service =
-            Create(source, new FakeEmoteChannelResolver("9100001"));
+            Create(source, new FakeTwitchUserIdResolver("9100001"));
 
         Task<BadgeCatalogResult> first =
             service.GetCatalogAsync("mock_nova", CancellationToken.None);
@@ -488,7 +489,7 @@ public sealed class BadgeCatalogServiceTests
             Global = _ => Task.FromResult<IReadOnlyList<BadgeCatalogEntry>>(
                 [BadgeTestData.Entry()]),
         };
-        var resolver = new FakeEmoteChannelResolver { Hang = true };
+        var resolver = new FakeTwitchUserIdResolver { Hang = true };
         BadgeCatalogService service = Create(source, resolver);
 
         Task<BadgeCatalogResult> pending =
@@ -521,7 +522,7 @@ public sealed class BadgeCatalogServiceTests
                 return [BadgeTestData.Entry("subscriber", "0", "Nova Subscriber")];
             },
         };
-        var resolver = new FakeEmoteChannelResolver
+        var resolver = new FakeTwitchUserIdResolver
         {
             Resolve = (_, _) =>
             {
@@ -560,7 +561,7 @@ public sealed class BadgeCatalogServiceTests
             },
         };
         BadgeCatalogService service =
-            Create(source, new FakeEmoteChannelResolver("9100001"));
+            Create(source, new FakeTwitchUserIdResolver("9100001"));
         await service.GetCatalogAsync("mock_nova", CancellationToken.None);
 
         _clock.Advance(BadgeCatalogService.CacheTtl);
@@ -589,7 +590,7 @@ public sealed class BadgeCatalogServiceTests
                 [BadgeTestData.Entry("subscriber", "0", $"Channel {++calls}")]),
         };
         BadgeCatalogService service =
-            Create(source, new FakeEmoteChannelResolver("9100001"));
+            Create(source, new FakeTwitchUserIdResolver("9100001"));
 
         BadgeCatalogResult first =
             await service.GetCatalogAsync("mock_nova", CancellationToken.None);
@@ -628,7 +629,7 @@ public sealed class BadgeCatalogServiceTests
                 [BadgeTestData.Entry("bits", "100", "Channel")]),
         };
         BadgeCatalogService service =
-            Create(source, new FakeEmoteChannelResolver("9100001"));
+            Create(source, new FakeTwitchUserIdResolver("9100001"));
         await service.GetCatalogAsync("mock_nova", CancellationToken.None);
 
         _clock.Advance(BadgeCatalogService.CacheTtl);
@@ -654,7 +655,7 @@ public sealed class BadgeCatalogServiceTests
             Global = _ => Task.FromResult<IReadOnlyList<BadgeCatalogEntry>>(
                 [BadgeTestData.Entry()]),
         };
-        var resolver = new FakeEmoteChannelResolver
+        var resolver = new FakeTwitchUserIdResolver
         {
             Resolve = (login, _) => Task.FromResult<string?>(login["chan".Length..]),
         };
@@ -697,10 +698,10 @@ public sealed class BadgeCatalogServiceTests
     }
 
     private BadgeCatalogService Create(
-        StubBadgeSource source, FakeEmoteChannelResolver? resolver = null) =>
+        StubBadgeSource source, FakeTwitchUserIdResolver? resolver = null) =>
         new(
             source,
-            resolver ?? new FakeEmoteChannelResolver(),
+            resolver ?? new FakeTwitchUserIdResolver(),
             _clock,
             _loggerFactory.CreateLogger<BadgeCatalogService>());
 }

@@ -340,7 +340,7 @@ public sealed class EmoteEndpointTests
     [Fact]
     public async Task Enabled_endpoint_returns_channel_entries_before_global_entries()
     {
-        var resolver = new FakeEmoteChannelResolver("12345");
+        var resolver = new FakeTwitchUserIdResolver("12345");
         var handler = new StubHttpMessageHandler((request, _) =>
             Task.FromResult(EmoteTestData.Json(
                 request.RequestUri!.AbsolutePath.Contains("/users/twitch/", StringComparison.Ordinal)
@@ -369,7 +369,7 @@ public sealed class EmoteEndpointTests
     [Fact]
     public async Task An_unresolved_channel_returns_global_entries_only()
     {
-        var resolver = new FakeEmoteChannelResolver();
+        var resolver = new FakeTwitchUserIdResolver();
         var handler = new StubHttpMessageHandler(
             (_, _) => Task.FromResult(EmoteTestData.Json(GlobalJson)));
         using StreamKeeprAppFactory factory = CreateFactory(
@@ -391,7 +391,7 @@ public sealed class EmoteEndpointTests
     [Fact]
     public async Task A_disabled_feature_does_not_resolve_the_channel()
     {
-        var resolver = new FakeEmoteChannelResolver
+        var resolver = new FakeTwitchUserIdResolver
         {
             Resolve = (_, _) => throw new InvalidOperationException("must not resolve"),
         };
@@ -442,7 +442,7 @@ public sealed class EmoteEndpointTests
     [Fact]
     public async Task A_channel_failure_still_returns_the_global_catalog()
     {
-        var resolver = new FakeEmoteChannelResolver("12345");
+        var resolver = new FakeTwitchUserIdResolver("12345");
         var handler = new StubHttpMessageHandler((request, _) =>
             Task.FromResult(
                 request.RequestUri!.AbsolutePath.Contains("/users/twitch/", StringComparison.Ordinal)
@@ -467,7 +467,7 @@ public sealed class EmoteEndpointTests
     [Fact]
     public async Task A_global_failure_still_returns_the_channel_catalog()
     {
-        var resolver = new FakeEmoteChannelResolver("12345");
+        var resolver = new FakeTwitchUserIdResolver("12345");
         var handler = new StubHttpMessageHandler((request, _) =>
             Task.FromResult(
                 request.RequestUri!.AbsolutePath.Contains("/users/twitch/", StringComparison.Ordinal)
@@ -548,7 +548,7 @@ public sealed class EmoteEndpointTests
                 ? EmoteTestData.Json(HttpStatusCode.NotFound, """{"error_code":12000}""")
                 : EmoteTestData.Json(SevenTvGlobalJson)));
         using StreamKeeprAppFactory factory = CreateFactory(
-            handler, enabled: false, sevenTv: true, resolver: new FakeEmoteChannelResolver("71092938"));
+            handler, enabled: false, sevenTv: true, resolver: new FakeTwitchUserIdResolver("71092938"));
         using HttpClient client = factory.CreateClient();
 
         using HttpResponseMessage response =
@@ -571,7 +571,7 @@ public sealed class EmoteEndpointTests
                 ? EmoteTestData.Json(SevenTvChannelJson)
                 : EmoteTestData.Json(SevenTvGlobalJson)));
         using StreamKeeprAppFactory factory = CreateFactory(
-            handler, enabled: false, sevenTv: true, resolver: new FakeEmoteChannelResolver("71092938"));
+            handler, enabled: false, sevenTv: true, resolver: new FakeTwitchUserIdResolver("71092938"));
         using HttpClient client = factory.CreateClient();
 
         using HttpResponseMessage response =
@@ -593,7 +593,7 @@ public sealed class EmoteEndpointTests
         var handler = new StubHttpMessageHandler(
             (_, _) => Task.FromResult(EmoteTestData.Json(SevenTvGlobalJson)));
         using StreamKeeprAppFactory factory = CreateFactory(
-            handler, enabled: false, sevenTv: true, resolver: new FakeEmoteChannelResolver());
+            handler, enabled: false, sevenTv: true, resolver: new FakeTwitchUserIdResolver());
         using HttpClient client = factory.CreateClient();
 
         using HttpResponseMessage response =
@@ -614,7 +614,7 @@ public sealed class EmoteEndpointTests
         var handler = new StubHttpMessageHandler((_, _) =>
             Task.FromResult(new HttpResponseMessage(HttpStatusCode.InternalServerError)));
         using StreamKeeprAppFactory factory = CreateFactory(
-            handler, enabled: false, sevenTv: true, resolver: new FakeEmoteChannelResolver("71092938"));
+            handler, enabled: false, sevenTv: true, resolver: new FakeTwitchUserIdResolver("71092938"));
         using HttpClient client = factory.CreateClient();
 
         using HttpResponseMessage response =
@@ -749,7 +749,7 @@ public sealed class EmoteEndpointTests
                 ? EmoteTestData.Json(HttpStatusCode.NotFound, """{"status":404,"error":"Not Found"}""")
                 : EmoteTestData.Json(FfzGlobalJson)));
         using StreamKeeprAppFactory factory = CreateFactory(
-            handler, enabled: false, ffz: true, resolver: new FakeEmoteChannelResolver("71092938"));
+            handler, enabled: false, ffz: true, resolver: new FakeTwitchUserIdResolver("71092938"));
         using HttpClient client = factory.CreateClient();
 
         using HttpResponseMessage response =
@@ -777,7 +777,7 @@ public sealed class EmoteEndpointTests
                 ? EmoteTestData.Json(FfzChannelJson)
                 : EmoteTestData.Json(FfzGlobalJson)));
         using StreamKeeprAppFactory factory = CreateFactory(
-            handler, enabled: false, ffz: true, resolver: new FakeEmoteChannelResolver("71092938"));
+            handler, enabled: false, ffz: true, resolver: new FakeTwitchUserIdResolver("71092938"));
         using HttpClient client = factory.CreateClient();
 
         using HttpResponseMessage response =
@@ -800,7 +800,7 @@ public sealed class EmoteEndpointTests
         var handler = new StubHttpMessageHandler(
             (_, _) => Task.FromResult(EmoteTestData.Json(FfzGlobalJson)));
         using StreamKeeprAppFactory factory = CreateFactory(
-            handler, enabled: false, ffz: true, resolver: new FakeEmoteChannelResolver());
+            handler, enabled: false, ffz: true, resolver: new FakeTwitchUserIdResolver());
         using HttpClient client = factory.CreateClient();
 
         using HttpResponseMessage response =
@@ -822,7 +822,7 @@ public sealed class EmoteEndpointTests
         var handler = new StubHttpMessageHandler((_, _) =>
             Task.FromResult(new HttpResponseMessage(HttpStatusCode.InternalServerError)));
         using StreamKeeprAppFactory factory = CreateFactory(
-            handler, enabled: false, ffz: true, resolver: new FakeEmoteChannelResolver("71092938"));
+            handler, enabled: false, ffz: true, resolver: new FakeTwitchUserIdResolver("71092938"));
         using HttpClient client = factory.CreateClient();
 
         using HttpResponseMessage response =
@@ -841,7 +841,7 @@ public sealed class EmoteEndpointTests
         HttpMessageHandler handler,
         bool enabled,
         TimeProvider? clock = null,
-        FakeEmoteChannelResolver? resolver = null,
+        FakeTwitchUserIdResolver? resolver = null,
         ScriptedStreamPoller? poller = null,
         bool sevenTv = false,
         bool ffz = false,
@@ -871,13 +871,13 @@ public sealed class EmoteEndpointTests
                 {
                     // Exercise the real resolver and its cache with a scripted Helix lookup.
                     services.AddSingleton<IStreamPoller>(poller);
-                    services.AddSingleton<IEmoteChannelResolver>(
-                        provider => provider.GetRequiredService<EmoteChannelResolver>());
+                    services.AddSingleton<ITwitchUserIdResolver>(
+                        provider => provider.GetRequiredService<TwitchUserIdResolver>());
                 }
                 else
                 {
-                    services.AddSingleton<IEmoteChannelResolver>(
-                        resolver ?? new FakeEmoteChannelResolver());
+                    services.AddSingleton<ITwitchUserIdResolver>(
+                        resolver ?? new FakeTwitchUserIdResolver());
                 }
 
                 if (clock is not null)
