@@ -92,12 +92,12 @@ public sealed class ChatLogStoreTests : IDisposable
         Assert.Equal(At(4), message.At);
         Assert.Equal("42", message.Uid);
         Assert.Equal("#FF0000", message.Color);
-        Assert.Equal(new StoredChatBadge("subscriber", "12", "13"), Assert.Single(message.Badges));
-        StoredChatEmote emote = Assert.Single(message.Emotes);
+        Assert.Equal(new ChatQueryBadge("subscriber", "12", "13"), Assert.Single(message.Badges));
+        ChatQueryEmote emote = Assert.Single(message.Emotes);
         Assert.Equal("25", emote.Id);
-        Assert.Equal(new StoredChatRange(0, 4), Assert.Single(emote.Ranges));
+        Assert.Equal(new ChatQueryEmoteRange(0, 4), Assert.Single(emote.Ranges));
         Assert.Equal(100, message.Bits);
-        Assert.Equal(new StoredChatReply("p1", "bob", "Bob", "parent"), message.Reply);
+        Assert.Equal(new ChatQueryReply("p1", "bob", "Bob", "parent"), message.Reply);
         Assert.True(message.Action);
         Assert.True(Assert.Single(_records.Messages(_summary.Id)).Local);
     }

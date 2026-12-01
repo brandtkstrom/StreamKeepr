@@ -412,21 +412,6 @@ public sealed class ChatReader(
             timeline.MapToMedia(row.At) is { } mapped ? ShownAt(mapped, offset) : null;
 
         public ChatQueryMessage ToQueryMessage(ChatMessageRow row, double media) =>
-            new(
-                row.MessageId,
-                Math.Round(media, 3),
-                row.At,
-                row.UserId,
-                row.Login,
-                row.Display,
-                row.Color,
-                ChatRecords.DeserializeList<StoredChatBadge>(row.BadgesJson),
-                row.Text!,
-                ChatRecords.DeserializeList<StoredChatEmote>(row.EmotesJson),
-                row.Bits,
-                row.ReplyMessageId is null || tombstones.RedactsReply(row, _removed)
-                    ? null
-                    : new StoredChatReply(row.ReplyMessageId, row.ReplyLogin, row.ReplyDisplay, row.ReplyText),
-                row.IsAction);
+            ChatQueryProjection.From(row, media, tombstones.RedactsReply(row, _removed));
     }
 }

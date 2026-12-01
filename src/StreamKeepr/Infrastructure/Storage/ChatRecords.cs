@@ -35,7 +35,7 @@ internal readonly record struct ChatCursor(long At, long Id);
 /// </summary>
 internal sealed class ChatRecords(IDbContextFactory<RecordStoreDbContext> contexts)
 {
-    /// <summary>The badge and emote columns hold the chat API's JSON shape.</summary>
+    /// <summary>The badge and emote columns hold the storage JSON shape from ChatStorageModels.</summary>
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
     {
         DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
