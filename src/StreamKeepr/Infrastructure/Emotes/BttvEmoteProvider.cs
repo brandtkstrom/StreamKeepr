@@ -1,5 +1,7 @@
 using System.Net;
 using System.Text.Json;
+using StreamKeepr.Infrastructure.Http;
+using StreamKeepr.Infrastructure.Twitch;
 
 namespace StreamKeepr.Infrastructure.Emotes;
 
@@ -27,7 +29,7 @@ internal sealed class BttvEmoteProvider(IHttpClientFactory httpFactory) : IEmote
     public async Task<IReadOnlyList<EmoteCatalogEntry>> GetChannelAsync(
         string channelId, CancellationToken ct)
     {
-        if (!EmoteCatalogRules.IsValidChannelId(channelId))
+        if (!TwitchUserId.IsValid(channelId))
             throw new ArgumentException("A numeric Twitch user ID is required.", nameof(channelId));
 
         using HttpClient http = httpFactory.CreateClient(EmoteHttpClients.Bttv);
@@ -42,7 +44,11 @@ internal sealed class BttvEmoteProvider(IHttpClientFactory httpFactory) : IEmote
         if (!response.IsSuccessStatusCode)
             throw EmoteProviderException.HttpFailure(ProviderId, DisplayName, response, "global");
 
-        byte[] body = await EmoteResponseBody.ReadAsync(response, ProviderId, DisplayName, ct);
+        byte[] body = await ResponseBodyReader.ReadAsync(
+            response,
+            EmoteCatalogRules.MaxResponseBytes,
+            () => EmoteProviderException.ResponseTooLarge(ProviderId, DisplayName),
+            ct);
         BttvEmote[]? emotes;
         try
         {
@@ -71,7 +77,11 @@ internal sealed class BttvEmoteProvider(IHttpClientFactory httpFactory) : IEmote
         if (!response.IsSuccessStatusCode)
             throw EmoteProviderException.HttpFailure(ProviderId, DisplayName, response, "channel");
 
-        byte[] body = await EmoteResponseBody.ReadAsync(response, ProviderId, DisplayName, ct);
+        byte[] body = await ResponseBodyReader.ReadAsync(
+            response,
+            EmoteCatalogRules.MaxResponseBytes,
+            () => EmoteProviderException.ResponseTooLarge(ProviderId, DisplayName),
+            ct);
         BttvChannel? payload;
         try
         {

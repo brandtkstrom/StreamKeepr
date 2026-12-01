@@ -9,9 +9,9 @@ using StreamKeepr.Tests.Hosting;
 using StreamKeepr.Tests.Runtime;
 using StreamKeepr.Tests.Records;
 
-namespace StreamKeepr.Tests.Emotes;
+namespace StreamKeepr.Tests.Twitch;
 
-public sealed class EmoteChannelResolverTests : IDisposable
+public sealed class TwitchUserIdResolverTests : IDisposable
 {
     private static readonly DateTimeOffset Now =
         new(2026, 11, 15, 9, 0, 0, TimeSpan.Zero);
@@ -23,7 +23,7 @@ public sealed class EmoteChannelResolverTests : IDisposable
     private readonly ListLoggerProvider _logs = new();
     private readonly ILoggerFactory _loggerFactory;
 
-    public EmoteChannelResolverTests()
+    public TwitchUserIdResolverTests()
     {
         _loggerFactory = LoggerFactory.Create(builder => builder.AddProvider(_logs));
         Directory.CreateDirectory(_root);
@@ -36,8 +36,8 @@ public sealed class EmoteChannelResolverTests : IDisposable
             Directory.Delete(_root, recursive: true);
     }
 
-    private ILogger<EmoteChannelResolver> Logger =>
-        _loggerFactory.CreateLogger<EmoteChannelResolver>();
+    private ILogger<TwitchUserIdResolver> Logger =>
+        _loggerFactory.CreateLogger<TwitchUserIdResolver>();
 
     [Fact]
     public async Task A_profile_in_the_channel_store_wins_without_a_poller_lookup()
@@ -47,7 +47,7 @@ public sealed class EmoteChannelResolverTests : IDisposable
             "chan", "42", "Chan", avatarUrl: null, CancellationToken.None);
         _poller.Lookup = (_, _) => Task.FromResult<ChannelProfile?>(
             new ChannelProfile("99", "Chan", null));
-        EmoteChannelResolver resolver = new(store, _poller, _clock, Logger);
+        TwitchUserIdResolver resolver = new(store, _poller, _clock, Logger);
 
         string? userId = await resolver.ResolveAsync(" CHAN ", CancellationToken.None);
 
@@ -61,7 +61,7 @@ public sealed class EmoteChannelResolverTests : IDisposable
         ChannelStore store = await CreateStoreAsync();
         _poller.Lookup = (_, _) => Task.FromResult<ChannelProfile?>(
             new ChannelProfile("42", "Chan", null));
-        EmoteChannelResolver resolver = new(store, _poller, _clock, Logger);
+        TwitchUserIdResolver resolver = new(store, _poller, _clock, Logger);
 
         Assert.Equal("42", await resolver.ResolveAsync("chan", CancellationToken.None));
         _clock.Advance(TimeSpan.FromMinutes(4));
@@ -77,7 +77,7 @@ public sealed class EmoteChannelResolverTests : IDisposable
     public async Task An_unknown_login_caches_the_missing_resolution_for_five_minutes()
     {
         ChannelStore store = await CreateStoreAsync();
-        EmoteChannelResolver resolver = new(store, _poller, _clock, Logger);
+        TwitchUserIdResolver resolver = new(store, _poller, _clock, Logger);
 
         Assert.Null(await resolver.ResolveAsync("missing", CancellationToken.None));
         Assert.Null(await resolver.ResolveAsync("missing", CancellationToken.None));
@@ -105,7 +105,7 @@ public sealed class EmoteChannelResolverTests : IDisposable
             return Task.FromException<ChannelProfile?>(
                 new HttpRequestException("Twitch unavailable."));
         };
-        EmoteChannelResolver resolver = new(store, _poller, _clock, Logger);
+        TwitchUserIdResolver resolver = new(store, _poller, _clock, Logger);
 
         Assert.Null(await resolver.ResolveAsync("chan", CancellationToken.None));
         Assert.Equal("42", await resolver.ResolveAsync("chan", CancellationToken.None));
@@ -120,12 +120,27 @@ public sealed class EmoteChannelResolverTests : IDisposable
     }
 
     [Fact]
+    public async Task A_transient_failure_logs_a_provider_neutral_message()
+    {
+        ChannelStore store = await CreateStoreAsync();
+        _poller.Lookup = (_, _) => Task.FromException<ChannelProfile?>(
+            new HttpRequestException("Twitch unavailable."));
+        TwitchUserIdResolver resolver = new(store, _poller, _clock, Logger);
+
+        Assert.Null(await resolver.ResolveAsync("chan", CancellationToken.None));
+
+        CapturedLogEntry warning = Assert.Single(_logs.Entries);
+        Assert.DoesNotContain("emotes", warning.Template, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("global entries only", warning.Template, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task A_poller_http_failure_logs_its_status()
     {
         ChannelStore store = await CreateStoreAsync();
         _poller.Lookup = (_, _) => Task.FromException<ChannelProfile?>(
             new HttpRequestException("Twitch unavailable.", null, HttpStatusCode.ServiceUnavailable));
-        EmoteChannelResolver resolver = new(store, _poller, _clock, Logger);
+        TwitchUserIdResolver resolver = new(store, _poller, _clock, Logger);
 
         Assert.Null(await resolver.ResolveAsync("Chan", CancellationToken.None));
 
@@ -141,7 +156,7 @@ public sealed class EmoteChannelResolverTests : IDisposable
         ChannelStore store = await CreateStoreAsync();
         _poller.Lookup = (_, _) => Task.FromException<ChannelProfile?>(
             new TwitchApiException("Twitch returned HTTP 500."));
-        EmoteChannelResolver resolver = new(store, _poller, _clock, Logger);
+        TwitchUserIdResolver resolver = new(store, _poller, _clock, Logger);
 
         Assert.Null(await resolver.ResolveAsync("chan", CancellationToken.None));
 
@@ -157,7 +172,7 @@ public sealed class EmoteChannelResolverTests : IDisposable
         ChannelStore store = await CreateStoreAsync();
         _poller.Lookup = (_, _) => Task.FromResult<ChannelProfile?>(
             new ChannelProfile("not-a-number", "Chan", null));
-        EmoteChannelResolver resolver = new(store, _poller, _clock, Logger);
+        TwitchUserIdResolver resolver = new(store, _poller, _clock, Logger);
 
         Assert.Null(await resolver.ResolveAsync("chan", CancellationToken.None));
     }
@@ -168,7 +183,7 @@ public sealed class EmoteChannelResolverTests : IDisposable
         ChannelStore store = await CreateStoreAsync("chan");
         await store.SetProfileAsync(
             "chan", "42", "Chan", avatarUrl: null, CancellationToken.None);
-        EmoteChannelResolver resolver = new(store, _poller, _clock, Logger);
+        TwitchUserIdResolver resolver = new(store, _poller, _clock, Logger);
 
         Assert.Equal("42", await resolver.ResolveAsync("chan", CancellationToken.None));
 
@@ -195,7 +210,7 @@ public sealed class EmoteChannelResolverTests : IDisposable
             started.TrySetResult();
             return release.Task;
         };
-        EmoteChannelResolver resolver = new(store, _poller, _clock, Logger);
+        TwitchUserIdResolver resolver = new(store, _poller, _clock, Logger);
 
         Task<string?> first = resolver.ResolveAsync("chan", CancellationToken.None);
         await started.Task;

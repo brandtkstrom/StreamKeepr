@@ -1,7 +1,9 @@
 using System.Globalization;
 using System.Net;
-using System.Text.Json;
 using System.Text.Json.Serialization;
+using System.Text.Json;
+using StreamKeepr.Infrastructure.Http;
+using StreamKeepr.Infrastructure.Twitch;
 
 namespace StreamKeepr.Infrastructure.Emotes;
 
@@ -46,7 +48,7 @@ internal sealed class FfzEmoteProvider(IHttpClientFactory httpFactory) : IEmoteP
     public async Task<IReadOnlyList<EmoteCatalogEntry>> GetChannelAsync(
         string channelId, CancellationToken ct)
     {
-        if (!EmoteCatalogRules.IsValidChannelId(channelId))
+        if (!TwitchUserId.IsValid(channelId))
             throw new ArgumentException("A numeric Twitch user ID is required.", nameof(channelId));
 
         using HttpClient http = httpFactory.CreateClient(EmoteHttpClients.Ffz);
@@ -72,7 +74,11 @@ internal sealed class FfzEmoteProvider(IHttpClientFactory httpFactory) : IEmoteP
         HttpResponseMessage response, string scope, CancellationToken ct)
         where T : class
     {
-        byte[] body = await EmoteResponseBody.ReadAsync(response, ProviderId, DisplayName, ct);
+        byte[] body = await ResponseBodyReader.ReadAsync(
+            response,
+            EmoteCatalogRules.MaxResponseBytes,
+            () => EmoteProviderException.ResponseTooLarge(ProviderId, DisplayName),
+            ct);
         try
         {
             return JsonSerializer.Deserialize<T>(body, FfzJson.Options);

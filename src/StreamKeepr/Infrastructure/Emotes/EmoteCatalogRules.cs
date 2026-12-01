@@ -46,10 +46,6 @@ internal static class EmoteCatalogRules
     public static bool IsValidCode(string? code) =>
         !string.IsNullOrEmpty(code) && code.Length <= MaxCodeLength;
 
-    /// <summary>Twitch user IDs are numeric and at most 20 digits.</summary>
-    public static bool IsValidChannelId(string? channelId) =>
-        IsBoundedNumeric(channelId, maxLength: 20);
-
     private static bool IsBoundedNumeric(string? value, int maxLength)
     {
         if (value is not { Length: >= 1 } || value.Length > maxLength)

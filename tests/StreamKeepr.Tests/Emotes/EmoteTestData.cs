@@ -1,4 +1,5 @@
 using StreamKeepr.Infrastructure.Emotes;
+using StreamKeepr.Infrastructure.Twitch;
 
 namespace StreamKeepr.Tests.Emotes;
 
@@ -104,14 +105,14 @@ internal sealed class StubEmoteProvider : IEmoteProvider
             $"https://cdn.test/{entry.Id}/3x.webp 3x");
 }
 
-internal sealed class FakeEmoteChannelResolver : IEmoteChannelResolver
+internal sealed class FakeTwitchUserIdResolver : ITwitchUserIdResolver
 {
     private readonly TaskCompletionSource _started =
         new(TaskCreationOptions.RunContinuationsAsynchronously);
 
     private int _lookups;
 
-    public FakeEmoteChannelResolver(string? userId = null) => UserId = userId;
+    public FakeTwitchUserIdResolver(string? userId = null) => UserId = userId;
 
     public string? UserId { get; set; }
 

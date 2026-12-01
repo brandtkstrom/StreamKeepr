@@ -1,9 +1,9 @@
 using System.Collections.Concurrent;
-using StreamKeepr.Infrastructure.Emotes;
+using StreamKeepr.Infrastructure.Catalogs;
 
-namespace StreamKeepr.Tests.Emotes;
+namespace StreamKeepr.Tests.Catalogs;
 
-public sealed class BoundedEmoteCacheTests
+public sealed class BoundedSlotCacheTests
 {
     private static readonly DateTimeOffset Now =
         new(2026, 11, 15, 9, 0, 0, TimeSpan.Zero);
@@ -16,7 +16,7 @@ public sealed class BoundedEmoteCacheTests
         ConcurrentDictionary<string, SingleFlightSlot<Entry>> cache =
             CreateCache(("a", Now), ("b", Now));
 
-        BoundedEmoteCache.Trim(cache, limit: 2, Now, Ttl, entry => entry.FetchedAt);
+        BoundedSlotCache.Trim(cache, limit: 2, Now, Ttl, entry => entry.FetchedAt);
 
         Assert.Equal(["a", "b"], cache.Keys.Order());
     }
@@ -29,7 +29,7 @@ public sealed class BoundedEmoteCacheTests
             ("expired", Now.AddMinutes(-6)),
             ("empty", null));
 
-        BoundedEmoteCache.Trim(cache, limit: 2, Now, Ttl, entry => entry.FetchedAt);
+        BoundedSlotCache.Trim(cache, limit: 2, Now, Ttl, entry => entry.FetchedAt);
 
         Assert.Equal(["fresh"], cache.Keys);
     }
@@ -40,7 +40,7 @@ public sealed class BoundedEmoteCacheTests
         ConcurrentDictionary<string, SingleFlightSlot<Entry>> cache =
             CreateCache(("done", Now), ("inflight", null));
 
-        BoundedEmoteCache.Trim(
+        BoundedSlotCache.Trim(
             cache,
             limit: 0,
             Now,
@@ -58,7 +58,7 @@ public sealed class BoundedEmoteCacheTests
         ConcurrentDictionary<string, SingleFlightSlot<Entry>> cache =
             CreateCache(("a", Now), ("b", Now), ("c", Now));
 
-        BoundedEmoteCache.Trim(cache, limit: 2, Now, Ttl, entry => entry.FetchedAt);
+        BoundedSlotCache.Trim(cache, limit: 2, Now, Ttl, entry => entry.FetchedAt);
 
         Assert.Equal(2, cache.Count);
     }

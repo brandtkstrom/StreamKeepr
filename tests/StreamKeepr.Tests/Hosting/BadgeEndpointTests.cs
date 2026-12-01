@@ -174,7 +174,7 @@ public sealed class BadgeEndpointTests
     [Fact]
     public async Task Returns_channel_badges_beside_global_badges_for_the_resolved_broadcaster()
     {
-        var resolver = new FakeEmoteChannelResolver("9100001");
+        var resolver = new FakeTwitchUserIdResolver("9100001");
         var handler = Handler(request => IsChannelRequest(request)
             ? EmoteTestData.Json(ChannelCatalogJson)
             : EmoteTestData.Json(GlobalWithSubscriberJson));
@@ -226,7 +226,7 @@ public sealed class BadgeEndpointTests
     [Fact]
     public async Task An_unresolved_channel_returns_global_badges_only()
     {
-        var resolver = new FakeEmoteChannelResolver();
+        var resolver = new FakeTwitchUserIdResolver();
         var handler = Handler(() => EmoteTestData.Json(CatalogJson));
         using StreamKeeprAppFactory factory = CreateFactory(handler, resolver: resolver);
         using HttpClient client = factory.CreateClient();
@@ -253,7 +253,7 @@ public sealed class BadgeEndpointTests
             ? new HttpResponseMessage(HttpStatusCode.ServiceUnavailable)
             : EmoteTestData.Json(GlobalWithSubscriberJson));
         using StreamKeeprAppFactory factory = CreateFactory(
-            handler, resolver: new FakeEmoteChannelResolver("9100001"));
+            handler, resolver: new FakeTwitchUserIdResolver("9100001"));
         using HttpClient client = factory.CreateClient();
 
         using HttpResponseMessage response =
@@ -279,7 +279,7 @@ public sealed class BadgeEndpointTests
                 : EmoteTestData.Json(GlobalWithSubscriberJson));
         var clock = new FakeTimeProvider(Now);
         using StreamKeeprAppFactory factory = CreateFactory(
-            handler, clock, new FakeEmoteChannelResolver("9100001"));
+            handler, clock, new FakeTwitchUserIdResolver("9100001"));
         using HttpClient client = factory.CreateClient();
 
         using HttpResponseMessage first =
@@ -310,7 +310,7 @@ public sealed class BadgeEndpointTests
             ? EmoteTestData.Json("not json")
             : EmoteTestData.Json(GlobalWithSubscriberJson));
         using StreamKeeprAppFactory factory = CreateFactory(
-            handler, resolver: new FakeEmoteChannelResolver("9100001"));
+            handler, resolver: new FakeTwitchUserIdResolver("9100001"));
         using HttpClient client = factory.CreateClient();
 
         using HttpResponseMessage response =
@@ -434,7 +434,7 @@ public sealed class BadgeEndpointTests
     private static StreamKeeprAppFactory CreateFactory(
         HttpMessageHandler handler,
         TimeProvider? clock = null,
-        FakeEmoteChannelResolver? resolver = null)
+        FakeTwitchUserIdResolver? resolver = null)
     {
         var factory = new StreamKeeprAppFactory(
             configureTestServices: services =>
@@ -446,8 +446,8 @@ public sealed class BadgeEndpointTests
                     .ConfigurePrimaryHttpMessageHandler(() => handler);
                 if (clock is not null)
                     services.AddSingleton(clock);
-                services.AddSingleton<IEmoteChannelResolver>(
-                    resolver ?? new FakeEmoteChannelResolver());
+                services.AddSingleton<ITwitchUserIdResolver>(
+                    resolver ?? new FakeTwitchUserIdResolver());
             });
 
         factory.Services.GetRequiredService<RecordingLibrary>().Upsert(Summary);
