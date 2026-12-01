@@ -532,7 +532,11 @@ describe("chat replay pane", () => {
     }
 
     it("sends the viewer's offset from Settings with every fetch", async () => {
+      // A per-recording offset an earlier version saved no longer applies.
+      const saved = new Map([["sk-chat", JSON.stringify({ v: 1, offsets: { r1: 9 } })]]);
+      vi.stubGlobal("localStorage", { getItem: (key) => saved.get(key) ?? null, setItem: () => {} });
       const { pane, offsets } = await syncPane({ ...VIEW, syncOffsetSec: -4 });
+      vi.unstubAllGlobals();
 
       expect(offsets().length).toBeGreaterThan(0);
       expect(new Set(offsets())).toEqual(new Set(["-4.000"]));
