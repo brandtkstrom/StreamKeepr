@@ -41,6 +41,7 @@ public sealed class RecordingKeepTests
         Assert.DoesNotContain("Stop keeping", item.TextContent);
         item.Click();
 
+        cut.WaitForAssertion(() => Assert.Single(admin.Keeps));
         var (id, kept, user) = Assert.Single(admin.Keeps);
         Assert.Equal("r1", id);
         Assert.True(kept);
@@ -60,7 +61,7 @@ public sealed class RecordingKeepTests
         Assert.Contains("Stop keeping", item.TextContent);
         item.Click();
 
-        Assert.False(Assert.Single(admin.Keeps).Kept);
+        cut.WaitForAssertion(() => Assert.False(Assert.Single(admin.Keeps).Kept));
     }
 
     [Fact]
@@ -94,7 +95,7 @@ public sealed class RecordingKeepTests
         Assert.Equal("false", keep.GetAttribute("aria-disabled"));
         keep.Click();
 
-        Assert.True(Assert.Single(admin.Keeps).Kept);
+        cut.WaitForAssertion(() => Assert.True(Assert.Single(admin.Keeps).Kept));
     }
 
     [Fact]
@@ -108,7 +109,7 @@ public sealed class RecordingKeepTests
 
         MoreActions.Item(context, cut, "data-keep").Click();
 
-        Assert.Contains("Reconnect", snackbars.CurrentMessage());
+        cut.WaitForAssertion(() => Assert.Contains("Reconnect", snackbars.CurrentMessage()));
     }
 
     [Fact]
