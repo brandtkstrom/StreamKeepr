@@ -1,11 +1,13 @@
 // Chat replay pane. Blazor renders the skeleton once; this module owns the log, auto-scroll, the C
 // shortcut, the header's Close control and Escape (with focus return), and applies the viewer's
 // chat sync offset, font size and weight, which .NET sends from Settings › Chat. Which chat window
-// is loaded and how it is fetched belongs to /js/chat-transport.js. The player owns the <video>.
+// is loaded and how it is fetched belongs to /js/chat-transport.js; whether the log follows the
+// playhead and how it scrolls belongs to /js/chat-scroll.js. The player owns the <video>.
 import { callDotNet } from "/js/circuit.js";
 import { setIcon } from "/js/island-icons.js";
 import { shortcutBlocked } from "/js/player-keys.js";
 import { createChatTransport, messageKey } from "/js/chat-transport.js";
+import { createChatScroll } from "/js/chat-scroll.js";
 import { isLiveState } from "/js/recording-state.js";
 import { isEditable } from "/js/shortcuts.js";
 
@@ -28,19 +30,6 @@ const CHAT_STATES = Object.freeze({
   disconnected: { icon: "WifiOff", label: "Chat disconnected" },
 });
 
-// The glide to the newest row is a critically damped spring on the distance left. Rows that
-// arrive mid-glide add distance without resetting its speed, so busy chat flows on instead of
-// stopping and starting with every batch, as a restarted native smooth scroll does. Higher
-// settles sooner; 12 per second settles in about 0.4 s.
-const GLIDE_RATE = 12;
-// The longest frame the glide integrates; a longer one (a throttled tab) counts as this.
-const GLIDE_MAX_STEP_SEC = 0.05;
-// A viewer's scroll intent reveals the log's scrollbar for this long, long enough to cover a
-// wheel or touch gesture and short enough not to linger. While chat stays behind it is shown
-// anyway, so only an intent that does not move the log depends on this countdown.
-const SCROLLBAR_IDLE_MS = 800;
-// Keys that scroll the log towards older chat; they hand scrolling back to the viewer.
-const SCROLL_UP_KEYS = new Set(["ArrowUp", "PageUp", "Home"]);
 const BADGE_LABELS = {
   broadcaster: "BROADCASTER",
   founder: "FOUNDER",
@@ -349,18 +338,9 @@ export function createChatPane(root, {
   // The phone Chat tab owns the disclosure: no toggle or C may close it (#175).
   let fixedOpen = false;
   let disposed = false;
-  // The playhead's paused flag from the previous event, so only a pause -> play transition
-  // reattaches the log; a rate change or seek while already playing must not.
-  let wasPaused = true;
   // The viewer's "Show badges" preference. The root attribute drives the pane rule that hides
   // images and chips, so a change costs no rebuild and keeps the viewer's place.
   let showBadges = root?.dataset.badges !== "false";
-  let following = true;
-  // The scrollbar is hidden while following, except for a short reveal after the viewer's own
-  // scroll intent. A hidden bar leaves wheel, touch, keyboard and programmatic scrolling alone.
-  let scrollbarRevealed = false;
-  let scrollbarTimer = 0;
-  let newCount = 0;
   let lastRenderKey = "";
   // The log's row and gap elements by key. Renders keep them, so new chat appends instead of
   // rebuilding the log, which would jump the scroll position and lose the browser's anchor.
@@ -372,13 +352,6 @@ export function createChatPane(root, {
   let shellKey = "";
   // A fresh fetch replaces the log and lands at its end without animating.
   let freshLog = true;
-  // The pane's own glide to the end, while one is under way. Scroll events it causes pass rows
-  // short of the bottom; they must not read as the viewer scrolling away.
-  let glideFrame = 0;
-  let glideTime = 0;
-  let glideVelocity = 0;
-  // Sub-pixel progress a display that rounds scrollTop to whole pixels would drop.
-  let glideCarry = 0;
   let emoteCatalog = new Map();
   // Codes whose image failed stay text for this recording, even when the log rebuilds.
   let failedEmotes = new Set();
@@ -407,6 +380,18 @@ export function createChatPane(root, {
     isHidden: () => document.hidden,
     logFull,
     onChange: onTransportChange,
+  });
+
+  // Following, the glide, the footer and the scrollbar belong to the scroll controller; the pane
+  // tells it when rows changed and what the playhead did.
+  const scroll = createChatScroll({
+    log: el["chat-log"],
+    footer: el["chat-footer"],
+    jump: el["chat-jump"],
+    host: el["chat-body"],
+    // An unavailable or not-yet-captured chat has no position to jump to; the status and
+    // notice explain it instead.
+    canJump: () => Boolean(view) && view.hasChat !== false && view.state !== "unavailable",
   });
 
   function status(state) {
@@ -601,7 +586,7 @@ export function createChatPane(root, {
   function openAtPlayhead() {
     applyOpen();
     // A closed pane misses the resume path; opening it lands on the current chat.
-    jumpToCurrent();
+    scroll.jumpToCurrent();
     transport.resume();
   }
 
@@ -609,10 +594,7 @@ export function createChatPane(root, {
   function resetLog() {
     lastRenderKey = "";
     freshLog = true;
-    following = true;
-    newCount = 0;
-    stopScrollbarReveal();
-    updateFollowingUi();
+    scroll.resetWindow();
   }
 
   /** Draws what the transport publishes. */
@@ -630,10 +612,7 @@ export function createChatPane(root, {
         const current = transport.snapshot();
         view.state = current.state;
         view.hasChat = current.hasChat;
-        if (!following && change.added > 0) {
-          newCount += change.added;
-          updateFollowingUi();
-        }
+        scroll.addUnseen(change.added);
         updateStatus();
         render();
         break;
@@ -645,7 +624,7 @@ export function createChatPane(root, {
         // A forward seek within the kept window lands on the seeked chat instead of leaving the
         // viewer in older scrollback.
         render({ instant: change.seek });
-        if (change.seek) jumpToCurrent();
+        if (change.seek) scroll.jumpToCurrent();
         break;
       case "failed":
         status("disconnected");
@@ -672,7 +651,7 @@ export function createChatPane(root, {
     open = fixedOpen || Boolean(next.open);
     transport.load(view);
     if (changed) {
-      wasPaused = true;
+      scroll.resetPlayback();
       emoteController?.abort();
       emoteController = null;
       emoteCatalog = new Map();
@@ -690,7 +669,7 @@ export function createChatPane(root, {
     }
     applyOpen();
     updateStatus();
-    updateFollowingUi();
+    scroll.refresh();
     // The same recording reloaded with another offset: apply it like a Settings change.
     if (!changed) setSyncOffset(next.syncOffsetSec);
     transport.settle();
@@ -734,151 +713,6 @@ export function createChatPane(root, {
     status("complete");
   }
 
-  /** Paints what depends on chat following: the log's scrollbar and the conditional footer. */
-  function updateFollowingUi() {
-    // An unavailable or not-yet-captured chat has no position to jump to; the status and
-    // notice explain it instead.
-    const behind = !following && Boolean(view) && view.hasChat !== false &&
-      view.state !== "unavailable";
-    syncScrollbar();
-    const footer = el["chat-footer"];
-    const button = el["chat-jump"];
-    if (!footer) return;
-    if (!behind) {
-      // No footer at all at the current position: no container, border, padding or reserved
-      // height. The node is kept so its listener survives until the viewer scrolls away.
-      footer.remove();
-    } else {
-      // Behind, even with nothing new: the jump control is the way back. The initial markup
-      // hides the footer so it cannot flash before this module runs.
-      footer.hidden = false;
-      if (!footer.isConnected) el["chat-body"]?.append(footer);
-    }
-    if (button) {
-      button.textContent = newCount > 0
-        ? `Jump to current time (${newCount})`
-        : "Jump to current time";
-    }
-  }
-
-  function syncScrollbar() {
-    const log = el["chat-log"];
-    if (!log) return;
-    const next = !following || scrollbarRevealed ? "visible" : "hidden";
-    if (log.dataset.scrollbar !== next) log.dataset.scrollbar = next;
-  }
-
-  /** Cancels the idle countdown without repainting; the caller decides what the log shows. */
-  function stopScrollbarReveal() {
-    if (scrollbarTimer !== 0) {
-      window.clearTimeout(scrollbarTimer);
-      scrollbarTimer = 0;
-    }
-    scrollbarRevealed = false;
-  }
-
-  /** Reveals the bar for the viewer's scroll intent and restarts its idle countdown. */
-  function revealScrollbar() {
-    stopScrollbarReveal();
-    scrollbarRevealed = true;
-    syncScrollbar();
-    scrollbarTimer = window.setTimeout(() => {
-      stopScrollbarReveal();
-      syncScrollbar();
-    }, SCROLLBAR_IDLE_MS);
-  }
-
-  function nearBottom() {
-    const log = el["chat-log"];
-    return log.scrollHeight - log.scrollTop - log.clientHeight < 24;
-  }
-
-  function onScroll() {
-    // Only the viewer's own input (onScrollIntent) stops following mid-glide.
-    if (glideFrame !== 0) return;
-    const atBottom = nearBottom();
-    if (atBottom !== following) {
-      following = atBottom;
-      if (following) newCount = 0;
-      // Only the viewer's scroll brings chat back to the end here: the jump and a fresh window
-      // set following themselves, and the glide returns above. Keep the bar for the idle delay
-      // so a wheel-down, End or momentum does not drop it the moment it lands.
-      if (following) revealScrollbar();
-      updateFollowingUi();
-    }
-  }
-
-  /** Wheel up, touch, pointer or key input on the log hands scrolling back to the viewer. */
-  function onScrollIntent(event) {
-    // Clicks on rows (names, text selection) and keys that do not scroll up keep following;
-    // a press on the log itself is its scrollbar.
-    if (event.type === "wheel" && event.deltaY >= 0) return;
-    if (event.type === "keydown" && !SCROLL_UP_KEYS.has(event.key) &&
-      !(event.key === " " && event.shiftKey)) return;
-    if (event.type === "pointerdown" && event.target !== el["chat-log"]) return;
-    revealScrollbar();
-    stopGlide();
-  }
-
-  function prefersReducedMotion() {
-    return globalThis.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches === true;
-  }
-
-  /**
-   * Scrolls the log to its newest row. "smooth" glides unless the viewer prefers reduced
-   * motion or the end is more than a screen away, where a glide would sweep through old chat
-   * (a burst, or a tab that was throttled); "instant" is for a fresh fetch or a seek.
-   */
-  function scrollToEnd(behavior) {
-    const log = el["chat-log"];
-    if (!log) return;
-    const distance = log.scrollHeight - log.clientHeight - log.scrollTop;
-    if (behavior !== "smooth" || prefersReducedMotion() || distance > log.clientHeight) {
-      stopGlide();
-      log.scrollTop = log.scrollHeight;
-      return;
-    }
-    // A glide under way keeps its speed; the new rows only move its end.
-    if (glideFrame === 0) glideFrame = requestAnimationFrame(glide);
-  }
-
-  /** One frame of the glide: a critically damped spring, so it eases in and never overshoots. */
-  function glide(now) {
-    const log = el["chat-log"];
-    const dt = glideTime === 0 ? 1 / 60 : Math.min((now - glideTime) / 1000, GLIDE_MAX_STEP_SEC);
-    glideTime = now;
-    const top = log.scrollTop + glideCarry;
-    // Read each frame: pruned rows shift scrollTop and the end together, and new rows move the end.
-    const distance = log.scrollHeight - log.clientHeight - top;
-    glideVelocity += (GLIDE_RATE * GLIDE_RATE * distance - 2 * GLIDE_RATE * glideVelocity) * dt;
-    const step = Math.max(glideVelocity * dt, 0);
-    if (distance < 0.5 || step >= distance) {
-      stopGlide();
-      log.scrollTop = log.scrollHeight;
-      return;
-    }
-    log.scrollTop = top + step;
-    glideCarry = top + step - log.scrollTop;
-    glideFrame = requestAnimationFrame(glide);
-  }
-
-  function stopGlide() {
-    if (glideFrame !== 0) cancelAnimationFrame(glideFrame);
-    glideFrame = 0;
-    glideTime = 0;
-    glideVelocity = 0;
-    glideCarry = 0;
-  }
-
-  function jumpToCurrent() {
-    following = true;
-    newCount = 0;
-    stopScrollbarReveal();
-    updateFollowingUi();
-    // Up to the transport's kept scrollback may lie between; an animation would sweep through it all.
-    scrollToEnd("instant");
-  }
-
   /** Draws the log. `instant`: a seek within the kept window lands without animating. */
   function render({ instant = false } = {}) {
     const log = el["chat-log"];
@@ -919,7 +753,7 @@ export function createChatPane(root, {
       } else {
         log.textContent = "No chat at this point.";
       }
-      updateFollowingUi();
+      scroll.refresh();
       return;
     }
 
@@ -981,10 +815,7 @@ export function createChatPane(root, {
     // Only new chat at the end animates. Older rows above (backfill) would otherwise leave a
     // following view on the oldest rows, since anchoring holds no anchor at the top. A redraw
     // can shorten a row, so a following view lands on the end again without animating.
-    if (following && (rebuild || appended || inserted || redrawn)) {
-      scrollToEnd(rebuild || inserted || redrawn || instant ? "instant" : "smooth");
-    }
-    updateFollowingUi();
+    scroll.rendered({ rebuilt: rebuild, appended, inserted, redrawn, instant });
   }
 
   function renderGap(gap) {
@@ -1190,13 +1021,11 @@ export function createChatPane(root, {
   function onPlayhead(event) {
     const detail = event.detail || {};
     if (!view || detail.recordingId !== view.recordingId) return;
-    const nowPaused = Boolean(detail.paused);
-    const resumed = wasPaused && !nowPaused;
-    wasPaused = nowPaused;
+    const paused = Boolean(detail.paused);
     // Starting playback always returns the chat to the playhead, even when the viewer left it
     // in older scrollback during the pause.
-    if (resumed) jumpToCurrent();
-    transport.playhead({ time: detail.time, paused: nowPaused });
+    scroll.playhead({ paused });
+    transport.playhead({ time: detail.time, paused });
   }
 
   /**
@@ -1224,9 +1053,8 @@ export function createChatPane(root, {
    */
   function setTypography(scale, weight) {
     if (disposed) return;
-    const wasFollowing = following;
     applyTypography(scale, weight);
-    if (wasFollowing) scrollToEnd("instant");
+    scroll.reflowed();
   }
 
   function applyBadges() {
@@ -1254,13 +1082,8 @@ export function createChatPane(root, {
     transport.setSyncOffset(value);
   }
 
-  on(el["chat-log"], "scroll", onScroll, { passive: true });
-  for (const type of ["wheel", "touchmove", "pointerdown", "keydown"]) {
-    on(el["chat-log"], type, onScrollIntent, { passive: true });
-  }
   // Image errors do not bubble, so capture them at the log. Emotes and badges share the handler.
   on(el["chat-log"], "error", onImageError, { capture: true });
-  on(el["chat-jump"], "click", jumpToCurrent);
   on(el["chat-close"], "click", () => closeFromUi({ alwaysReturnFocus: true }));
   on(document, "sk:playhead", onPlayhead);
   on(document, "sk:chat-toggle", toggleAndPersist);
@@ -1284,7 +1107,7 @@ export function createChatPane(root, {
 
   applyBadges();
   applyOpen();
-  updateFollowingUi();
+  scroll.refresh();
 
   return {
     load,
@@ -1299,10 +1122,7 @@ export function createChatPane(root, {
       transport.dispose();
       emoteController?.abort();
       badgeController?.abort();
-      stopGlide();
-      // The log is left as it is; only the pending idle timer is cancelled, so a disposed pane
-      // never writes to it again.
-      stopScrollbarReveal();
+      scroll.dispose();
       listeners.abort();
       announce(false);
       rowNodes = new Map();
