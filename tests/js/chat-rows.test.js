@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
+import { buildBadgeCatalog } from "../../src/StreamKeepr/Components/Features/Chat/ChatPane.razor.js";
 import {
   applyTypography,
   createChatRows,
@@ -176,6 +177,17 @@ describe("badges", () => {
     expect(image.title).toBe("Subscriber 12");
     expect(image.getAttribute("srcset")).toBe("https://cdn.example/b2.png 2x");
     expect(image.getAttribute("referrerpolicy")).toBe("no-referrer");
+  });
+
+  it("draws the channel's badge over the global one with the same set and version", () => {
+    const global = [entry({ title: "Global sub", src: "https://cdn.example/global.png" })];
+    const channel = [entry({ title: "Channel sub", src: "https://cdn.example/channel.png" })];
+    show(
+      { messages: [msg("a", 1, { badges: [badge] })] },
+      context({ badgeCatalog: buildBadgeCatalog(global, channel) }),
+    );
+    expect(log.querySelector("img[data-chat-badge]").getAttribute("src"))
+      .toBe("https://cdn.example/channel.png");
   });
 
   it("keeps a chip for a different version than the catalog holds", () => {

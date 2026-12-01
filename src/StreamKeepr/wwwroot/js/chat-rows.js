@@ -71,9 +71,6 @@ export function isHttpsUrl(value) {
 }
 
 /**
- * Builds the code-to-entry lookup for a catalog response. The server already orders and dedupes
-
-/**
  * Splits message text into text, Twitch-emote, and third-party-emote segments. Matching runs on
  * code points so a native range cannot split a surrogate pair; only U+0020 separates tokens, and
  * every character between native ranges is preserved. `nativeRanges` are inclusive code-point
