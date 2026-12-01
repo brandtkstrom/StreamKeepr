@@ -120,14 +120,15 @@ public sealed class RecordingExportTests
     public async Task A_refused_start_shows_the_service_message()
     {
         await using BunitContext context = CreateContext(out TestExportService exports, signedIn: true);
+        var popovers = context.Render<MudBlazor.MudPopoverProvider>();
         exports.StartFailure = _ => new InvalidOperationException("The recording can be exported when it finishes.");
         IRenderedComponent<RecordingDetails> cut = Render(context, Recording("r1"));
 
-        MoreActions.Item(context, cut, "data-export").Click();
+        MoreActions.Item(context, cut, "data-export", popovers).Click();
 
-        Assert.Equal(
+        cut.WaitForAssertion(() => Assert.Equal(
             "The recording can be exported when it finishes.",
-            context.Services.GetRequiredService<MudBlazor.ISnackbar>().CurrentMessage());
+            context.Services.GetRequiredService<MudBlazor.ISnackbar>().CurrentMessage()));
         Assert.Empty(cut.FindAll("[data-export-row]"));
     }
 
