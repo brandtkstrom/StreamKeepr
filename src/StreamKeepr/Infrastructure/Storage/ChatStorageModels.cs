@@ -2,8 +2,9 @@ using System.Text.Json.Serialization;
 
 namespace StreamKeepr.Infrastructure.Storage;
 
-// The chat API's badge, emote and reply shapes. Badges and emotes are stored in this same JSON
-// shape in ChatMessages.BadgesJson and EmotesJson. Emote positions are Unicode code points.
+// The record store's badge and emote JSON shapes, held in ChatMessages.BadgesJson and
+// EmotesJson. The chat API has its own independent shapes in ChatQueryModels. Emote positions
+// are Unicode code points.
 
 public sealed record StoredChatBadge(
     [property: JsonPropertyName("set")] string Set,
@@ -17,12 +18,6 @@ public sealed record StoredChatEmote(
 public sealed record StoredChatRange(
     [property: JsonPropertyName("from")] int Start,
     [property: JsonPropertyName("to")] int End);
-
-public sealed record StoredChatReply(
-    [property: JsonPropertyName("id")] string Id,
-    [property: JsonPropertyName("login")] string? Login,
-    [property: JsonPropertyName("display")] string? Display,
-    [property: JsonPropertyName("text")] string? Text);
 
 /// <summary>
 /// The <c>state</c> of a chat query and the <c>Status</c> of a <c>ChatSessions</c> row; the pane's
@@ -84,38 +79,3 @@ internal static class ChatEventKinds
     public static bool IsTombstone(string kind) => Array.IndexOf(TombstoneKinds, kind) >= 0;
 }
 
-public sealed record ChatQueryMessage(
-    string Id,
-    double Mt,
-    long At,
-    string? Uid,
-    string Login,
-    string Display,
-    string? Color,
-    IReadOnlyList<StoredChatBadge> Badges,
-    string Text,
-    IReadOnlyList<StoredChatEmote> Emotes,
-    int? Bits,
-    StoredChatReply? Reply,
-    bool Action);
-
-/// <summary>
-/// A stretch with no chat. <c>From</c>/<c>To</c> are media seconds; <c>Seconds</c> is the
-/// wall-clock length, which differs for the zero-width media point between two parts.
-/// </summary>
-public sealed record ChatQueryGap(double From, double To, double Seconds);
-
-public sealed record ChatQueryResult(
-    string RecordingId,
-    string State,
-    bool HasChat,
-    string Source,
-    int LeadInSec,
-    double FromSec,
-    double ToSec,
-    double SyncOffsetSec,
-    IReadOnlyList<ChatQueryMessage> Messages,
-    IReadOnlyList<ChatQueryGap> Gaps,
-    bool HasMoreBefore,
-    bool HasMoreAfter,
-    [property: JsonPropertyName("v")] int Version = 1);
