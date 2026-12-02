@@ -342,6 +342,14 @@ public sealed class LibraryJourneyTests(MockAppFixture app)
         Assert.False(await note.IsVisibleAsync());
         await page.Locator(LibraryHooks.Channel).First.WaitForAsync();
 
+        // A successful Blazor.reconnect() does not reload, so the shell marker is already there
+        // before the new circuit's socket is open (#420). Wait for a live socket so the second
+        // drop closes a real circuit and the connection-down event reaches reconnect.js.
+        await page.WaitForFunctionAsync(
+            "window.__skSockets.some(socket => socket.readyState === WebSocket.OPEN)",
+            null,
+            new PageWaitForFunctionOptions { Timeout = 20_000 });
+
         // Axe the paused-note state after the recovery path has been verified. The modal is
         // still axe clean if the scan reaches it.
         await session.Context.SetOfflineAsync(true);
