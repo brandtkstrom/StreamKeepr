@@ -369,6 +369,37 @@ public sealed class LibraryViewTests
     }
 
     [Fact]
+    public async Task A_kept_channel_projects_all_its_sessions_as_kept_by_the_channel_and_un_keeping_restores_each()
+    {
+        using Harness harness = await Harness.CreateAsync("alpha", "beta");
+        harness.Add(Summary("own", "alpha", Now.AddDays(-2)) with { IsKept = true });
+        harness.Add(Summary("plain", "alpha", Now.AddDays(-2)));
+        harness.Add(Summary("other", "beta", Now.AddDays(-2)));
+        await harness.Retention.SetDaysAsync(5, default);
+        harness.Clock.Advance(TimeSpan.FromSeconds(1));
+
+        await harness.Channels.SetKeptAsync("alpha", kept: true, default);
+        harness.Clock.Advance(TimeSpan.FromSeconds(1));
+
+        RecordingView plain = harness.View.Find("plain")!;
+        Assert.True(plain.IsKept);
+        Assert.True(plain.IsKeptByChannel);
+        Assert.Null(plain.ExpiresAt);
+        Assert.True(harness.View.Find("own")!.IsKeptByChannel);
+        Assert.False(harness.View.Find("other")!.IsKept);
+        Assert.False(harness.View.Find("other")!.IsKeptByChannel);
+
+        await harness.Channels.SetKeptAsync("alpha", kept: false, default);
+        harness.Clock.Advance(TimeSpan.FromSeconds(1));
+
+        Assert.False(harness.View.Find("plain")!.IsKept);
+        Assert.NotNull(harness.View.Find("plain")!.ExpiresAt);
+        RecordingView own = harness.View.Find("own")!;
+        Assert.True(own.IsKept);
+        Assert.False(own.IsKeptByChannel);
+    }
+
+    [Fact]
     public async Task Changing_the_period_moves_every_displayed_expiry_without_a_restart()
     {
         using Harness harness = await Harness.CreateAsync("alpha");
@@ -534,7 +565,7 @@ public sealed class LibraryViewTests
                 NullLogger<StorageMonitor>.Instance);
             var progress = new ProgressStore(
                 library, records.Contexts, recordStore, clock, NullLogger<ProgressStore>.Instance);
-            RetentionStore retention = records.CreateRetention(recordStore, seed: null, clock, library);
+            RetentionStore retention = records.CreateRetention(recordStore, seed: null, clock, library, channels);
             await retention.LoadAsync(CancellationToken.None);
             var view = new LibraryView(library, channels, status, storage, progress, retention, clock);
 

@@ -5,13 +5,17 @@ using StreamKeepr.Infrastructure.Records;
 
 namespace StreamKeepr.Infrastructure.Storage;
 
-/// <summary>One watched channel with its persisted pause and Twitch profile fields.</summary>
+/// <summary>
+/// One watched channel with its persisted pause, Twitch profile fields, and Kept flag (ADR-0018:
+/// a Kept channel keeps every one of its sessions).
+/// </summary>
 public sealed record ChannelEntry(
     string Login,
     bool Paused = false,
     string? UserId = null,
     string? DisplayName = null,
-    string? AvatarUrl = null);
+    string? AvatarUrl = null,
+    bool Kept = false);
 
 /// <summary>
 /// The watched-channel list, held in the record store's <c>Channels</c> table (ADR-0014). Writes
@@ -132,6 +136,24 @@ public sealed class ChannelStore(
             ct);
     }
 
+    /// <summary>
+    /// True while <paramref name="login"/> is a watched, Kept channel. The one lookup behind a
+    /// session's effective kept state (ADR-0018); a channel that is not watched is never Kept.
+    /// </summary>
+    public bool IsKept(string login) =>
+        _snapshot.Any(entry => entry.Kept && string.Equals(entry.Login, login, StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>Marks the channel Kept, or gives its sessions their own state back. A no-op for an unknown login.</summary>
+    public Task SetKeptAsync(string login, bool kept, CancellationToken ct)
+    {
+        login = Normalize(login);
+        return UpdateAsync(
+            list => list.Select(entry => entry.Login == login
+                ? entry with { Kept = kept }
+                : entry),
+            ct);
+    }
+
     /// <summary>Stores the Helix profile; a user-ID change restarts EventSub subscriptions.</summary>
     public Task SetProfileAsync(
         string login,
@@ -217,7 +239,7 @@ public sealed class ChannelStore(
                     $"The record store's channel list contains an invalid row for login '{row.Login}'.");
             }
 
-            entries[i] = new ChannelEntry(row.Login, row.Paused, row.UserId, row.DisplayName, row.AvatarUrl);
+            entries[i] = new ChannelEntry(row.Login, row.Paused, row.UserId, row.DisplayName, row.AvatarUrl, row.Kept);
         }
 
         return Array.AsReadOnly(entries);
@@ -260,6 +282,7 @@ public sealed class ChannelStore(
             row.UserId = entry.UserId;
             row.DisplayName = entry.DisplayName;
             row.AvatarUrl = entry.AvatarUrl;
+            row.Kept = entry.Kept;
         }
 
         await db.SaveChangesAsync(ct);

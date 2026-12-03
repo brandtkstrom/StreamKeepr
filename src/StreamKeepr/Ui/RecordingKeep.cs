@@ -12,7 +12,14 @@ public static class RecordingKeep
 {
     public const string SessionEnded = "Your Twitch session ended. Reconnect to keep recordings.";
 
-    public static string ActionLabel(RecordingView recording) => recording.IsKept ? "Stop keeping" : "Keep";
+    /// <summary>
+    /// What a disabled Keep control says while the recording's channel is Kept (ADR-0018): the
+    /// channel's setting overrides the recording's own, so the action is unavailable.
+    /// </summary>
+    public const string KeptByChannel = "Kept by channel";
+
+    public static string ActionLabel(RecordingView recording) =>
+        recording.IsKeptByChannel ? KeptByChannel : recording.IsKept ? "Stop keeping" : "Keep";
 
     /// <summary>Flips <paramref name="recording"/>'s kept flag and reports the outcome.</summary>
     public static async Task ToggleAsync(
@@ -22,7 +29,7 @@ public static class RecordingKeep
         MudBlazor.ISnackbar snackbars,
         ILogger logger)
     {
-        if (authentication is null)
+        if (authentication is null || recording.IsKeptByChannel)
             return;
 
         bool keep = !recording.IsKept;

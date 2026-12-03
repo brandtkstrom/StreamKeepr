@@ -193,6 +193,7 @@
                     {
                         <MudBlazor.MudMenuItem Icon="@(Recording.IsKept ? MudBlazor.Icons.Material.Rounded.PushPin : MudBlazor.Icons.Material.Outlined.PushPin)"
                                                OnClick="ToggleKeepAsync"
+                                               Disabled="Recording.IsKeptByChannel"
                                                data-keep="true">@RecordingKeep.ActionLabel(Recording)</MudBlazor.MudMenuItem>
                     }
                     <MudBlazor.MudDivider />

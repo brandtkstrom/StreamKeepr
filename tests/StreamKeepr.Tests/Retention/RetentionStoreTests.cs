@@ -202,6 +202,81 @@ public sealed class RetentionStoreTests : IDisposable
         Assert.Equal(1, store.CountExpiredUnder(5));
     }
 
+    [Fact]
+    public async Task A_session_of_a_kept_channel_has_no_expiry_and_un_keeping_the_channel_gives_it_back()
+    {
+        var clock = new FakeTimeProvider(Now);
+        ChannelStore channels = await _records.LoadChannelStoreAsync("alpha");
+        RetentionStore store = await _records.LoadRetentionAsync(seed: 5, clock, channels: channels);
+        RecordingSummary old = Complete(Now.AddDays(-30));
+        Assert.True(store.IsExpired(old));
+
+        await channels.SetKeptAsync("alpha", kept: true, CancellationToken.None);
+
+        Assert.Null(store.ExpiryOf(old));
+        Assert.False(store.IsExpired(old));
+        // The session's own flag was never touched, so the channel's un-keep restores it.
+        await channels.SetKeptAsync("alpha", kept: false, CancellationToken.None);
+        Assert.Equal(Now.AddDays(-25), store.ExpiryOf(old));
+        Assert.True(store.IsExpired(old));
+    }
+
+    [Fact]
+    public async Task A_kept_channel_does_not_keep_the_sessions_of_another_channel()
+    {
+        var clock = new FakeTimeProvider(Now);
+        ChannelStore channels = await _records.LoadChannelStoreAsync("alpha", "beta");
+        await channels.SetKeptAsync("beta", kept: true, CancellationToken.None);
+        RetentionStore store = await _records.LoadRetentionAsync(seed: 5, clock, channels: channels);
+
+        Assert.True(store.IsExpired(Complete(Now.AddDays(-30))));
+    }
+
+    [Fact]
+    public async Task The_preview_does_not_count_the_sessions_of_a_kept_channel()
+    {
+        var clock = new FakeTimeProvider(Now);
+        var library = new RecordingLibrary(clock, NullLogger<RecordingLibrary>.Instance);
+        library.Upsert(Complete(Now.AddDays(-10), id: "a") with { Channel = "alpha" });
+        library.Upsert(Complete(Now.AddDays(-10), id: "b") with { Channel = "beta" });
+        ChannelStore channels = await _records.LoadChannelStoreAsync("alpha", "beta");
+        await channels.SetKeptAsync("alpha", kept: true, CancellationToken.None);
+        RetentionStore store = await _records.LoadRetentionAsync(seed: null, clock, library, channels);
+
+        Assert.Equal(1, store.CountExpiredUnder(5));
+    }
+
+    [Fact]
+    public async Task Un_keeping_a_channel_would_expire_only_its_old_sessions_that_are_not_individually_kept()
+    {
+        var clock = new FakeTimeProvider(Now);
+        var library = new RecordingLibrary(clock, NullLogger<RecordingLibrary>.Instance);
+        library.Upsert(Complete(Now.AddDays(-10), id: "old") with { Channel = "alpha" });
+        library.Upsert(Complete(Now.AddDays(-9), id: "old2") with { Channel = "alpha" });
+        library.Upsert(Complete(Now.AddDays(-10), id: "own") with { Channel = "alpha", IsKept = true });
+        library.Upsert(Complete(Now.AddDays(-1), id: "fresh") with { Channel = "alpha" });
+        library.Upsert(
+            Complete(Now.AddDays(-10), id: "open") with { Channel = "alpha", IsRecording = true, EndedAt = null });
+        library.Upsert(Complete(Now.AddDays(-10), id: "other") with { Channel = "beta" });
+        ChannelStore channels = await _records.LoadChannelStoreAsync("alpha", "beta");
+        await channels.SetKeptAsync("alpha", kept: true, CancellationToken.None);
+        RetentionStore store = await _records.LoadRetentionAsync(seed: 5, clock, library, channels);
+
+        Assert.Equal(2, store.CountExpiredIfUnkept("alpha"));
+        Assert.Equal(1, store.CountExpiredIfUnkept("beta"));
+    }
+
+    [Fact]
+    public async Task Un_keeping_a_channel_would_expire_nothing_while_retention_is_off()
+    {
+        var clock = new FakeTimeProvider(Now);
+        var library = new RecordingLibrary(clock, NullLogger<RecordingLibrary>.Instance);
+        library.Upsert(Complete(Now.AddDays(-100)));
+        RetentionStore store = await _records.LoadRetentionAsync(seed: null, clock, library);
+
+        Assert.Equal(0, store.CountExpiredIfUnkept("alpha"));
+    }
+
     private static RecordingSummary Complete(DateTimeOffset endedAt, string id = "s1") =>
         new(
             id,

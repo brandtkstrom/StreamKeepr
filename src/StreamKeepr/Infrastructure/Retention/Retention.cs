@@ -47,6 +47,13 @@ public interface IRetention
     int CountExpiredUnder(int? days);
 
     /// <summary>
+    /// How many of <paramref name="channel"/>'s complete sessions would be expired now if the
+    /// channel were not Kept: the ones neither individually kept nor open, already past the
+    /// period. Zero while retention is Off. Un-keeping a channel is confirmed with this count.
+    /// </summary>
+    int CountExpiredIfUnkept(string channel);
+
+    /// <summary>
     /// Stores the period. Callers authorize first.
     /// </summary>
     /// <exception cref="ArgumentOutOfRangeException">A value outside 1 to 365.</exception>
@@ -62,6 +69,7 @@ internal sealed class RetentionStore(
     IDbContextFactory<RecordStoreDbContext> records,
     RecordStoreState recordStore,
     RecordingLibrary library,
+    ChannelStore channels,
     IOptions<RetentionOptions> options,
     TimeProvider clock,
     ILogger<RetentionStore> logger) : IRetention, IHostedService
@@ -82,10 +90,22 @@ internal sealed class RetentionStore(
         Days is { } days ? TimeSpan.FromDays(days) : null;
 
     public DateTimeOffset? ExpiryOf(RecordingSummary session) =>
-        ExpiryOf(session, PeriodFor(session));
+        ExpiryOf(session, PeriodFor(session), IsKept(session));
 
     public bool IsExpired(RecordingSummary session) =>
-        IsExpiredAt(session, PeriodFor(session), clock.GetUtcNow());
+        IsExpiredAt(session, PeriodFor(session), IsKept(session), clock.GetUtcNow());
+
+    // A session is kept by its own flag or by its channel (ADR-0018).
+    private bool IsKept(RecordingSummary session) => session.IsKept || channels.IsKept(session.Channel);
+
+    public int CountExpiredIfUnkept(string channel)
+    {
+        TimeSpan? period = Days is { } days ? TimeSpan.FromDays(days) : null;
+        DateTimeOffset now = clock.GetUtcNow();
+        return library.All.Count(session =>
+            string.Equals(session.Channel, channel, StringComparison.OrdinalIgnoreCase) &&
+            IsExpiredAt(session, period, session.IsKept, now));
+    }
 
     public int CountExpiredUnder(int? days)
     {
@@ -94,7 +114,7 @@ internal sealed class RetentionStore(
 
         TimeSpan period = TimeSpan.FromDays(value);
         DateTimeOffset now = clock.GetUtcNow();
-        return library.All.Count(session => IsExpiredAt(session, period, now));
+        return library.All.Count(session => IsExpiredAt(session, period, IsKept(session), now));
     }
 
     /// <summary>Reads the stored period, first writing it from configuration if there is none.</summary>
@@ -160,11 +180,11 @@ internal sealed class RetentionStore(
     }
 
     // The one expiry rule: reaching the expiry instant counts as expired.
-    private static bool IsExpiredAt(RecordingSummary session, TimeSpan? period, DateTimeOffset now) =>
-        ExpiryOf(session, period) is { } expiry && now >= expiry;
+    private static bool IsExpiredAt(RecordingSummary session, TimeSpan? period, bool kept, DateTimeOffset now) =>
+        ExpiryOf(session, period, kept) is { } expiry && now >= expiry;
 
-    private static DateTimeOffset? ExpiryOf(RecordingSummary session, TimeSpan? period) =>
-        period is { } span && !session.IsKept && !session.IsRecording && session.EndedAt is { } ended
+    private static DateTimeOffset? ExpiryOf(RecordingSummary session, TimeSpan? period, bool kept) =>
+        period is { } span && !kept && !session.IsRecording && session.EndedAt is { } ended
             ? ended + span
             : null;
 }

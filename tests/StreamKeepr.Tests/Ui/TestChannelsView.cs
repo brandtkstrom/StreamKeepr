@@ -54,6 +54,18 @@ internal sealed class TestChannelsView : IChannelsView
         return OnRemoveAndDelete(login, deleteRecordings);
     }
 
+    public Func<string, bool, Task> OnSetKept { get; set; } = (_, _) => Task.CompletedTask;
+
+    public Func<string, int> OnCountExpiredIfUnkept { get; set; } = _ => 0;
+
+    public Task SetKeptAsync(string login, bool kept, CancellationToken ct)
+    {
+        Calls.Add($"kept:{login}:{kept}");
+        return OnSetKept(login, kept);
+    }
+
+    public int CountExpiredIfUnkept(string login) => OnCountExpiredIfUnkept(login);
+
     public Task StopAsync(string login, CancellationToken ct)
     {
         Calls.Add($"stop:{login}");

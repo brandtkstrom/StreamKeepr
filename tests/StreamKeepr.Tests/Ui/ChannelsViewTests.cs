@@ -4,6 +4,7 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Time.Testing;
 using StreamKeepr.Domain;
+using StreamKeepr.Infrastructure.Retention;
 using StreamKeepr.Infrastructure.Runtime;
 using StreamKeepr.Infrastructure.Storage;
 using StreamKeepr.Infrastructure.Twitch;
@@ -25,6 +26,8 @@ public sealed class ChannelsViewTests : IDisposable
     private readonly FakeControl _control;
     private readonly FakeDeleter _deleter;
     private readonly FakeExports _exports;
+    private readonly FakeAdmin _admin;
+    private readonly FakeRetention _retention = new();
     private readonly CapturingLogger _logger = new();
     private readonly SwitchableAuth _auth = new();
     private readonly PollSchedule _schedule = new(new FakeTimeProvider(Now));
@@ -35,6 +38,7 @@ public sealed class ChannelsViewTests : IDisposable
         _control = new FakeControl(_events);
         _deleter = new FakeDeleter(_events);
         _exports = new FakeExports(_events);
+        _admin = new FakeAdmin(_events);
     }
 
     [Fact]
@@ -47,7 +51,10 @@ public sealed class ChannelsViewTests : IDisposable
         await Assert.ThrowsAsync<UnauthorizedAccessException>(() => view.RemoveAsync("ann", default));
         await Assert.ThrowsAsync<UnauthorizedAccessException>(() => view.StopAsync("ann", default));
         await Assert.ThrowsAsync<UnauthorizedAccessException>(() => view.ResumeAsync("ann", default));
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => view.SetKeptAsync("ann", true, default));
+        Assert.Throws<UnauthorizedAccessException>(() => view.CountExpiredIfUnkept("ann"));
         Assert.Empty(_control.Calls);
+        Assert.Empty(_admin.Kept);
     }
 
     [Fact]
@@ -301,6 +308,163 @@ public sealed class ChannelsViewTests : IDisposable
         Assert.Empty(_events);
     }
 
+    [Fact]
+    public async Task Keeping_a_channel_is_stored_and_shown_on_its_view()
+    {
+        using ChannelsView view = await CreateAsync(signedIn: true);
+        await _channels.AddAsync("ann", default);
+        Assert.False(view.All.Single().Kept);
+
+        await view.SetKeptAsync("ann", kept: true, default);
+
+        Assert.True(_channels.IsKept("ann"));
+        Assert.True(view.All.Single().Kept);
+        await view.SetKeptAsync("ann", kept: false, default);
+        Assert.False(view.All.Single().Kept);
+    }
+
+    [Fact]
+    public async Task The_un_keep_count_comes_from_retention()
+    {
+        using ChannelsView view = await CreateAsync(signedIn: true);
+        _retention.ExpiredIfUnkept["ann"] = 7;
+
+        Assert.Equal(7, view.CountExpiredIfUnkept("ann"));
+        Assert.Equal(0, view.CountExpiredIfUnkept("bob"));
+    }
+
+    [Fact]
+    public async Task Removing_a_kept_channel_keeps_each_of_its_sessions_first_and_only_those()
+    {
+        using ChannelsView view = await CreateAsync(signedIn: true);
+        await _channels.AddAsync("ann", default);
+        await _channels.SetKeptAsync("ann", kept: true, default);
+        _library.MarkLoaded();
+        _library.Upsert(Complete("a1", "ann", sizeBytes: 1));
+        _library.Upsert(Complete("a2", "ann", sizeBytes: 1, kept: true));
+        _library.Upsert(OpenSession("ann"));
+        _library.Upsert(Complete("b1", "bob", sizeBytes: 1));
+
+        ChannelRemovalResult result = await view.RemoveAsync("ann", deleteRecordings: false, default);
+
+        Assert.Equal(new ChannelRemovalResult(0, 0), result);
+        // Every session is kept before the channel goes; the order among sessions is not defined.
+        Assert.Equal(["keep:a1", "keep:s-ann"], _events.Take(2).Order(StringComparer.Ordinal));
+        Assert.Equal("remove:ann", _events[2]);
+        Assert.Equal(3, _events.Count);
+    }
+
+    [Fact]
+    public async Task The_plain_remove_also_keeps_the_sessions_of_a_kept_channel_first()
+    {
+        using ChannelsView view = await CreateAsync(signedIn: true);
+        await _channels.AddAsync("ann", default);
+        await _channels.SetKeptAsync("ann", kept: true, default);
+        _library.MarkLoaded();
+        _library.Upsert(Complete("a1", "ann", sizeBytes: 1));
+
+        await view.RemoveAsync("ann", default);
+
+        Assert.Equal(["keep:a1", "remove:ann"], _events);
+    }
+
+    [Fact]
+    public async Task Removing_an_unkept_channel_marks_nothing()
+    {
+        using ChannelsView view = await CreateAsync(signedIn: true);
+        await _channels.AddAsync("ann", default);
+        _library.MarkLoaded();
+        _library.Upsert(Complete("a1", "ann", sizeBytes: 1));
+
+        await view.RemoveAsync("ann", deleteRecordings: false, default);
+        await view.RemoveAsync("ann", default);
+
+        Assert.Equal(["remove:ann", "remove:ann"], _events);
+    }
+
+    [Fact]
+    public async Task Removing_a_kept_channel_with_its_recordings_deleted_marks_nothing()
+    {
+        using ChannelsView view = await CreateAsync(signedIn: true);
+        await _channels.AddAsync("ann", default);
+        await _channels.SetKeptAsync("ann", kept: true, default);
+        _library.MarkLoaded();
+        _library.Upsert(Complete("a1", "ann", sizeBytes: 1));
+
+        await view.RemoveAsync("ann", deleteRecordings: true, default);
+
+        Assert.Equal(["remove:ann", "delete:a1"], _events);
+    }
+
+    [Fact]
+    public async Task If_a_session_cannot_be_kept_the_kept_channel_is_not_removed()
+    {
+        using ChannelsView view = await CreateAsync(signedIn: true);
+        await _channels.AddAsync("ann", default);
+        await _channels.SetKeptAsync("ann", kept: true, default);
+        _library.MarkLoaded();
+        _library.Upsert(Complete("a1", "ann", sizeBytes: 1));
+        _admin.KeepFailure = new IOException("locked");
+
+        await Assert.ThrowsAsync<IOException>(
+            () => view.RemoveAsync("ann", deleteRecordings: false, default));
+
+        Assert.DoesNotContain("remove:ann", _events);
+    }
+
+    [Fact]
+    public async Task Recording_stats_count_every_session_of_a_kept_channel_as_kept()
+    {
+        using ChannelsView view = await CreateAsync(signedIn: true);
+        await _channels.AddAsync("ann", default);
+        await _channels.SetKeptAsync("ann", kept: true, default);
+        _library.MarkLoaded();
+        _library.Upsert(Complete("a1", "ann", sizeBytes: 100, kept: true));
+        _library.Upsert(Complete("a2", "ann", sizeBytes: 50));
+
+        Assert.Equal(new ChannelRecordingStats(2, 150, 2, false, false), view.GetRecordingStats("ann"));
+    }
+
+    private sealed class FakeAdmin(List<string> events) : IRecordingAdmin
+    {
+        public List<string> Kept { get; } = [];
+
+        public Exception? KeepFailure { get; set; }
+
+        public Task DeleteAsync(string recordingId, ClaimsPrincipal user, CancellationToken ct) =>
+            throw new NotSupportedException();
+
+        public Task SetKeptAsync(string recordingId, bool kept, ClaimsPrincipal user, CancellationToken ct)
+        {
+            if (KeepFailure is not null)
+                return Task.FromException(KeepFailure);
+            Kept.Add(recordingId);
+            events.Add($"keep:{recordingId}");
+            return Task.CompletedTask;
+        }
+    }
+
+    private sealed class FakeRetention : IRetention
+    {
+        public Dictionary<string, int> ExpiredIfUnkept { get; } = [];
+
+        public event Action? Changed { add { } remove { } }
+
+        public int? Days => null;
+
+        public TimeSpan? PeriodFor(RecordingSummary session) => throw new NotSupportedException();
+
+        public DateTimeOffset? ExpiryOf(RecordingSummary session) => throw new NotSupportedException();
+
+        public bool IsExpired(RecordingSummary session) => throw new NotSupportedException();
+
+        public int CountExpiredUnder(int? days) => throw new NotSupportedException();
+
+        public int CountExpiredIfUnkept(string channel) => ExpiredIfUnkept.GetValueOrDefault(channel);
+
+        public Task SetDaysAsync(int? days, CancellationToken ct) => throw new NotSupportedException();
+    }
+
     private static RecordingSummary Complete(string id, string login, long? sizeBytes, bool kept = false) =>
         new(id, login, "Title", "Game", Now.AddHours(-3), Now.AddHours(-2), IsRecording: false,
             DurationSeconds: 60, SizeBytes: sizeBytes, PartCount: 1, SegmentCount: 1,
@@ -384,7 +548,8 @@ public sealed class ChannelsViewTests : IDisposable
         _channels = await TestRecordStore.LoadChannelStoreInAsync(_root);
         _auth.Set(signedIn);
         return new ChannelsView(
-            _channels, _status, _library, _control, _schedule, _auth, _deleter, _exports, _clock, _logger);
+            _channels, _status, _library, _control, _schedule, _auth, _deleter, _admin, _retention, _exports,
+            _clock, _logger);
     }
 
     private void MarkRecording(string login)
