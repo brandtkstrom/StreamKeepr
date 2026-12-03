@@ -137,11 +137,20 @@
 <ConfirmDialog Visible="@(_confirm is not null)"
                VisibleChanged="OnConfirmOpenChanged"
                Title="@($"Remove {_confirm?.DisplayName}?")"
-               ConfirmLabel="Remove"
+               ConfirmLabel="@(_deleteRecordings ? "Remove and delete" : "Remove")"
                HookPrefix="channel-remove"
                OnCancel="CancelRemove"
                OnConfirm="ConfirmRemoveAsync">
-    <MudBlazor.MudText Typo="MudBlazor.Typo.body1">Recordings are kept. An open capture is finalized first.</MudBlazor.MudText>
+    <MudBlazor.MudText Typo="MudBlazor.Typo.body1" data-channel-remove-body>@RemoveBody</MudBlazor.MudText>
+    @if (_confirmStats is { Count: > 0 } stats)
+    {
+        <MudBlazor.MudCheckBox T="bool"
+                               Value="_deleteRecordings"
+                               ValueChanged="@(value => _deleteRecordings = value)"
+                               Color="MudBlazor.Color.Error"
+                               Label="@RemoveCheckboxLabel(stats)"
+                               data-channel-remove-delete />
+    }
 </ConfirmDialog>
 
 <ConfirmDialog Visible="@(_stop is not null)"
@@ -168,6 +177,8 @@
     private string? _addError;
     private bool _adding;
     private ChannelView? _confirm;
+    private ChannelRecordingStats? _confirmStats;
+    private bool _deleteRecordings;
     private ChannelView? _stop;
 
     /// <summary>True inside the Settings tabs, where the tab already names the panel.</summary>
@@ -317,7 +328,26 @@
     private void AskRemove(ChannelView channel)
     {
         _rowErrors.Remove(channel.Login);
+        _deleteRecordings = false;
+        _confirmStats = ReadRecordingStats(channel);
         _confirm = channel;
+    }
+
+    /// <summary>
+    /// Null hides the delete choice: the library is not loaded or the read failed, and the dialog
+    /// then behaves as it always did (remove, recordings kept).
+    /// </summary>
+    private ChannelRecordingStats? ReadRecordingStats(ChannelView channel)
+    {
+        try
+        {
+            return Channels.GetRecordingStats(channel.Login);
+        }
+        catch (Exception ex)
+        {
+            Logger.LogWarning(ex, "Reading the recordings of channel {Login} failed.", channel.Login);
+            return null;
+        }
     }
 
     private void CancelRemove() => _confirm = null;
@@ -328,11 +358,39 @@
             _confirm = null;
     }
 
+    private string RemoveBody => _deleteRecordings
+        ? "Every recording of this channel is permanently deleted, including kept ones. This cannot be undone. An open capture is finalized first."
+        : _confirmStats is { Count: 0 }
+            ? "An open capture is finalized first."
+            : "Recordings are kept. An open capture is finalized first.";
+
+    internal static string RemoveCheckboxLabel(ChannelRecordingStats stats)
+    {
+        string noun = stats.Count == 1 ? "recording" : "recordings";
+        string size = stats.HasOpenCapture
+            ? $"about {Format.Bytes(stats.KnownBytes)}, plus the live capture"
+            : stats.HasUnknownSize
+                ? $"about {Format.Bytes(stats.KnownBytes)}"
+                : Format.Bytes(stats.KnownBytes);
+        string kept = stats.KeptCount > 0 ? $", including {stats.KeptCount} kept" : "";
+        return $"Also permanently delete {stats.Count} {noun} ({size}){kept}";
+    }
+
+    internal static string RemovedMessage(ChannelRemovalResult result)
+    {
+        int total = result.Deleted + result.Failed;
+        string noun = total == 1 ? "recording" : "recordings";
+        return result.Failed == 0
+            ? $"Channel removed. {result.Deleted} {noun} deleted."
+            : $"Channel removed. {result.Deleted} of {total} {noun} deleted; {result.Failed} couldn't be deleted.";
+    }
+
     private async Task ConfirmRemoveAsync()
     {
         if (_confirm is not { } channel)
             return;
 
+        bool deleteRecordings = _deleteRecordings;
         _confirm = null;
         _removing.Add(channel.Login);
         // BL0012 assumes the framework's post-callback render is soon enough. It is not:
@@ -345,8 +403,17 @@
         {
             // No client timeout: the recorder's stop budget bounds how long finalizing takes,
             // and abandoning the wait would report a failure for a removal that still lands.
-            await Channels.RemoveAsync(channel.Login, CancellationToken.None);
-            Snackbars.Show("Channel removed");
+            if (deleteRecordings)
+            {
+                ChannelRemovalResult result =
+                    await Channels.RemoveAsync(channel.Login, deleteRecordings: true, CancellationToken.None);
+                Snackbars.Show(RemovedMessage(result));
+            }
+            else
+            {
+                await Channels.RemoveAsync(channel.Login, CancellationToken.None);
+                Snackbars.Show("Channel removed");
+            }
         }
         catch (Exception ex)
         {

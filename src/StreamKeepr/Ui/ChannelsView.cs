@@ -1,3 +1,4 @@
+using System.Security.Claims;
 using Microsoft.AspNetCore.Components.Authorization;
 using StreamKeepr.Domain;
 using StreamKeepr.Infrastructure.Runtime;
@@ -5,6 +6,17 @@ using StreamKeepr.Infrastructure.Storage;
 using StreamKeepr.Infrastructure.Twitch;
 
 namespace StreamKeepr.Ui;
+
+/// <summary>
+/// What removing a channel could also delete. <see cref="KnownBytes"/> sums only the sessions
+/// whose size is known, so it is a lower bound while <see cref="HasOpenCapture"/> or
+/// <see cref="HasUnknownSize"/> is true.
+/// </summary>
+public sealed record ChannelRecordingStats(
+    int Count, long KnownBytes, int KeptCount, bool HasOpenCapture, bool HasUnknownSize);
+
+/// <summary>How many of a removed channel's recordings were deleted, and how many could not be.</summary>
+public sealed record ChannelRemovalResult(int Deleted, int Failed);
 
 public enum ChannelRuntimeState { Recording, Reconnecting, Watching, Paused, CoolingDown }
 
@@ -36,6 +48,20 @@ public interface IChannelsView : IDisposable
     /// <summary>Finalizes any open session and stops watching; recordings are kept.</summary>
     Task RemoveAsync(string login, CancellationToken ct);
 
+    /// <summary>
+    /// What <see cref="RemoveAsync(string, bool, CancellationToken)"/> would delete for the channel,
+    /// or null while the library has not finished loading (a count then would be wrong, not zero).
+    /// </summary>
+    ChannelRecordingStats? GetRecordingStats(string login);
+
+    /// <summary>
+    /// Removes the channel, then (when <paramref name="deleteRecordings"/>) permanently deletes every
+    /// recording the channel owns at that moment, kept ones included, cancelling any export first.
+    /// Deleting is best effort per recording; the removal itself already succeeded, so a failure
+    /// is counted in the result, never thrown. If the removal fails nothing is deleted.
+    /// </summary>
+    Task<ChannelRemovalResult> RemoveAsync(string login, bool deleteRecordings, CancellationToken ct);
+
     /// <summary>Finalizes any open capture and parks the channel in Paused.</summary>
     Task StopAsync(string login, CancellationToken ct);
 
@@ -51,6 +77,10 @@ public sealed class ChannelsView : IChannelsView
     private readonly IChannelControl _control;
     private readonly PollSchedule _schedule;
     private readonly AuthenticationStateProvider _auth;
+    private readonly IRecordingDeleter _deleter;
+    private readonly IExportService _exports;
+    private readonly TimeProvider _clock;
+    private readonly ILogger<ChannelsView> _logger;
     private readonly ThrottledSignal _throttle;
 
     private volatile Task<AuthenticationState> _authState;
@@ -63,8 +93,15 @@ public sealed class ChannelsView : IChannelsView
         IChannelControl control,
         PollSchedule schedule,
         AuthenticationStateProvider auth,
-        TimeProvider clock)
+        IRecordingDeleter deleter,
+        IExportService exports,
+        TimeProvider clock,
+        ILogger<ChannelsView> logger)
     {
+        _deleter = deleter;
+        _exports = exports;
+        _clock = clock;
+        _logger = logger;
         _channels = channels;
         _status = status;
         _library = library;
@@ -115,6 +152,103 @@ public sealed class ChannelsView : IChannelsView
     {
         RequireAdmin();
         return _control.RemoveChannelAsync(login, ct);
+    }
+
+    public ChannelRecordingStats? GetRecordingStats(string login)
+    {
+        RequireAdmin();
+        if (!_library.IsLoaded)
+            return null;
+
+        int count = 0, kept = 0;
+        long bytes = 0;
+        bool open = false, unknown = false;
+        foreach (RecordingSummary recording in OwnedBy(login))
+        {
+            count++;
+            if (recording.IsKept)
+                kept++;
+            if (recording.IsRecording)
+                open = true;
+            else if (recording.SizeBytes is long size)
+                bytes += size;
+            else
+                unknown = true;
+        }
+
+        return new ChannelRecordingStats(count, bytes, kept, open, unknown);
+    }
+
+    public async Task<ChannelRemovalResult> RemoveAsync(
+        string login, bool deleteRecordings, CancellationToken ct)
+    {
+        RequireAdmin();
+        await _control.RemoveChannelAsync(login, ct).ConfigureAwait(false);
+        if (!deleteRecordings)
+            return new ChannelRemovalResult(0, 0);
+
+        // Read after the removal: the capture it finalized is a complete recording by now, and
+        // the channel can no longer start another.
+        ClaimsPrincipal user = _authState.IsCompletedSuccessfully
+            ? _authState.Result.User
+            : new ClaimsPrincipal();
+        int deleted = 0, failed = 0;
+        foreach (RecordingSummary recording in OwnedBy(login))
+        {
+            if (await TryDeleteAsync(recording.Id, user, ct).ConfigureAwait(false))
+                deleted++;
+            else
+                failed++;
+        }
+
+        _logger.LogInformation(
+            "Channel control {Action} applied to {Channel}: {Deleted} deleted, {Failed} failed.",
+            "DeleteRecordings", login, deleted, failed);
+        return new ChannelRemovalResult(deleted, failed);
+    }
+
+    private RecordingSummary[] OwnedBy(string login) => _library.All
+        .Where(recording => string.Equals(recording.Channel, login, StringComparison.OrdinalIgnoreCase))
+        .ToArray();
+
+    private const int DeleteAttempts = 10;
+    private static readonly TimeSpan DeleteRetryDelay = TimeSpan.FromMilliseconds(200);
+
+    /// <summary>
+    /// Cancels the recording's export, then deletes it. A cancelled running export releases its
+    /// lease asynchronously, so a delete that reports "held" is retried briefly.
+    /// </summary>
+    private async Task<bool> TryDeleteAsync(string recordingId, ClaimsPrincipal user, CancellationToken ct)
+    {
+        try
+        {
+            if (_exports.FindByRecording(recordingId) is { IsActive: true } export)
+                _exports.Cancel(export.Id, user);
+        }
+        catch (Exception ex) when (ex is KeyNotFoundException or InvalidOperationException)
+        {
+            // The export finished or vanished on its own: nothing left to cancel.
+        }
+
+        for (int attempt = 1; attempt <= DeleteAttempts; attempt++)
+        {
+            try
+            {
+                if (await _deleter.TryDeleteAsync(recordingId, ct).ConfigureAwait(false))
+                    return true;
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                _logger.LogWarning(ex, "Could not delete recording {RecordingId}.", recordingId);
+                return false;
+            }
+
+            if (attempt < DeleteAttempts)
+                await Task.Delay(DeleteRetryDelay, _clock, ct).ConfigureAwait(false);
+        }
+
+        _logger.LogWarning("Recording {RecordingId} stayed held by an export or delete.", recordingId);
+        return false;
     }
 
     public Task StopAsync(string login, CancellationToken ct)
