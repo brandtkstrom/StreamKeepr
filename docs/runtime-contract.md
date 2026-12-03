@@ -91,7 +91,7 @@ A command failure other than the fatal cases is logged and surfaced through `Dvr
 `IChannelControl` is the only write surface for watched channels. The UI wraps it in `ChannelsView` with sign-in and authorization; `IChannelControl` itself trusts an authenticated caller.
 
 - `AddChannelAsync(login)`: normalize and validate the Twitch login, resolve the Helix profile (`UserId`, display name, avatar), persist through `ChannelStore`, start the channel loop if absent, then nudge the poller. The UI add fails with a clear error if Helix cannot resolve the login.
-- `RemoveChannelAsync(login)`: under the control gate, publish `StopRequested`, complete the coordinator, await its loop, remove the channel from `ChannelStore`, and remove its `DvrStatus` entry. Recordings stay in the library. EventSub restarts because `SubscriptionsChanged` fires.
+- `RemoveChannelAsync(login)`: under the control gate, publish `StopRequested`, complete the coordinator, await its loop, remove the channel from `ChannelStore`, and remove its `DvrStatus` entry. Recordings stay in the library; deleting them with the channel is the UI layer’s choice (`IChannelsView.RemoveAsync(login, deleteRecordings: true, ct)` runs after this call returns, see `docs/details-auth-settings-contract.md` §8). EventSub restarts because `SubscriptionsChanged` fires.
 - `StopRecordingAsync(login)`: persist `Paused = true`, then route `StopRequested`. The reducer finalizes an open session and enters `Paused`.
 - `ResumeRecordingAsync(login)`: persist `Paused = false`, route `ResumeRequested`, then nudge the poller. The next observation decides whether to record.
 - Add/remove/stop/resume are serialized by one control gate. Recording continues while channel control is busy.

@@ -70,11 +70,60 @@ public sealed class SettingsJourneyTests(MockAppFixture app)
         await wren.Locator("[data-channel-remove]").ClickAsync();
         ILocator dialog = Feedback.Dialog(page, new Regex("^Remove "));
         await dialog.WaitForAsync();
-        Assert.Contains("Recordings are kept", await dialog.InnerTextAsync());
+        // A freshly added channel has no recordings: nothing to keep and nothing to delete.
+        Assert.DoesNotContain("Recordings are kept", await dialog.InnerTextAsync());
+        Assert.Equal(0, await page.Locator("[data-channel-remove-delete]").CountAsync());
         await page.Locator("[data-channel-remove-confirm]").ClickAsync();
 
         await wren.WaitForAsync(new() { State = WaitForSelectorState.Detached, Timeout = 45_000 });
         await Feedback.Snackbar(page, "Channel removed").WaitForAsync();
+    }
+
+    [Fact]
+    public async Task Removing_a_channel_with_recordings_offers_to_delete_them_and_cancel_changes_nothing()
+    {
+        await using Journey session = await OpenAsync(app, "/settings");
+        IPage page = session.Page;
+        ILocator row = page.Locator("[data-channel]").First;
+        await row.WaitForAsync();
+        string channel = (await row.GetAttributeAsync("data-channel"))!;
+
+        // Pick a seeded channel that owns recordings; the shared mock library must stay intact,
+        // so this journey only inspects the dialog and cancels.
+        ILocator rows = page.Locator("[data-channel]");
+        int count = await rows.CountAsync();
+        ILocator? withRecordings = null;
+        for (int i = 0; i < count && withRecordings is null; i++)
+        {
+            ILocator candidate = rows.Nth(i);
+            await candidate.Locator("[data-channel-remove]").ClickAsync();
+            ILocator open = Feedback.Dialog(page, new Regex("^Remove "));
+            await open.WaitForAsync();
+            if (await page.Locator("[data-channel-remove-delete]").CountAsync() > 0)
+                withRecordings = candidate;
+            else
+                await page.Locator("[data-channel-remove-cancel]").ClickAsync();
+        }
+
+        Assert.NotNull(withRecordings);
+        ILocator dialog = Feedback.Dialog(page, new Regex("^Remove "));
+        ILocator box = page.Locator("input[data-channel-remove-delete]");
+        Assert.Contains("Also permanently delete", await dialog.InnerTextAsync());
+        Assert.Contains("Recordings are kept", await dialog.InnerTextAsync());
+        Assert.False(await box.IsCheckedAsync());
+        Assert.Equal("Remove", (await page.Locator("[data-channel-remove-confirm]").InnerTextAsync()).Trim());
+
+        await box.CheckAsync();
+        await page.WaitForFunctionAsync(
+            "() => document.querySelector('[data-channel-remove-body]')?.textContent.includes('permanently deleted')");
+        Assert.Contains("permanently deleted", await page.Locator("[data-channel-remove-body]").InnerTextAsync());
+        Assert.Equal(
+            "Remove and delete",
+            (await page.Locator("[data-channel-remove-confirm]").InnerTextAsync()).Trim());
+
+        await page.Locator("[data-channel-remove-cancel]").ClickAsync();
+        Assert.Equal(count, await rows.CountAsync());
+        Assert.NotEmpty(channel);
     }
 
     [Fact]

@@ -406,6 +406,107 @@ public sealed class SettingsPageTests
         Assert.Equal("Channel removed", context.Services.GetRequiredService<MudBlazor.ISnackbar>().CurrentMessage());
     }
 
+    private static readonly ChannelView Ann =
+        new("ann", "Ann", null, true, false, ChannelRuntimeState.Watching, true, "EventSub connected");
+
+    [Fact]
+    public async Task Remove_offers_an_unchecked_delete_choice_naming_the_recordings_and_keeps_them_by_default()
+    {
+        await using BunitContext context = CreateContext(out TestChannelsView channels, signedIn: true);
+        channels.Items = [Ann];
+        channels.OnStats = _ => new ChannelRecordingStats(14, 38L * 1024 * 1024 * 1024, 2, false, false);
+        var dialogs = context.Render<MudBlazor.MudDialogProvider>();
+        IRenderedComponent<ChannelSettings> cut = context.Render<ChannelSettings>();
+
+        cut.Find("[data-channel-remove]").Click();
+
+        string dialog = dialogs.Find("[data-channel-remove-dialog]").TextContent;
+        Assert.Contains("Also permanently delete 14 recordings (", dialog);
+        Assert.Contains(", including 2 kept", dialog);
+        Assert.Contains("Recordings are kept.", dialog);
+        Assert.False(dialogs.Find("input[data-channel-remove-delete]").HasAttribute("checked"));
+        Assert.Equal("Remove", dialogs.Find("[data-channel-remove-confirm]").TextContent.Trim());
+
+        dialogs.Find("[data-channel-remove-confirm]").Click();
+
+        cut.WaitForAssertion(() => Assert.Equal(["remove:ann"], channels.Calls));
+        Assert.Equal("Channel removed", context.Services.GetRequiredService<MudBlazor.ISnackbar>().CurrentMessage());
+    }
+
+    [Fact]
+    public async Task Checking_the_delete_choice_warns_relabels_confirm_and_reports_the_deleted_count()
+    {
+        await using BunitContext context = CreateContext(out TestChannelsView channels, signedIn: true);
+        channels.Items = [Ann];
+        channels.OnStats = _ => new ChannelRecordingStats(3, 1024, 0, false, false);
+        channels.OnRemoveAndDelete = (_, _) => Task.FromResult(new ChannelRemovalResult(3, 0));
+        var dialogs = context.Render<MudBlazor.MudDialogProvider>();
+        IRenderedComponent<ChannelSettings> cut = context.Render<ChannelSettings>();
+
+        cut.Find("[data-channel-remove]").Click();
+        dialogs.Find("input[data-channel-remove-delete]").Change(true);
+
+        Assert.Contains("permanently deleted", dialogs.Find("[data-channel-remove-body]").TextContent);
+        Assert.DoesNotContain("Recordings are kept.", dialogs.Find("[data-channel-remove-dialog]").TextContent);
+        Assert.Equal("Remove and delete", dialogs.Find("[data-channel-remove-confirm]").TextContent.Trim());
+
+        dialogs.Find("[data-channel-remove-confirm]").Click();
+
+        cut.WaitForAssertion(() => Assert.Equal(["remove:ann:delete=True"], channels.Calls));
+        Assert.Equal(
+            "Channel removed. 3 recordings deleted.",
+            context.Services.GetRequiredService<MudBlazor.ISnackbar>().CurrentMessage());
+    }
+
+    [Fact]
+    public async Task A_channel_without_recordings_has_no_delete_choice_and_nothing_to_keep()
+    {
+        await using BunitContext context = CreateContext(out TestChannelsView channels, signedIn: true);
+        channels.Items = [Ann];
+        channels.OnStats = _ => new ChannelRecordingStats(0, 0, 0, false, false);
+        var dialogs = context.Render<MudBlazor.MudDialogProvider>();
+        IRenderedComponent<ChannelSettings> cut = context.Render<ChannelSettings>();
+
+        cut.Find("[data-channel-remove]").Click();
+
+        Assert.Empty(dialogs.FindAll("[data-channel-remove-delete]"));
+        Assert.DoesNotContain("Recordings are kept.", dialogs.Find("[data-channel-remove-dialog]").TextContent);
+    }
+
+    [Fact]
+    public async Task Unavailable_recording_stats_hide_the_delete_choice_and_keep_the_old_wording()
+    {
+        await using BunitContext context = CreateContext(out TestChannelsView channels, signedIn: true);
+        channels.Items = [Ann];
+        channels.OnStats = _ => throw new InvalidOperationException("library");
+        var dialogs = context.Render<MudBlazor.MudDialogProvider>();
+        IRenderedComponent<ChannelSettings> cut = context.Render<ChannelSettings>();
+
+        cut.Find("[data-channel-remove]").Click();
+
+        Assert.Empty(dialogs.FindAll("[data-channel-remove-delete]"));
+        Assert.Contains("Recordings are kept.", dialogs.Find("[data-channel-remove-dialog]").TextContent);
+    }
+
+    [Fact]
+    public void The_delete_label_and_result_message_cover_every_size_and_failure_case()
+    {
+        Assert.Equal(
+            "Also permanently delete 1 recording (1.0 KB)",
+            ChannelSettings.RemoveCheckboxLabel(new(1, 1024, 0, false, false)));
+        Assert.Contains("plus the live capture",
+            ChannelSettings.RemoveCheckboxLabel(new(2, 1024, 0, true, false)));
+        Assert.Contains("(about ",
+            ChannelSettings.RemoveCheckboxLabel(new(2, 1024, 0, false, true)));
+        Assert.EndsWith(", including 2 kept",
+            ChannelSettings.RemoveCheckboxLabel(new(5, 1024, 2, false, false)));
+
+        Assert.Equal("Channel removed. 1 recording deleted.",
+            ChannelSettings.RemovedMessage(new(1, 0)));
+        Assert.Equal("Channel removed. 12 of 14 recordings deleted; 2 couldn't be deleted.",
+            ChannelSettings.RemovedMessage(new(12, 2)));
+    }
+
     [Fact]
     public async Task A_failed_remove_restores_the_row_with_an_error()
     {

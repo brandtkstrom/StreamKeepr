@@ -41,6 +41,19 @@ internal sealed class TestChannelsView : IChannelsView
         return OnRemove(login);
     }
 
+    public Func<string, ChannelRecordingStats?> OnStats { get; set; } = _ => null;
+
+    public Func<string, bool, Task<ChannelRemovalResult>> OnRemoveAndDelete { get; set; } =
+        (_, _) => Task.FromResult(new ChannelRemovalResult(0, 0));
+
+    public ChannelRecordingStats? GetRecordingStats(string login) => OnStats(login);
+
+    public Task<ChannelRemovalResult> RemoveAsync(string login, bool deleteRecordings, CancellationToken ct)
+    {
+        Calls.Add($"remove:{login}:delete={deleteRecordings}");
+        return OnRemoveAndDelete(login, deleteRecordings);
+    }
+
     public Task StopAsync(string login, CancellationToken ct)
     {
         Calls.Add($"stop:{login}");
