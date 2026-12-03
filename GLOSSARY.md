@@ -112,6 +112,18 @@ _Avoid_: Final playlist, master playlist
 The stitched playlist served while a session is Recording. It is built by the same rules as the session index but never ends with `#EXT-X-ENDLIST`.
 _Avoid_: Live playlist, live stitch
 
+**Media gap**:
+A stretch of the broadcast that a session's media does not contain: an *unrecorded* stretch between parts (the next part's content starts more than 1 s after the previous part's ends) or an *ad break*. It has no width on the media timeline and its wall-clock length on the viewer chart.
+_Avoid_: Void, hole, missing chunk, gap (unqualified; "gap" alone is the chat log's)
+
+**Ad break**:
+A Twitch advertisement break that Streamlink skipped inside a part. It is placed from Streamlink's notice and sized by the announced length.
+_Avoid_: Ad, commercial, midroll
+
+**Recording timeline**:
+The mapping between wall clock and media time for a session: its recorded pieces and its media gaps.
+_Avoid_: Timeline map, clock map
+
 **Job**:
 One recorder execution for one part, identified by `JobId` (session + part number).
 _Avoid_: Task, process (unless referring to the OS process)

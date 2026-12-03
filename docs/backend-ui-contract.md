@@ -169,6 +169,12 @@ public interface IConnectionStatusView : IDisposable
 - For each stored badge the pane looks up an exact `set` + `version` match in `channel`, then in `global`, then falls back to the text chip. It never borrows a different version: `subscriber/12` uses a channel or global `subscriber/12`, or the chip. A matching entry renders an 18 px-high `<img>` in the chip's slot with `srcset`, `loading="lazy"`, `decoding="async"`, `referrerpolicy="no-referrer"`, and that entry's title as `alt` and `title` (with `info` appended to `title`). An image error swaps that badge to its chip once and is not retried. A failed catalog fetch logs at `console.debug` and leaves the chips.
 - "Show badges" (Settings › Chat) hides both scopes' images and the text chips live; it is not a refetch or log rebuild.
 
+## 3e. Recording timeline (ADR-0019)
+
+- `GET /api/recordings/{id}/timeline` is public like media, chat and viewers, sends `Cache-Control: no-store`, and returns 404 for an unknown recording.
+- Body: `{"v":1,"recordingId":"…","state":"recording"|"complete","mediaDurationSec":…,"wallDurationSec":…,"pieces":[{"wallStart":0,"mediaStart":0,"seconds":…}, …],"mediaGaps":[{"kind":"unrecorded"|"ad","wallStart":…,"mediaAt":…,"seconds":…}, …]}`. Seconds are rounded to 0.1 s; `wallDurationSec` matches `/viewers`' `durationSec`. Both arrays are in media order and empty for a recording without media. It is never called `gaps`, which is chat replay's field.
+- The body is `RecordingTimeline` (session-store contract §7.4) serialized; the endpoint adds no rules of its own.
+
 ## 4. Progress store
 
 ```csharp
