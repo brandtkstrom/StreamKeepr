@@ -141,7 +141,7 @@ public sealed class LibraryView : ILibraryView
         lock (_gate)
         {
             RecordingView candidate = BuildRecording(
-                summary, _clock.GetUtcNow(), _dvrStatus.Current, _progress, _retention);
+                summary, _clock.GetUtcNow(), _dvrStatus.Current, _progress, _retention, _channels);
 
             if (_recordingsById.TryGetValue(id, out RecordingView? existing) &&
                 Equivalent(existing, candidate))
@@ -238,7 +238,7 @@ public sealed class LibraryView : ILibraryView
 
         foreach (RecordingSummary summary in _library.All)
         {
-            RecordingView candidate = BuildRecording(summary, now, status, _progress, _retention);
+            RecordingView candidate = BuildRecording(summary, now, status, _progress, _retention, _channels);
             if (_recordingsById.TryGetValue(summary.Id, out RecordingView? existing) &&
                 Equivalent(existing, candidate))
             {
@@ -296,8 +296,10 @@ public sealed class LibraryView : ILibraryView
         DateTimeOffset now,
         IReadOnlyDictionary<string, DvrSnapshot> status,
         IProgressStore progress,
-        IRetention retention)
+        IRetention retention,
+        ChannelStore channels)
     {
+        bool keptByChannel = channels.IsKept(summary.Channel);
         bool hasActiveJob = summary.IsRecording &&
             status.TryGetValue(summary.Channel, out DvrSnapshot? snapshot) &&
             snapshot.ActiveJob is { } job &&
@@ -328,7 +330,10 @@ public sealed class LibraryView : ILibraryView
             summary.Chapters,
             summary.HasChat,
             retention.ExpiryOf(summary),
-            summary.IsKept);
+            // Kept by its own flag or by its channel (ADR-0018); the view says which only so the
+            // Keep control can explain why it is disabled.
+            summary.IsKept || keptByChannel,
+            keptByChannel);
     }
 
     private static StreamerView BuildStreamer(
@@ -472,6 +477,7 @@ public sealed class LibraryView : ILibraryView
         left.ResumeSec == right.ResumeSec &&
         left.ExpiresAt == right.ExpiresAt &&
         left.IsKept == right.IsKept &&
+        left.IsKeptByChannel == right.IsKeptByChannel &&
         left.Chapters.SequenceEqual(right.Chapters);
 
     private bool SameRecordings(Dictionary<string, RecordingView> next)

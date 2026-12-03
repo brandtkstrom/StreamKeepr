@@ -85,6 +85,10 @@
                                 <StatusChip Status="@ChipKind(channel.State)" Label="@StateLabel(channel.State)" Icon="@StateIcon(channel.State)" data-channel-state="@channel.State" />
                                 <MudBlazor.MudText Typo="MudBlazor.Typo.caption" HtmlTag="span" Class="login">@channel.Login</MudBlazor.MudText>
                                 <StatusChip Status="@pushChip" Label="@pushLabel" Icon="@pushIcon" title="@channel.PushReason" data-push="@pushHook" />
+                                @if (channel.Kept)
+                                {
+                                    <KeptBadge />
+                                }
                             </span>
                         </span>
                         <span class="actions">
@@ -95,6 +99,15 @@
                             }
                             else
                             {
+                                @* Keep all recordings (ADR-0018): every session of the channel, present and future,
+                                   is kept. Un-keeping can expire sessions at once, so it may ask first. *@
+                                <MudBlazor.MudButton Variant="MudBlazor.Variant.Text"
+                                                     OnClick="() => ToggleKeepAsync(channel)"
+                                                     aria-label="@($"{KeepLabel(channel)} for {channel.DisplayName}")"
+                                                     aria-pressed="@(channel.Kept ? "true" : "false")"
+                                                     data-channel-keep>
+                                    @KeepLabel(channel)
+                                </MudBlazor.MudButton>
                                 @if (IsPaused(channel))
                                 {
                                     <MudBlazor.MudButton Variant="MudBlazor.Variant.Text"
@@ -153,6 +166,16 @@
     }
 </ConfirmDialog>
 
+<ConfirmDialog Visible="@(_unkeep is not null)"
+               VisibleChanged="OnUnkeepOpenChanged"
+               Title="@($"Stop keeping all of {_unkeep?.DisplayName}'s recordings?")"
+               ConfirmLabel="Stop keeping"
+               HookPrefix="channel-unkeep"
+               OnCancel="CancelUnkeep"
+               OnConfirm="ConfirmUnkeepAsync">
+    <MudBlazor.MudText Typo="MudBlazor.Typo.body1" data-channel-unkeep-body>@UnkeepBody</MudBlazor.MudText>
+</ConfirmDialog>
+
 <ConfirmDialog Visible="@(_stop is not null)"
                VisibleChanged="OnStopOpenChanged"
                Title="@StopTitle"
@@ -180,6 +203,9 @@
     private ChannelRecordingStats? _confirmStats;
     private bool _deleteRecordings;
     private ChannelView? _stop;
+    private ChannelView? _unkeep;
+    private int _unkeepExpired;
+    private readonly HashSet<string> _keeping = new(StringComparer.Ordinal);
 
     /// <summary>True inside the Settings tabs, where the tab already names the panel.</summary>
     [Parameter] public bool Bare { get; set; }
@@ -189,7 +215,7 @@
     private bool CanAdd => !_adding && !string.IsNullOrWhiteSpace(_login);
 
     private bool IsBusy(string login) =>
-        _stopping.Contains(login) || _resuming.Contains(login);
+        _stopping.Contains(login) || _resuming.Contains(login) || _keeping.Contains(login);
 
     private static bool IsPaused(ChannelView channel) =>
         channel.State == ChannelRuntimeState.Paused;
@@ -200,10 +226,22 @@
     private static string StopLabel(ChannelView channel) =>
         IsLive(channel) ? "Stop recording" : "Pause channel";
 
+    private static string KeepLabel(ChannelView channel) =>
+        channel.Kept ? "Stop keeping all" : "Keep all";
+
     private string BusyLabel(string login) =>
         _removing.Contains(login) ? "Removing…"
         : _stopping.Contains(login) ? "Stopping…"
+        : _keeping.Contains(login) ? "Saving…"
         : "Resuming…";
+
+    internal static string UnkeepWarning(int expired) => expired == 1
+        ? "1 recording is older than the retention period and will be deleted soon."
+        : $"{expired} recordings are older than the retention period and will be deleted soon.";
+
+    private string UnkeepBody => _unkeepExpired > 0
+        ? $"{UnkeepWarning(_unkeepExpired)} Recordings you kept one by one stay kept."
+        : "Its recordings go back to their own kept state.";
 
     private string StopTitle =>
         _stop is null ? "Stop recording?"
@@ -270,6 +308,8 @@
 
         if (_stop is not null && _channels.All(channel => channel.Login != _stop.Login))
             _stop = null;
+        if (_unkeep is not null && _channels.All(channel => channel.Login != _unkeep.Login))
+            _unkeep = null;
     }
 
     private async Task OnKeyDownAsync(KeyboardEventArgs args)
@@ -467,6 +507,77 @@
         finally
         {
             _stopping.Remove(channel.Login);
+            Refresh();
+        }
+    }
+
+    private async Task ToggleKeepAsync(ChannelView channel)
+    {
+        if (IsBusy(channel.Login) || _removing.Contains(channel.Login))
+            return;
+
+        _rowErrors.Remove(channel.Login);
+        if (!channel.Kept)
+        {
+            await SetKeptAsync(channel, kept: true);
+            return;
+        }
+
+        // Un-keeping gives every session its expiry back at once; say how many would go.
+        try
+        {
+            _unkeepExpired = Channels.CountExpiredIfUnkept(channel.Login);
+        }
+        catch (Exception ex)
+        {
+            Logger.LogWarning(ex, "Counting the recordings {Login} would expire failed.", channel.Login);
+            _rowErrors[channel.Login] = ex is UnauthorizedAccessException
+                ? SessionEnded
+                : $"Could not update {channel.DisplayName}. Try again.";
+            return;
+        }
+
+        if (_unkeepExpired > 0)
+            _unkeep = channel;
+        else
+            await SetKeptAsync(channel, kept: false);
+    }
+
+    private void CancelUnkeep() => _unkeep = null;
+
+    private void OnUnkeepOpenChanged(bool open)
+    {
+        if (!open)
+            _unkeep = null;
+    }
+
+    private async Task ConfirmUnkeepAsync()
+    {
+        if (_unkeep is not { } channel)
+            return;
+
+        _unkeep = null;
+        await SetKeptAsync(channel, kept: false);
+    }
+
+    private async Task SetKeptAsync(ChannelView channel, bool kept)
+    {
+        _keeping.Add(channel.Login);
+        try
+        {
+            await Channels.SetKeptAsync(channel.Login, kept, CancellationToken.None);
+            Snackbars.Show(kept ? "Keeping all recordings" : "No longer keeping all recordings");
+        }
+        catch (Exception ex)
+        {
+            Logger.LogWarning(ex, "Changing whether channel {Login} is kept failed.", channel.Login);
+            _rowErrors[channel.Login] = ex is UnauthorizedAccessException
+                ? SessionEnded
+                : $"Could not update {channel.DisplayName}. Try again.";
+        }
+        finally
+        {
+            _keeping.Remove(channel.Login);
             Refresh();
         }
     }

@@ -26,7 +26,8 @@ public sealed record RecordingView(
     RecordingState State, int SegmentCount, int PartCount, long? SizeBytes,
     string? ThumbnailUrl, string PlaylistUrl, double? ResumeSec,
     IReadOnlyList<Chapter> Chapters, bool HasChat = false,
-    DateTimeOffset? ExpiresAt = null, bool IsKept = false);
+    DateTimeOffset? ExpiresAt = null, bool IsKept = false,
+    bool IsKeptByChannel = false);
 
 public sealed record StorageView(long FreeBytes, long TotalBytes);
 
@@ -79,7 +80,7 @@ public enum ChannelRuntimeState { Recording, Reconnecting, Watching, Paused, Coo
 public sealed record ChannelView(
     string Login, string DisplayName, string? AvatarUrl,
     bool IsWatched, bool IsPaused, ChannelRuntimeState State,
-    bool PushConnected, string PushReason);
+    bool PushConnected, string PushReason, bool Kept = false);
 
 public interface IChannelsView : IDisposable
 {
@@ -87,6 +88,8 @@ public interface IChannelsView : IDisposable
     IReadOnlyList<ChannelView> All { get; }
     Task AddAsync(string login, CancellationToken ct);
     Task RemoveAsync(string login, CancellationToken ct);
+    Task SetKeptAsync(string login, bool kept, CancellationToken ct);
+    int CountExpiredIfUnkept(string login);
     Task StopAsync(string login, CancellationToken ct);
     Task ResumeAsync(string login, CancellationToken ct);
 }
@@ -98,7 +101,8 @@ public interface IChannelsView : IDisposable
 - `PushConnected` is per channel: true when `PushStatus.Covers(login)` (this channel has both `stream.online` and `stream.offline`). It does not mean the poller uses the 300 s interval; that still needs every channel covered.
 - `PushReason`: `EventSub connected` for a covered channel. With a live session (`Connected`/`Partial coverage`), an uncovered channel reads `User ID not resolved yet` when it has no `UserId`, otherwise `Not subscribed: refused or over capacity`. Without a session every channel shares the session reason: `No admin token` (WebSocket transport only, ADR-0007), `EventSub reconnecting`, or `Polling only`.
 - `AddAsync` delegates to `IChannelControl.AddChannelAsync`, which validates the login through Helix and resolves the profile. Unknown/invalid logins throw `ArgumentException`/`InvalidOperationException` with a user-safe message.
-- `RemoveAsync` finalizes the open session and keeps recordings. `StopAsync` persists `Paused` and routes `StopRequested`. `ResumeAsync` clears `Paused`, routes `ResumeRequested`, and nudges the poller.
+- `SetKeptAsync` marks a channel Kept or not (ADR-0018); `Kept` on the view is that flag. `CountExpiredIfUnkept` is how many of the channel's complete, not individually kept sessions retention would delete at once if the channel were un-kept; the UI confirms an un-keep with it. `RecordingView.IsKept` is true when the session or its channel is kept, and `IsKeptByChannel` says the channel is why (the Keep action is then disabled).
+- `RemoveAsync` finalizes the open session and keeps recordings; first, for a Kept channel, it marks each of the channel's sessions individually Kept (a failure stops the removal). `StopAsync` persists `Paused` and routes `StopRequested`. `ResumeAsync` clears `Paused`, routes `ResumeRequested`, and nudges the poller.
 - `Changed` fires on `ChannelStore.Changed`, `DvrStatus.Changed`, and push-status changes; throttle to 500 ms.
 
 ## 3a. Connection status view

@@ -220,4 +220,60 @@ public sealed class ChannelStoreTests : IDisposable
         await Assert.ThrowsAsync<ArgumentException>(() => store.SetProfileAsync(
             "streamer", "not-a-number", "Streamer", null, CancellationToken.None));
     }
+
+    [Fact]
+    public async Task A_channel_starts_unkept_and_Kept_survives_a_restart()
+    {
+        ChannelStore store = await _records.LoadChannelStoreAsync("streamer", "other");
+        Assert.False(store.IsKept("streamer"));
+
+        await store.SetKeptAsync("streamer", kept: true, CancellationToken.None);
+
+        Assert.True(store.IsKept("streamer"));
+        Assert.False(store.IsKept("other"));
+        ChannelStore restarted = await _records.LoadChannelStoreAsync();
+        Assert.True(restarted.IsKept("streamer"));
+        Assert.False(restarted.IsKept("other"));
+
+        await restarted.SetKeptAsync("streamer", kept: false, CancellationToken.None);
+        Assert.False(restarted.IsKept("streamer"));
+    }
+
+    [Fact]
+    public async Task Keeping_is_announced_as_a_change_but_not_as_a_subscription_change()
+    {
+        ChannelStore store = await _records.LoadChannelStoreAsync("streamer");
+        int changed = 0, subscriptions = 0;
+        store.Changed += () => changed++;
+        store.SubscriptionsChanged += () => subscriptions++;
+
+        await store.SetKeptAsync("streamer", kept: true, CancellationToken.None);
+        await store.SetKeptAsync("streamer", kept: true, CancellationToken.None);
+
+        Assert.Equal(1, changed);
+        Assert.Equal(0, subscriptions);
+    }
+
+    [Fact]
+    public async Task A_channel_that_is_not_watched_is_never_kept_and_keeping_it_does_nothing()
+    {
+        ChannelStore store = await _records.LoadChannelStoreAsync("streamer");
+
+        await store.SetKeptAsync("ghost", kept: true, CancellationToken.None);
+
+        Assert.False(store.IsKept("ghost"));
+        Assert.Equal(["streamer"], store.Snapshot.Select(entry => entry.Login));
+    }
+
+    [Fact]
+    public async Task Removing_a_kept_channel_and_adding_it_again_starts_unkept()
+    {
+        ChannelStore store = await _records.LoadChannelStoreAsync("streamer");
+        await store.SetKeptAsync("streamer", kept: true, CancellationToken.None);
+        await store.RemoveAsync("streamer", CancellationToken.None);
+
+        await store.AddAsync("streamer", CancellationToken.None);
+
+        Assert.False(store.IsKept("streamer"));
+    }
 }

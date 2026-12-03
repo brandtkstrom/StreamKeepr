@@ -20,6 +20,9 @@ public sealed class ChannelRow
     public string? DisplayName { get; set; }
 
     public string? AvatarUrl { get; set; }
+
+    /// <summary>An admin marked the channel Kept: every session of it is kept too (ADR-0018).</summary>
+    public bool Kept { get; set; }
 }
 
 /// <summary>

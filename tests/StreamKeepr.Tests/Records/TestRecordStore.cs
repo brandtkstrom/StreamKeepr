@@ -117,21 +117,26 @@ internal sealed class TestRecordStore : IDisposable
 
     /// <summary>One process start: runs the startup step, then seeds and loads the retention setting.</summary>
     internal async Task<RetentionStore> LoadRetentionAsync(
-        int? seed, TimeProvider? clock = null, RecordingLibrary? library = null)
+        int? seed, TimeProvider? clock = null, RecordingLibrary? library = null, ChannelStore? channels = null)
     {
-        RetentionStore store = CreateRetention(await StartAsync(), seed, clock, library);
+        RetentionStore store = CreateRetention(await StartAsync(), seed, clock, library, channels);
         await store.LoadAsync(CancellationToken.None);
         return store;
     }
 
     internal RetentionStore CreateRetention(
-        RecordStoreState state, int? seed, TimeProvider? clock = null, RecordingLibrary? library = null)
+        RecordStoreState state,
+        int? seed,
+        TimeProvider? clock = null,
+        RecordingLibrary? library = null,
+        ChannelStore? channels = null)
     {
         TimeProvider time = clock ?? TimeProvider.System;
         return new RetentionStore(
             Contexts,
             state,
             library ?? new RecordingLibrary(time, NullLogger<RecordingLibrary>.Instance),
+            channels ?? CreateChannelStore(state),
             Options.Create(new RetentionOptions { Days = seed }),
             time,
             NullLogger<RetentionStore>.Instance);

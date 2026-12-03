@@ -406,6 +406,79 @@ public sealed class SettingsPageTests
         Assert.Equal("Channel removed", context.Services.GetRequiredService<MudBlazor.ISnackbar>().CurrentMessage());
     }
 
+    [Fact]
+    public async Task A_channel_row_offers_Keep_all_and_keeping_applies_at_once()
+    {
+        await using BunitContext context = CreateContext(out TestChannelsView channels, signedIn: true);
+        channels.Items = [Ann];
+        var dialogs = context.Render<MudBlazor.MudDialogProvider>();
+        IRenderedComponent<ChannelSettings> cut = context.Render<ChannelSettings>();
+
+        Assert.Empty(cut.FindAll("[data-channel='ann'] [data-kept-badge]"));
+        Assert.Equal("Keep all", cut.Find("[data-channel-keep]").TextContent.Trim());
+        cut.Find("[data-channel-keep]").Click();
+
+        cut.WaitForAssertion(() => Assert.Equal(["kept:ann:True"], channels.Calls));
+        Assert.False(dialogs.HasOpenDialog("Stop keeping all of Ann's recordings?"));
+    }
+
+    [Fact]
+    public async Task A_kept_channel_shows_the_badge_and_un_keeping_with_nothing_to_expire_applies_at_once()
+    {
+        await using BunitContext context = CreateContext(out TestChannelsView channels, signedIn: true);
+        channels.Items = [Ann with { Kept = true }];
+        channels.OnCountExpiredIfUnkept = _ => 0;
+        var dialogs = context.Render<MudBlazor.MudDialogProvider>();
+        IRenderedComponent<ChannelSettings> cut = context.Render<ChannelSettings>();
+
+        Assert.Equal("Kept", cut.Find("[data-channel='ann'] [data-kept-badge]").TextContent.Trim());
+        Assert.Equal("Stop keeping all", cut.Find("[data-channel-keep]").TextContent.Trim());
+        Assert.Equal("true", cut.Find("[data-channel-keep]").GetAttribute("aria-pressed"));
+        cut.Find("[data-channel-keep]").Click();
+
+        cut.WaitForAssertion(() => Assert.Equal(["kept:ann:False"], channels.Calls));
+        Assert.False(dialogs.HasOpenDialog("Stop keeping all of Ann's recordings?"));
+    }
+
+    [Fact]
+    public async Task Un_keeping_a_channel_that_would_expire_recordings_confirms_with_the_count_first()
+    {
+        await using BunitContext context = CreateContext(out TestChannelsView channels, signedIn: true);
+        channels.Items = [Ann with { Kept = true }];
+        channels.OnCountExpiredIfUnkept = _ => 3;
+        var dialogs = context.Render<MudBlazor.MudDialogProvider>();
+        IRenderedComponent<ChannelSettings> cut = context.Render<ChannelSettings>();
+
+        cut.Find("[data-channel-keep]").Click();
+
+        Assert.True(dialogs.HasOpenDialog("Stop keeping all of Ann's recordings?"));
+        Assert.Contains(
+            "3 recordings are older than the retention period and will be deleted soon.",
+            dialogs.Find("[data-channel-unkeep-body]").TextContent);
+        Assert.Empty(channels.Calls);
+
+        dialogs.Find("[data-channel-unkeep-confirm]").Click();
+
+        cut.WaitForAssertion(() => Assert.Equal(["kept:ann:False"], channels.Calls));
+    }
+
+    [Fact]
+    public async Task Cancelling_the_un_keep_confirmation_changes_nothing()
+    {
+        await using BunitContext context = CreateContext(out TestChannelsView channels, signedIn: true);
+        channels.Items = [Ann with { Kept = true }];
+        channels.OnCountExpiredIfUnkept = _ => 1;
+        var dialogs = context.Render<MudBlazor.MudDialogProvider>();
+        IRenderedComponent<ChannelSettings> cut = context.Render<ChannelSettings>();
+
+        cut.Find("[data-channel-keep]").Click();
+        Assert.Contains("1 recording is older", dialogs.Find("[data-channel-unkeep-body]").TextContent);
+        dialogs.Find("[data-channel-unkeep-cancel]").Click();
+
+        dialogs.WaitForAssertion(() => Assert.False(dialogs.HasOpenDialog("Stop keeping all of Ann's recordings?")));
+        Assert.Empty(channels.Calls);
+    }
+
     private static readonly ChannelView Ann =
         new("ann", "Ann", null, true, false, ChannelRuntimeState.Watching, true, "EventSub connected");
 

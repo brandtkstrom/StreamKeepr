@@ -85,8 +85,12 @@ A complete session whose expiry has passed. Stream Keepr deletes it automaticall
 _Avoid_: Marked session, stale recording, old recording
 
 **Kept session**:
-A session that retention never deletes; it has no expiry. An open session can be kept, and a kept session stays kept if it is reopened. Keeping guards only against expiry: an admin can still delete a kept session by hand. A session that stops being kept gets its expiry back at once, so if that moment has already passed it is an expired session.
+A session that retention never deletes; it has no expiry. An open session can be kept, and a kept session stays kept if it is reopened. A session is also kept while its channel is a kept channel. Keeping guards only against expiry: an admin can still delete a kept session by hand. A session that stops being kept gets its expiry back at once, so if that moment has already passed it is an expired session.
 _Avoid_: Locked, exempt, pinned, protected
+
+**Kept channel**:
+A channel whose sessions are all kept, present and future. Keeping a channel marks nothing on its sessions: a session is kept when its own flag is set or its channel is kept, so un-keeping the channel restores each session's own state. While the channel is kept, a session's own Keep action is disabled. Un-keeping can make sessions expired at once. Removing a kept channel first keeps each of its sessions individually.
+_Avoid_: Locked channel, pinned channel, protected channel
 
 **Expiring session**:
 A complete session that is not kept and whose expiry falls within the next 24 hours, including one already expired that has not yet been deleted. Home lists them so an admin can keep any worth saving.

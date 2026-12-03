@@ -44,6 +44,22 @@ public sealed class ExpiredRecordingSweepTests : IDisposable
     }
 
     [Fact]
+    public async Task A_kept_channels_old_sessions_survive_and_are_swept_once_the_channel_is_un_kept()
+    {
+        ChannelStore channels = await _records.LoadChannelStoreAsync("alpha");
+        await channels.SetKeptAsync("alpha", kept: true, default);
+        ExpiredRecordingSweep sweep = await CreateAsync(retentionDays: 5, channels: channels);
+        _library.Upsert(Complete("old", endedDaysAgo: 30));
+
+        await sweep.SweepAsync(default);
+        Assert.Empty(_deleter.Deleted);
+
+        await channels.SetKeptAsync("alpha", kept: false, default);
+        await sweep.SweepAsync(default);
+        Assert.Equal(["old"], _deleter.Deleted);
+    }
+
+    [Fact]
     public async Task A_session_is_deleted_at_exactly_its_expiry_and_not_a_tick_before()
     {
         ExpiredRecordingSweep sweep = await CreateAsync(retentionDays: 5);
@@ -188,10 +204,13 @@ public sealed class ExpiredRecordingSweepTests : IDisposable
     }
 
     private async Task<ExpiredRecordingSweep> CreateAsync(
-        int? retentionDays, RecordingLibrary? library = null, FakeDeleter? deleter = null)
+        int? retentionDays,
+        RecordingLibrary? library = null,
+        FakeDeleter? deleter = null,
+        ChannelStore? channels = null)
     {
         library ??= _library;
-        RetentionStore retention = await _records.LoadRetentionAsync(retentionDays, _clock, library);
+        RetentionStore retention = await _records.LoadRetentionAsync(retentionDays, _clock, library, channels);
         ILogger<ExpiredRecordingSweep> logger = LoggerFactory
             .Create(builder => builder.AddProvider(_logs).SetMinimumLevel(LogLevel.Debug))
             .CreateLogger<ExpiredRecordingSweep>();

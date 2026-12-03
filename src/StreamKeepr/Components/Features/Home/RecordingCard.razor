@@ -63,12 +63,16 @@
     <button type="button"
             class="sk-card-keep"
             aria-label="@($"{RecordingKeep.ActionLabel(Recording)} recording: {Recording.Title}")"
+            aria-disabled="@(Recording.IsKeptByChannel ? "true" : null)"
             data-card-keep
-            @onclick="() => OnKeep.InvokeAsync(Recording)">@(Recording.IsKept ? IslandIcon.Svg("PushPin") : IslandIcon.OutlinedSvg("PushPin"))<span>@RecordingKeep.ActionLabel(Recording)</span></button>
+            @onclick="KeepAsync">@(Recording.IsKept ? IslandIcon.Svg("PushPin") : IslandIcon.OutlinedSvg("PushPin"))<span>@RecordingKeep.ActionLabel(Recording)</span></button>
 }
 
 @code {
     [Parameter, EditorRequired] public RecordingView Recording { get; set; } = null!;
+
+    private Task KeepAsync() =>
+        Recording.IsKeptByChannel ? Task.CompletedTask : OnKeep.InvokeAsync(Recording);
 
     /// <summary>The streamer's display name: the meta line, the avatar's initial, and part of the link's name.</summary>
     [Parameter, EditorRequired] public string StreamerName { get; set; } = "";

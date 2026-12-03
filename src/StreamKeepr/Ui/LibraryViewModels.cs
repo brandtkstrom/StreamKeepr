@@ -58,7 +58,8 @@ public sealed record RecordingView(
     IReadOnlyList<Chapter> Chapters,
     bool HasChat = false,
     DateTimeOffset? ExpiresAt = null,
-    bool IsKept = false);
+    bool IsKept = false,
+    bool IsKeptByChannel = false);
 
 /// <summary>Free and total bytes for the recordings volume.</summary>
 public sealed record StorageView(long FreeBytes, long TotalBytes);

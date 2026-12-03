@@ -199,6 +199,55 @@ public sealed class RecordingKeepTests
         Assert.Empty(plain.FindAll("[data-kept-badge]"));
     }
 
+    [Fact]
+    public async Task A_recording_kept_by_its_channel_has_its_keep_action_disabled_everywhere()
+    {
+        await using BunitContext context = CreateContext(out TestRecordingAdmin admin, signedIn: true);
+        context.Render<MudBlazor.MudDialogProvider>();
+        RecordingView byChannel = Recording() with { IsKept = true, IsKeptByChannel = true };
+        var toggled = new List<RecordingView>();
+
+        var row = context.Render<RecordingRow>(parameters => parameters
+            .Add(r => r.Recording, byChannel)
+            .Add(r => r.CanKeep, true)
+            .Add(r => r.OnToggleKeep, view => toggled.Add(view)));
+        var card = context.Render<RecordingCard>(parameters => parameters
+            .Add(c => c.Recording, byChannel)
+            .Add(c => c.StreamerName, "Ann")
+            .Add(c => c.Now, Now)
+            .Add(c => c.CanKeep, true)
+            .Add(c => c.OnKeep, view => toggled.Add(view)));
+        row.Find("[data-row-keep]").Click();
+        card.Find("[data-card-keep]").Click();
+        var details = RenderDetails(context, byChannel);
+        var item = MoreActions.Item(context, details, "data-keep");
+
+        Assert.Equal("true", row.Find("[data-row-keep]").GetAttribute("aria-disabled"));
+        Assert.Equal("Kept by channel recording: Title", row.Find("[data-row-keep]").GetAttribute("aria-label"));
+        Assert.Equal("true", card.Find("[data-card-keep]").GetAttribute("aria-disabled"));
+        Assert.Equal("true", item.GetAttribute("aria-disabled"));
+        Assert.Contains("Kept by channel", item.TextContent);
+        // The same single badge as any kept recording.
+        Assert.Equal("Kept", row.Find("[data-kept-badge]").TextContent.Trim());
+        Assert.Equal("Kept", details.Find("[data-kept-badge]").TextContent.Trim());
+        Assert.Empty(toggled);
+        Assert.Empty(admin.Keeps);
+    }
+
+    [Fact]
+    public async Task The_shared_toggle_ignores_a_recording_kept_by_its_channel()
+    {
+        await using BunitContext context = CreateContext(out TestRecordingAdmin admin, out MudBlazor.ISnackbar snackbars, signedIn: true);
+        RecordingView byChannel = Recording() with { IsKept = true, IsKeptByChannel = true };
+        var authentication = Task.FromResult(new Microsoft.AspNetCore.Components.Authorization.AuthenticationState(
+            new System.Security.Claims.ClaimsPrincipal(new System.Security.Claims.ClaimsIdentity("test"))));
+
+        await RecordingKeep.ToggleAsync(
+            admin, authentication, byChannel, snackbars, Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance);
+
+        Assert.Empty(admin.Keeps);
+    }
+
     private static BunitContext CreateContext(out TestRecordingAdmin admin, bool signedIn) =>
         CreateContext(out admin, out _, signedIn);
 

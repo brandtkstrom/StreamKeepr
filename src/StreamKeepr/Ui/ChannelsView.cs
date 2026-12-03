@@ -1,6 +1,7 @@
 using System.Security.Claims;
 using Microsoft.AspNetCore.Components.Authorization;
 using StreamKeepr.Domain;
+using StreamKeepr.Infrastructure.Retention;
 using StreamKeepr.Infrastructure.Runtime;
 using StreamKeepr.Infrastructure.Storage;
 using StreamKeepr.Infrastructure.Twitch;
@@ -29,7 +30,8 @@ public sealed record ChannelView(
     bool IsPaused,
     ChannelRuntimeState State,
     bool PushConnected,
-    string PushReason);
+    string PushReason,
+    bool Kept = false);
 
 /// <summary>
 /// The circuit's channel-management surface (backend-for-UI contract §3). Every member throws
@@ -45,8 +47,25 @@ public interface IChannelsView : IDisposable
     /// <summary>Validates the login through Helix and starts watching it.</summary>
     Task AddAsync(string login, CancellationToken ct);
 
-    /// <summary>Finalizes any open session and stops watching; recordings are kept.</summary>
+    /// <summary>
+    /// Finalizes any open session and stops watching; recordings are kept. A Kept channel's
+    /// sessions are first marked individually Kept, so removing the channel never leaves them
+    /// subject to retention (ADR-0018); if that fails the channel is not removed.
+    /// </summary>
     Task RemoveAsync(string login, CancellationToken ct);
+
+    /// <summary>
+    /// Marks the channel Kept (every session of it is kept, present and future) or gives each
+    /// session its own kept state back. Callers confirm an un-keep with
+    /// <see cref="CountExpiredIfUnkept"/> first.
+    /// </summary>
+    Task SetKeptAsync(string login, bool kept, CancellationToken ct);
+
+    /// <summary>
+    /// How many of the channel's complete sessions retention would delete at once if the channel
+    /// stopped being Kept: the ones not individually kept and already past the period.
+    /// </summary>
+    int CountExpiredIfUnkept(string login);
 
     /// <summary>
     /// What <see cref="RemoveAsync(string, bool, CancellationToken)"/> would delete for the channel,
@@ -78,6 +97,8 @@ public sealed class ChannelsView : IChannelsView
     private readonly PollSchedule _schedule;
     private readonly AuthenticationStateProvider _auth;
     private readonly IRecordingDeleter _deleter;
+    private readonly IRecordingAdmin _admin;
+    private readonly IRetention _retention;
     private readonly IExportService _exports;
     private readonly TimeProvider _clock;
     private readonly ILogger<ChannelsView> _logger;
@@ -94,11 +115,15 @@ public sealed class ChannelsView : IChannelsView
         PollSchedule schedule,
         AuthenticationStateProvider auth,
         IRecordingDeleter deleter,
+        IRecordingAdmin admin,
+        IRetention retention,
         IExportService exports,
         TimeProvider clock,
         ILogger<ChannelsView> logger)
     {
         _deleter = deleter;
+        _admin = admin;
+        _retention = retention;
         _exports = exports;
         _clock = clock;
         _logger = logger;
@@ -148,10 +173,39 @@ public sealed class ChannelsView : IChannelsView
         return _control.AddChannelAsync(login, ct);
     }
 
-    public Task RemoveAsync(string login, CancellationToken ct)
+    public async Task RemoveAsync(string login, CancellationToken ct)
     {
         RequireAdmin();
-        return _control.RemoveChannelAsync(login, ct);
+        await KeepSessionsOfKeptChannelAsync(login, ct).ConfigureAwait(false);
+        await _control.RemoveChannelAsync(login, ct).ConfigureAwait(false);
+    }
+
+    public Task SetKeptAsync(string login, bool kept, CancellationToken ct)
+    {
+        RequireAdmin();
+        return _channels.SetKeptAsync(login, kept, ct);
+    }
+
+    public int CountExpiredIfUnkept(string login)
+    {
+        RequireAdmin();
+        return _retention.CountExpiredIfUnkept(login);
+    }
+
+    /// <summary>
+    /// Removing a Kept channel drops the flag that was keeping its sessions, so each session
+    /// takes it over first (ADR-0018). A failure propagates before the channel is touched.
+    /// </summary>
+    private async Task KeepSessionsOfKeptChannelAsync(string login, CancellationToken ct)
+    {
+        if (!_channels.IsKept(login))
+            return;
+
+        ClaimsPrincipal user = _authState.IsCompletedSuccessfully
+            ? _authState.Result.User
+            : new ClaimsPrincipal();
+        foreach (RecordingSummary recording in OwnedBy(login).Where(recording => !recording.IsKept))
+            await _admin.SetKeptAsync(recording.Id, kept: true, user, ct).ConfigureAwait(false);
     }
 
     public ChannelRecordingStats? GetRecordingStats(string login)
@@ -161,12 +215,13 @@ public sealed class ChannelsView : IChannelsView
             return null;
 
         int count = 0, kept = 0;
+        bool channelKept = _channels.IsKept(login);
         long bytes = 0;
         bool open = false, unknown = false;
         foreach (RecordingSummary recording in OwnedBy(login))
         {
             count++;
-            if (recording.IsKept)
+            if (recording.IsKept || channelKept)
                 kept++;
             if (recording.IsRecording)
                 open = true;
@@ -183,9 +238,13 @@ public sealed class ChannelsView : IChannelsView
         string login, bool deleteRecordings, CancellationToken ct)
     {
         RequireAdmin();
-        await _control.RemoveChannelAsync(login, ct).ConfigureAwait(false);
         if (!deleteRecordings)
+        {
+            await RemoveAsync(login, ct).ConfigureAwait(false);
             return new ChannelRemovalResult(0, 0);
+        }
+
+        await _control.RemoveChannelAsync(login, ct).ConfigureAwait(false);
 
         // Read after the removal: the capture it finalized is a complete recording by now, and
         // the channel can no longer start another.
@@ -288,7 +347,8 @@ public sealed class ChannelsView : IChannelsView
             entry.Paused,
             StateOf(entry, snapshot, openSessions.Contains(entry.Login)),
             push.Covers(entry.Login),
-            PushReason(entry, push));
+            PushReason(entry, push),
+            entry.Kept);
 
     /// <summary>
     /// Why this channel does or does not have push. With a live session the answer is per
