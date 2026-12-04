@@ -1538,6 +1538,36 @@ describe("VideoPlayer.razor.js", () => {
       expect(root().hasAttribute("data-idle")).toBe(false);
     });
 
+    // Entering fullscreen with F focuses the container right after a keypress, so it matches
+    // :focus-visible; in fullscreen focus cannot leave it, so it must not hold the overlays up.
+    it("goes idle with keyboard focus on the player container itself, as after F enters fullscreen", async () => {
+      await start();
+      media.metadata(600);
+      hook("center").click();
+      root().focus();
+      expect(document.activeElement).toBe(root());
+
+      vi.advanceTimersByTime(3_000);
+      expect(root().classList.contains("idle")).toBe(true);
+      expect(root().hasAttribute("data-idle")).toBe(true);
+
+      press("a", root());
+      expect(root().hasAttribute("data-idle")).toBe(false);
+      vi.advanceTimersByTime(3_000);
+      expect(root().hasAttribute("data-idle")).toBe(true);
+    });
+
+    it("never idles with keyboard focus on a control inside the player", async () => {
+      await start();
+      media.metadata(600);
+      hook("center").click();
+      hook("seek").focus();
+
+      vi.advanceTimersByTime(10_000);
+      expect(root().classList.contains("idle")).toBe(false);
+      expect(root().hasAttribute("data-idle")).toBe(false);
+    });
+
     it("neither wakes nor idles while the pointer is on the Statistics card, which would otherwise move", async () => {
       await start();
       media.metadata(600);

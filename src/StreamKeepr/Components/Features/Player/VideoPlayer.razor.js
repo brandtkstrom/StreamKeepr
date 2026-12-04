@@ -432,9 +432,13 @@ export function createPlayer(
 
   // ----- idle -----
 
-  function keyboardFocusInside() {
+  /**
+   * True when a control inside the player has keyboard focus. The container itself does not
+   * count: F focuses it on entering fullscreen, where focus cannot leave it (contract §6).
+   */
+  function keyboardFocusOnControl() {
     const active = doc.activeElement;
-    if (!active || active === doc.body || !root.contains(active)) return false;
+    if (!active || active === root || !root.contains(active)) return false;
     try {
       return active.matches(":focus-visible");
     } catch {
@@ -444,7 +448,7 @@ export function createPlayer(
 
   function canIdle() {
     return Boolean(view) && !state.paused && !state.ended && el["speed-menu"].hidden
-      && !keyboardFocusInside() && !pointerOnStats;
+      && !keyboardFocusOnControl() && !pointerOnStats;
   }
 
   /** Idle hides the overlays; data-idle mirrors the class as a test and automation hook. */

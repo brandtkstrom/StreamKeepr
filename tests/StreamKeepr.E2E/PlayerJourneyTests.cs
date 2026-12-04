@@ -886,6 +886,24 @@ public sealed class PlayerJourneyTests(MockAppFixture app)
         await page.Mouse.MoveAsync(box.X + box.Width / 2, box.Y + box.Height / 3);
         await page.Locator("[data-sk-player]:not([data-idle])").WaitForAsync();
 
+        // Fullscreen idles too, also when F re-enters it: F leaves keyboard focus on the
+        // container, which must not hold the overlays up (contract §6).
+        await page.Locator("[data-sk='fullscreen']").ClickAsync();
+        await page.WaitForFunctionAsync("document.fullscreenElement?.matches('[data-sk-player]') === true");
+        await page.Locator("[data-sk-player][data-idle]").WaitForAsync(new() { Timeout = 6_000 });
+        await page.Keyboard.PressAsync("f");
+        await page.WaitForFunctionAsync("document.fullscreenElement === null");
+        await page.Keyboard.PressAsync("f");
+        await page.WaitForFunctionAsync("document.fullscreenElement?.matches('[data-sk-player]') === true");
+        Assert.True(
+            await player.EvaluateAsync<bool>("p => document.activeElement === p && p.matches(':focus-visible')"),
+            "F leaves keyboard focus on the container");
+        await page.Locator("[data-sk-player][data-idle]").WaitForAsync(new() { Timeout = 6_000 });
+        await page.Keyboard.PressAsync("f");
+        // Exiting returns focus to the fullscreen button once fullscreenchange has run.
+        await page.WaitForFunctionAsync("document.activeElement?.getAttribute('data-sk') === 'fullscreen'");
+        await page.EvaluateAsync("() => document.activeElement?.blur()");
+
         await page.Keyboard.PressAsync("k");
         Assert.True(await Video(page, "v => v.paused"));
         await page.WaitForTimeoutAsync(3_500);
