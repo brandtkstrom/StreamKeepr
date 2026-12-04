@@ -19,10 +19,17 @@ function makeModal() {
   return modal;
 }
 
-function emit(modal, state) {
+function emit(modal, state, detail = {}) {
   modal.dispatchEvent(
-    new CustomEvent("components-reconnect-state-changed", { detail: { state } }),
+    new CustomEvent("components-reconnect-state-changed", { detail: { state, ...detail } }),
   );
+}
+
+// Blazor's reconnection loop reports each attempt as "retrying" with its 1-based number.
+function retrying(modal, from, to) {
+  for (let attempt = from; attempt <= to; attempt++) {
+    emit(modal, "retrying", { currentAttempt: attempt, secondsToNextAttempt: 0 });
+  }
 }
 
 describe("reconnect.js", () => {
@@ -86,6 +93,58 @@ describe("reconnect.js", () => {
       expect(modal.dataset.reconnectShown).toBe(state);
     },
   );
+
+  describe("a reconnection that Retry already replaced (#420)", () => {
+    // Blazor writes its maxRetries into this element; reconnect.js reads it from there.
+    let heard;
+
+    beforeEach(() => {
+      const max = document.createElement("span");
+      max.id = "components-reconnect-max-retries";
+      max.textContent = "30";
+      modal.append(max);
+      heard = [];
+      modal.addEventListener("components-reconnect-state-changed", (event) =>
+        heard.push(event.detail.state));
+    });
+
+    it("ignores the 'failed' a disposed loop reports after Retry reconnected", () => {
+      emit(modal, "show");
+      retrying(modal, 1, 11);
+      emit(modal, "hide");
+
+      emit(modal, "failed");
+
+      expect(modal.showModal).not.toHaveBeenCalled();
+      expect(document.body.dataset.skReconnect).toBe("hide");
+      expect(heard).not.toContain("failed");
+    });
+
+    it("ignores that stale 'failed' when it lands during a newer loss", () => {
+      emit(modal, "show");
+      retrying(modal, 1, 11);
+      emit(modal, "hide");
+      emit(modal, "show");
+      retrying(modal, 1, 3);
+
+      emit(modal, "failed");
+
+      expect(modal.showModal).not.toHaveBeenCalled();
+      expect(document.body.dataset.skReconnect).toBe("retrying");
+      expect(heard).not.toContain("failed");
+    });
+
+    it("still opens the modal when a loss uses every attempt", () => {
+      emit(modal, "show");
+      retrying(modal, 1, 30);
+
+      emit(modal, "failed");
+
+      expect(modal.showModal).toHaveBeenCalledOnce();
+      expect(document.body.dataset.skReconnect).toBe("failed");
+      expect(heard).toContain("failed");
+    });
+  });
 
   describe("buttons served without the circuit", () => {
     let reload;

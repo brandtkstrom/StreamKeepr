@@ -6,6 +6,9 @@
    written into the static document when the page is served. A brief reconnect never opens it;
    the library drawer's "Live updates paused" alert covers that. *@
 <dialog id="components-reconnect-modal" data-nosnippet>
+    @* Blazor writes its maxRetries here; reconnect.js reads it to tell a real failure from a
+       stale one (#420). *@
+    <span id="components-reconnect-max-retries" hidden></span>
     @foreach (var state in States)
     {
         <section class="sk-reconnect-state" data-reconnect-state="@state.Key">
