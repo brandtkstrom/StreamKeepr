@@ -1649,9 +1649,11 @@ body:has([data-bottom-nav]) .mud-snackbar-location-bottom-left {
   margin: 0; padding: var(--space-4); border: 1px dashed var(--divider); border-radius: var(--radius-lg);
   color: var(--text-secondary); font: var(--text-body2);
 }
+/* Rows scroll sideways only. With overflow-x: auto alone, overflow-y computes to auto too, so a
+   card a pixel taller than the row would add a vertical scrollbar; clip that axis instead. */
 .sk-shelf-row {
   display: flex; gap: var(--space-4); margin: 0; padding: 0 0 var(--space-2); list-style: none;
-  overflow-x: auto; overscroll-behavior-x: contain; scroll-snap-type: x mandatory; scrollbar-width: thin;
+  overflow-x: auto; overflow-y: hidden; overscroll-behavior-x: contain; scroll-snap-type: x mandatory; scrollbar-width: thin;
 }
 .sk-shelf-row > li { flex: 0 0 264px; min-width: 0; scroll-snap-align: start; }
 .sk-shelf-row.large > li { flex-basis: 360px; }
