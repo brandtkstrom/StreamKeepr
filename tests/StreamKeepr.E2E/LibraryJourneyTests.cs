@@ -289,42 +289,51 @@ public sealed class LibraryJourneyTests(MockAppFixture app)
     [Fact]
     public async Task A_dropped_connection_shows_the_quiet_note_not_the_modal()
     {
-        // Offline emulation does not close a socket that is already open, so record the
-        // circuit's sockets, go offline so reconnects fail, then drop them.
+        // Record the circuit's sockets and the framework's reconnect reports. A drop blocks
+        // negotiation, so every reconnect attempt fails, then closes the sockets while the
+        // network is up, so the close handshake completes and SignalR sees the drop. Closing
+        // under offline emulation instead could leave the socket CLOSING with no close event,
+        // so the drop was never noticed (#420).
         const string recordSockets = """
             window.__skSockets = [];
+            window.__skBackingOff = false;
             const Native = window.WebSocket;
             window.WebSocket = class extends Native {
               constructor(...args) { super(...args); window.__skSockets.push(this); }
             };
+            document.addEventListener("components-reconnect-state-changed", event => {
+              window.__skBackingOff =
+                event.detail?.state === "retrying" && event.detail.secondsToNextAttempt > 0;
+            }, true);
             """;
+        const string negotiate = "**/_blazor/negotiate*";
         await using Journey session = await OpenAsync(app, initScript: recordSockets);
         IPage page = session.Page;
         ILocator note = page.GetByRole(AriaRole.Status).Filter(new() { HasTextString = "Live updates paused" });
         Assert.False(await note.IsVisibleAsync());
 
-        await session.Context.SetOfflineAsync(true);
-        await page.EvaluateAsync("window.__skSockets.forEach(socket => socket.close())");
-        await page.WaitForFunctionAsync(
-            "['show','retrying'].includes(document.body.dataset.skReconnect)",
-            null,
-            new PageWaitForFunctionOptions { Timeout = 20_000 });
+        async Task DropAsync()
+        {
+            await page.RouteAsync(negotiate, route => route.AbortAsync("internetdisconnected"));
+            await page.EvaluateAsync("window.__skSockets.forEach(socket => socket.close())");
+            await page.WaitForFunctionAsync(
+                "['show','retrying'].includes(document.body.dataset.skReconnect)",
+                null,
+                new PageWaitForFunctionOptions { Timeout = 20_000 });
+        }
 
+        await DropAsync();
         Assert.True(await note.IsVisibleAsync());
         Assert.Equal(0, await page.GetByRole(AriaRole.Dialog).CountAsync());
 
-        // Restore the network before the retry; the click is served by reconnect.js, not a
-        // Blazor handler, so it works while the circuit is down. Axe runs after recovery: a
-        // long scan while offline can escalate the note to the modal before the retry (#296).
-        await session.Context.SetOfflineAsync(false);
+        // Restore the connection once the framework's own loop has used its immediate attempts
+        // and is waiting, so it cannot reconnect before the Retry does. The click is served by
+        // reconnect.js, not a Blazor handler, so it works while the circuit is down. Axe runs
+        // after recovery: a long scan while disconnected can escalate the note to the modal
+        // before the retry (#296).
         await page.WaitForFunctionAsync(
-            """
-            async () => {
-              try { return (await fetch('/health/ready')).ok; } catch { return false; }
-            }
-            """,
-            null,
-            new PageWaitForFunctionOptions { Timeout = 10_000 });
+            "window.__skBackingOff", null, new PageWaitForFunctionOptions { Timeout = 20_000 });
+        await page.UnrouteAsync(negotiate);
         await page.EvaluateAsync("""
             () => {
               window.__skRetries = 0;
@@ -350,14 +359,16 @@ public sealed class LibraryJourneyTests(MockAppFixture app)
             null,
             new PageWaitForFunctionOptions { Timeout = 20_000 });
 
+        // The disposed reconnection loop from the first drop reports a stale "failed" about a
+        // second after Retry reconnected; reconnect.js must ignore it rather than raise the
+        // modal over a connected page (#420).
+        await page.WaitForTimeoutAsync(1_500);
+        Assert.Equal("hide", await page.EvaluateAsync<string>("document.body.dataset.skReconnect"));
+        Assert.Equal(0, await page.GetByRole(AriaRole.Dialog).CountAsync());
+
         // Axe the paused-note state after the recovery path has been verified. The modal is
         // still axe clean if the scan reaches it.
-        await session.Context.SetOfflineAsync(true);
-        await page.EvaluateAsync("window.__skSockets.forEach(socket => socket.close())");
-        await page.WaitForFunctionAsync(
-            "['show','retrying'].includes(document.body.dataset.skReconnect)",
-            null,
-            new PageWaitForFunctionOptions { Timeout = 20_000 });
+        await DropAsync();
         Assert.True(await note.IsVisibleAsync());
         await AssertAxeCleanAsync(page, "updates-paused");
     }

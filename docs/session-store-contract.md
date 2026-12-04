@@ -224,6 +224,21 @@ The supervisor maps `Unfinished` to `Idle.Resume` and `Finished` to `Idle.Finish
 - Reads (`ViewerSamples.ReadAsync`) return the session's samples oldest first (by offset, then insertion), at most 50,000; a session without samples, or without a record, returns none.
 - `MockViewerSeeder` inserts deterministic samples every 10 s across each finished recording (the Mock record store starts empty each process, so it always seeds); the Mock poller gives each live observation a deterministic count, so the growing capture samples through the real coordinator path.
 
+### 7.3 Ad breaks (ADR-0019)
+
+- Ad breaks are rows in the record store's `AdBreaks` table (ADR-0014): session id, part number, `DetectedAt` (UTC), `AnnouncedSeconds`. `AdBreaks` owns the table; rows cascade when the session record is deleted and are not counted in `SizeBytes`.
+- `AppendAdBreakAsync(session, part, detectedAt, announcedSeconds)` inserts one row per Streamlink notice. Like viewer samples it takes no session lock and never touches the session folder; a write failure logs one warning and never reaches recording. There is no backfill.
+- Reads return a session's breaks ordered by part, then `DetectedAt`.
+
+### 7.4 Recording timeline (ADR-0019)
+
+- `RecordingTimeline` is pure: built from the session's parsed parts in part order (`ParsedPart` duration and first program date time), the lead-in (the session's chat lead-in when it has a chat row, else `Chat:LeadInSeconds`, as chat replay does), `StartedAt`, and the ad breaks. It answers `Pieces` (`WallStart` seconds since `StartedAt`, `MediaStart`, `Seconds`) and `MediaGaps` (`WallStart`, `MediaAt`, `Seconds`, `Kind` = `Unrecorded` | `AdBreak`), both in media order.
+- A part's content starts at its first PDT minus the lead-in. A part without a PDT still advances media time but adds no piece, and no gap is inferred on either side of it.
+- **Unrecorded:** between consecutive placed parts when the next part's content start is more than 1 s after the previous part's content end (the `ChatTimeline` threshold); `Seconds` is that difference and `MediaAt` is the next part's media start.
+- **Ad break:** its offset in the part is `DetectedAt` minus the part's first PDT, minus the announced seconds of earlier breaks in that part, clamped to the part's duration; `MediaAt` is the part's media start plus that offset, `Seconds` the announced length, and the piece is split there so the wall clock after it moves on by the announced length. A break whose part has no PDT or no media is dropped.
+- A stretch before the first piece or after the last is not a media gap; clients see it as uncovered wall time.
+- While Recording, the last part is still growing and an open reconnect has no next part, so no gap is reported for it until the next part starts.
+
 ## 8. Recording library
 
 `RecordingSummary`:

@@ -136,6 +136,7 @@ Precedence when more than one applies: `Killed` > `Stopped` > `Exited`. A reques
 - A 5 s periodic watchdog checks `max(last media advance, ad grace until)`.
 - `StallTimeoutSeconds` defaults to 120 s and covers pre-rolls and unlogged gaps.
 - Streamlink's `Detected advertisement break of N seconds` line pushes the grace deadline to `now + N + 30 s`.
+- The same line is also recorded as an ad break (ADR-0019): the job appends `(session, part, now, N)` through the session store's `AppendAdBreakAsync` (session-store contract §7.3). The write is fire-and-forget from the job's point of view: it never delays reading Streamlink's output, and a failure logs one warning and changes nothing else.
 - A watchdog-triggered end is `Killed`; the job still runs the bounded shutdown and returns `RecorderExited`.
 - The live stitched target duration is the session store's concern. The recorder writes part playlists only.
 
