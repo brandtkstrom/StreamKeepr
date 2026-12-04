@@ -453,6 +453,97 @@ public sealed class RecorderJobTests : IDisposable
     }
 
     [Fact]
+    public async Task An_ad_break_notice_persists_the_break_with_the_jobs_clock_and_announced_length()
+    {
+        Session session = NewSession();
+        var clock = new ManualTimeProvider(StartedAt);
+        RecorderOptions options = FakeOptions();
+        options.StallTimeoutSeconds = 15;
+        var tools = new FakeTools();
+        var recordedBreak = new TaskCompletionSource<(string SessionId, int Part, DateTimeOffset DetectedAt, int Seconds)>(
+            TaskCreationOptions.RunContinuationsAsynchronously);
+
+        (Task<PartOutcome> run, List<DvrEvent> events) = StartJob(
+            session,
+            options,
+            clock,
+            processRunner: tools.Runner,
+            appendAdBreak: (s, part, at, seconds, _) =>
+            {
+                recordedBreak.TrySetResult((s.Id, part, at, seconds));
+                return Task.CompletedTask;
+            });
+        await tools.Started;
+        await WaitForAsync(() => clock.TimerCount > 0, "the stall watchdog");
+
+        clock.Advance(TimeSpan.FromSeconds(5));
+        tools.Streamlink.WriteError("[plugins.twitch][info] Detected advertisement break of 90 seconds");
+
+        (string sessionId, int part, DateTimeOffset detectedAt, int seconds) =
+            await recordedBreak.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal(session.Id, sessionId);
+        Assert.Equal(1, part);
+        Assert.Equal(StartedAt.AddSeconds(5), detectedAt);
+        Assert.Equal(90, seconds);
+
+        // Watchdog grace is unchanged: advancing past StallTimeoutSeconds does not stall.
+        int reads = clock.UtcNowReads;
+        clock.Advance(TimeSpan.FromSeconds(20));
+        await WaitForAsync(() => clock.UtcNowReads > reads, "watchdog check during ad grace");
+        Assert.False(run.IsCompleted);
+
+        WritePartMedia(session, "aaaa");
+        await tools.Ffmpeg.ReportProgressAsync(TimeSpan.FromSeconds(1));
+        tools.Streamlink.Exit();
+        await WaitForCompletionAsync(run, "ad-break persistence");
+
+        PartOutcome exited = await run;
+        Assert.Equal(RecorderExitKind.Exited, exited.Kind);
+        Assert.Single(ReadEvents(events).OfType<DvrEvent.PartProducingMedia>());
+    }
+
+    [Fact]
+    public async Task A_failed_ad_break_write_warns_once_and_does_not_affect_the_recording()
+    {
+        Session session = NewSession();
+        var clock = new ManualTimeProvider(StartedAt);
+        RecorderOptions options = FakeOptions();
+        var tools = new FakeTools();
+        using var logs = new ListLoggerProvider();
+        using ILoggerFactory loggers = LoggerFactory.Create(builder => builder.AddProvider(logs));
+        var writeAttempted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        (Task<PartOutcome> run, _) = StartJob(
+            session,
+            options,
+            clock,
+            logger: loggers.CreateLogger<RecorderJob>(),
+            processRunner: tools.Runner,
+            appendAdBreak: (_, _, _, _, _) =>
+            {
+                writeAttempted.TrySetResult();
+                return Task.FromException(new IOException("disk full"));
+            });
+        await tools.Started;
+
+        tools.Streamlink.WriteError("Detected advertisement break of 60 seconds");
+        await writeAttempted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+        WritePartMedia(session, "aaaa");
+        await tools.Ffmpeg.ReportProgressAsync(TimeSpan.FromSeconds(1));
+        tools.Streamlink.Exit();
+        await WaitForCompletionAsync(run, "failed ad-break write");
+
+        PartOutcome exited = await run;
+        Assert.Equal(RecorderExitKind.Exited, exited.Kind);
+        Assert.False(exited.Failed);
+        await WaitForAsync(
+            () => logs.Entries.Any(entry => entry.Level == LogLevel.Warning),
+            "warning for failed ad-break write");
+        Assert.Single(logs.Entries, entry => entry.Level == LogLevel.Warning);
+    }
+
+    [Fact]
     public async Task The_bounded_pipe_backpressures_a_source_that_is_not_being_drained()
     {
         const long sourceBytes = 32L << 20;
@@ -1291,7 +1382,8 @@ public sealed class RecorderJobTests : IDisposable
         IRecorderProcessRunner? processRunner = null,
         Func<int?, DateTime?, ProcessIdentity>? identityProbe = null,
         Func<string, int, long>? partBytesScan = null,
-        Action<DvrEvent>? beforePublish = null)
+        Action<DvrEvent>? beforePublish = null,
+        Func<Session, int, DateTimeOffset, int, CancellationToken, Task>? appendAdBreak = null)
     {
         var events = new List<DvrEvent>();
         ValueTask Publish(DvrEvent dvrEvent, CancellationToken _)
@@ -1314,7 +1406,8 @@ public sealed class RecorderJobTests : IDisposable
                 _telemetry.Value,
                 processRunner,
                 identityProbe,
-                partBytesScan);
+                partBytesScan,
+                appendAdBreak);
         Task<PartOutcome> run = job.RunAsync(
             session, new JobId(session.Id, 1), Publish, stopRequested, reportProgress);
         return (run, events);

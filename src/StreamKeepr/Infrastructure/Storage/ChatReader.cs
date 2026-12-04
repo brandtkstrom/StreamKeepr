@@ -85,8 +85,11 @@ public sealed class ChatReader(
         string source = chat?.Source ?? ChatSources.None;
         int leadIn = chat?.LeadInSeconds ?? options.Value.LeadInSeconds;
 
-        ChatTimeline timeline = await timelines.GetAsync(
-            summary.Id, directory, leadIn, summary.IsRecording, ct);
+        IReadOnlyList<TimelinePart> parts = await timelines.GetPartsAsync(
+            summary.Id, directory, summary.IsRecording, ct);
+        IReadOnlyList<AdBreak> adBreaks = await store.ReadAdBreaksAsync(summary.Id, ct);
+        ChatTimeline timeline = ChatTimeline.From(
+            RecordingTimeline.Create(summary.StartedAt, leadIn, parts, adBreaks));
         if (!timeline.HasParts)
         {
             string state = summary.IsRecording ? ChatStates.Starting : ChatStates.Unavailable;

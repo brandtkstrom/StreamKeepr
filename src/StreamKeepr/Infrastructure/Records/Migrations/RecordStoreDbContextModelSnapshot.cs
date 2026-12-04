@@ -14,12 +14,38 @@ partial class RecordStoreDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261203203025_ChannelKept";
+    public override string LastMigrationId => "20261204081232_AdBreaks";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
 #pragma warning disable 612, 618
         modelBuilder.HasAnnotation("ProductVersion", "11.0.0");
+
+        modelBuilder.Entity("StreamKeepr.Infrastructure.Records.AdBreakRow", b =>
+            {
+                b.Property<long>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("INTEGER");
+
+                b.Property<int>("AnnouncedSeconds")
+                    .HasColumnType("INTEGER");
+
+                b.Property<long>("DetectedAt")
+                    .HasColumnType("INTEGER");
+
+                b.Property<int>("Part")
+                    .HasColumnType("INTEGER");
+
+                b.Property<string>("SessionId")
+                    .IsRequired()
+                    .HasColumnType("TEXT");
+
+                b.HasKey("Id");
+
+                b.HasIndex("SessionId", "Part", "DetectedAt");
+
+                b.ToTable("AdBreaks");
+            });
 
         modelBuilder.Entity("StreamKeepr.Infrastructure.Records.AdminTokenRow", b =>
             {
@@ -433,6 +459,15 @@ partial class RecordStoreDbContextModelSnapshot : ModelSnapshot
                 b.HasIndex("SessionId", "OffsetSeconds");
 
                 b.ToTable("ViewerSamples");
+            });
+
+        modelBuilder.Entity("StreamKeepr.Infrastructure.Records.AdBreakRow", b =>
+            {
+                b.HasOne("StreamKeepr.Infrastructure.Records.SessionRow", null)
+                    .WithMany()
+                    .HasForeignKey("SessionId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
             });
 
         modelBuilder.Entity("StreamKeepr.Infrastructure.Records.ChatEventRow", b =>

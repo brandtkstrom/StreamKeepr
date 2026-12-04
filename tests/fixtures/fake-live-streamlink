@@ -13,6 +13,12 @@ if ! command -v ffmpeg >/dev/null 2>&1; then
     exit 127
 fi
 
+case " $* " in
+    *"/mock_"*)
+        echo "[plugins.twitch][info] Detected advertisement break of 30 seconds" >&2
+        ;;
+esac
+
 exec ffmpeg \
     -hide_banner -loglevel error -nostdin -re \
     -f lavfi -i "testsrc2=size=160x120:rate=15:duration=30" \

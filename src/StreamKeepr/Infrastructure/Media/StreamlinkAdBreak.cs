@@ -18,12 +18,14 @@ public static class StreamlinkAdBreak
         RegexOptions.CultureInvariant);
 
     /// <summary>
-    /// True when <paramref name="line"/> announces an advertisement break. The grace deadline is
-    /// <paramref name="now"/> plus the announced length plus <see cref="GraceAfterBreak"/>.
+    /// True when <paramref name="line"/> announces an advertisement break. Outputs both the
+    /// announced length in seconds and the watchdog grace deadline (<paramref name="now"/> plus
+    /// the announced length plus <see cref="GraceAfterBreak"/>).
     /// </summary>
-    public static bool TryGetGraceUntil(
+    public static bool TryParse(
         string line,
         DateTimeOffset now,
+        out int announcedSeconds,
         out DateTimeOffset graceUntil)
     {
         ArgumentNullException.ThrowIfNull(line);
@@ -34,13 +36,24 @@ public static class StreamlinkAdBreak
                 match.Groups["seconds"].ValueSpan,
                 NumberStyles.None,
                 CultureInfo.InvariantCulture,
-                out int seconds))
+                out announcedSeconds))
         {
+            announcedSeconds = 0;
             graceUntil = default;
             return false;
         }
 
-        graceUntil = now + TimeSpan.FromSeconds(seconds) + GraceAfterBreak;
+        graceUntil = now + TimeSpan.FromSeconds(announcedSeconds) + GraceAfterBreak;
         return true;
     }
+
+    /// <summary>
+    /// True when <paramref name="line"/> announces an advertisement break. The grace deadline is
+    /// <paramref name="now"/> plus the announced length plus <see cref="GraceAfterBreak"/>.
+    /// </summary>
+    public static bool TryGetGraceUntil(
+        string line,
+        DateTimeOffset now,
+        out DateTimeOffset graceUntil) =>
+        TryParse(line, now, out _, out graceUntil);
 }

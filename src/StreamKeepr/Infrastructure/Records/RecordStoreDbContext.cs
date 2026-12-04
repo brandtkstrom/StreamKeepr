@@ -30,6 +30,8 @@ public sealed class RecordStoreDbContext(DbContextOptions<RecordStoreDbContext> 
 
     public DbSet<ViewerSampleRow> ViewerSamples => Set<ViewerSampleRow>();
 
+    public DbSet<AdBreakRow> AdBreaks => Set<AdBreakRow>();
+
     public DbSet<ResumePositionRow> ResumePositions => Set<ResumePositionRow>();
 
     public DbSet<AdminTokenRow> AdminTokens => Set<AdminTokenRow>();
@@ -131,6 +133,16 @@ public sealed class RecordStoreDbContext(DbContextOptions<RecordStoreDbContext> 
                 .HasForeignKey(row => row.SessionId)
                 .OnDelete(DeleteBehavior.Cascade);
             sample.HasIndex(row => new { row.SessionId, row.OffsetSeconds });
+        });
+
+        modelBuilder.Entity<AdBreakRow>(adBreak =>
+        {
+            adBreak.ToTable("AdBreaks");
+            adBreak.HasKey(row => row.Id);
+            adBreak.HasOne<SessionRow>().WithMany()
+                .HasForeignKey(row => row.SessionId)
+                .OnDelete(DeleteBehavior.Cascade);
+            adBreak.HasIndex(row => new { row.SessionId, row.Part, row.DetectedAt });
         });
 
         modelBuilder.Entity<ResumePositionRow>(position =>

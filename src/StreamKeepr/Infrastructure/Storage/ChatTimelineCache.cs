@@ -108,6 +108,67 @@ public sealed class ChatTimelineCache : IDisposable
     }
 
     /// <summary>
+    /// The parsed part timings of <paramref name="directory"/>, reusing the same stat-validated
+    /// cache as <see cref="GetAsync"/>.
+    /// </summary>
+    public async Task<IReadOnlyList<TimelinePart>> GetPartsAsync(
+        string sessionId,
+        string directory,
+        bool isRecording,
+        CancellationToken ct)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(sessionId);
+        ArgumentException.ThrowIfNullOrWhiteSpace(directory);
+
+        if (!Directory.Exists(directory))
+        {
+            _entries.TryRemove(sessionId, out _);
+            return [];
+        }
+
+        PartStat[] observed;
+        try
+        {
+            observed = Observe(directory);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            _logger.LogWarning(ex, "Could not list parts in {Directory}; timeline cannot be built.", directory);
+            return [];
+        }
+
+        Entry entry = _entries.GetOrAdd(sessionId, _ => new Entry());
+        entry.Touch(Interlocked.Increment(ref _accessClock), isRecording);
+        TrimToBound(sessionId);
+
+        if (entry.Snapshot is { } warm && warm.IsCurrent(directory, observed))
+            return ToTimelineParts(warm.Parts);
+
+        await entry.Gate.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            Snapshot? previous = entry.Snapshot;
+            if (previous is not null && previous.IsCurrent(directory, observed))
+                return ToTimelineParts(previous.Parts);
+
+            double leadIn = previous?.Timeline.LeadInSeconds ?? 0;
+            Snapshot built = await BuildAsync(directory, observed, previous, leadIn, ct)
+                .ConfigureAwait(false);
+            entry.Snapshot = built;
+            return ToTimelineParts(built.Parts);
+        }
+        finally
+        {
+            entry.Gate.Release();
+        }
+    }
+
+    private static TimelinePart[] ToTimelineParts(IReadOnlyList<CachedPart> parts) =>
+        parts.Select(part => part.Parsed)
+            .OfType<TimelinePart>()
+            .ToArray();
+
+    /// <summary>
     /// Drops sessions that left the library, and sessions last read while recording that have
     /// finished. A finished session that was only ever read once complete keeps its entry.
     /// </summary>
@@ -163,8 +224,8 @@ public sealed class ChatTimelineCache : IDisposable
             ChatTimeline.Create(Placed(parsed), leadInSeconds));
     }
 
-    private static IEnumerable<ChatTimeline.ParsedPart> Placed(IEnumerable<CachedPart> parts) =>
-        parts.Select(part => part.Parsed).OfType<ChatTimeline.ParsedPart>();
+    private static IEnumerable<TimelinePart> Placed(IEnumerable<CachedPart> parts) =>
+        parts.Select(part => part.Parsed).OfType<TimelinePart>();
 
     private async Task<ParseOutcome> TryParseAsync(PartStat stat, CancellationToken ct)
     {
@@ -183,7 +244,7 @@ public sealed class ChatTimelineCache : IDisposable
         {
             PlaylistTimeline timeline = PlaylistTimeline.Parse(text);
             return new ParseOutcome(
-                false, new ChatTimeline.ParsedPart(stat.Part, timeline.FirstProgramDateTime, timeline.Duration));
+                false, new TimelinePart(stat.Part, timeline.FirstProgramDateTime, timeline.Duration));
         }
         catch (FormatException ex)
         {
@@ -220,13 +281,13 @@ public sealed class ChatTimelineCache : IDisposable
     }
 
     /// <summary>A part's parse result: unreadable (retry), or readable with timing, or malformed (null).</summary>
-    private readonly record struct ParseOutcome(bool Unreadable, ChatTimeline.ParsedPart? Part)
+    private readonly record struct ParseOutcome(bool Unreadable, TimelinePart? Part)
     {
         public static ParseOutcome Unreadable_ { get; } = new(true, null);
     }
 
     /// <summary>A part seen at <see cref="Stat"/>; <see cref="Parsed"/> is null when it was malformed.</summary>
-    private sealed record CachedPart(PartStat Stat, ChatTimeline.ParsedPart? Parsed);
+    private sealed record CachedPart(PartStat Stat, TimelinePart? Parsed);
 
     /// <summary>An immutable timeline plus the file observations it was built from.</summary>
     private sealed record Snapshot(
