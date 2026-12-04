@@ -529,6 +529,16 @@ mark.sk-mark { background: var(--highlight); color: var(--highlight-contrast-tex
   background: var(--player-accent); transform: scale(0); transition: transform 120ms;
 }
 .sk-seek:hover .track, .sk-seek:focus-visible .track { height: 6px; top: 11px; }
+.sk-seek .cuts {
+  position: absolute; left: 0; right: 0; top: 12px; height: 4px; pointer-events: none;
+  transition: height 120ms, top 120ms;
+}
+.sk-seek:hover .cuts, .sk-seek:focus-visible .cuts { height: 6px; top: 11px; }
+.sk-seek .cut {
+  position: absolute; top: 0; bottom: 0; width: 3px; margin-left: -1.5px;
+  background: var(--player-background);
+  box-shadow: -2px 0 0 var(--warning), 2px 0 0 var(--warning);
+}
 .sk-seek:hover .knob, .sk-seek:focus-visible .knob, .sk-seek.drag .knob { transform: scale(1); }
 .sk-seek .ticks { position: absolute; left: 0; right: 0; top: 8px; height: 12px; pointer-events: none; }
 .sk-seek .tick { position: absolute; top: 0; width: 2px; height: 100%; margin-left: -1px; border-radius: 1px; background: var(--tertiary); }
@@ -546,6 +556,10 @@ mark.sk-mark { background: var(--highlight); color: var(--highlight-contrast-tex
 .sk-seek .hover-time .chapter {
   max-width: 100%; overflow: hidden; text-overflow: ellipsis;
   color: var(--tertiary); font: var(--text-caption); letter-spacing: var(--text-caption-letter-spacing);
+}
+.sk-seek .hover-time .media-gap {
+  max-width: 100%; overflow: hidden; text-overflow: ellipsis;
+  color: var(--warning); font: var(--text-caption); letter-spacing: var(--text-caption-letter-spacing);
 }
 .sk-seek:hover .hover-time { opacity: 1; }
 .sk-seek[aria-disabled="true"] { cursor: default; }
@@ -632,7 +646,7 @@ mark.sk-mark { background: var(--highlight); color: var(--highlight-contrast-tex
 .sk-player-menu .sp { flex: 1; }
 
 @media (prefers-reduced-motion: reduce) {
-  .sk-player-top, .sk-player-bottom, .sk-seek .track, .sk-seek .knob, .sk-vol .bar { transition: none; }
+  .sk-player-top, .sk-player-bottom, .sk-seek .track, .sk-seek .cuts, .sk-seek .knob, .sk-vol .bar { transition: none; }
   .sk-player-center { transition: none; }
   .sk-player-center:hover, .sk-player-center:active { transform: translate(-50%, -50%); }
   .sk-player-chip.rec .dot { animation: none; }
@@ -1090,6 +1104,17 @@ mark.sk-mark { background: var(--highlight); color: var(--highlight-contrast-tex
 .sk-vchart .grid line { stroke: var(--divider); stroke-width: 1; vector-effect: non-scaling-stroke; }
 .sk-vchart .area { fill: color-mix(in srgb, var(--tertiary) 18%, transparent); }
 .sk-vchart .line { fill: none; stroke: var(--tertiary); stroke-width: 2; vector-effect: non-scaling-stroke; stroke-linejoin: round; }
+.sk-vchart .no-media { fill: color-mix(in srgb, var(--warning) 12%, transparent); }
+.sk-vchart .no-media-area { fill: color-mix(in srgb, var(--warning) 10%, transparent); }
+.sk-vchart .no-media-line {
+  fill: none; stroke: color-mix(in srgb, var(--warning) 55%, transparent); stroke-width: 2;
+  vector-effect: non-scaling-stroke; stroke-linejoin: round;
+}
+.sk-vchart .no-samples {
+  fill: none; stroke: color-mix(in srgb, var(--tertiary) 40%, transparent); stroke-width: 2;
+  stroke-dasharray: 4 4; vector-effect: non-scaling-stroke;
+}
+.sk-vchart .no-media-line.no-samples { stroke: color-mix(in srgb, var(--warning) 40%, transparent); }
 .sk-vchart .xh { stroke: var(--text-secondary); stroke-width: 1; vector-effect: non-scaling-stroke; }
 .sk-vchart .overlay { position: absolute; inset: 0; pointer-events: none; }
 .sk-vchart .ylab, .sk-vchart .xlab {
@@ -1125,6 +1150,7 @@ mark.sk-mark { background: var(--highlight); color: var(--highlight-contrast-tex
   background: var(--tooltip-background); color: var(--tooltip-text); box-shadow: var(--elevation-8); pointer-events: none; opacity: 0;
   font: var(--text-caption); letter-spacing: var(--text-caption-letter-spacing); white-space: nowrap; transition: opacity 120ms; z-index: 1;
 }
+.sk-vchart .tip .tip-gap { display: block; color: var(--warning); }
 .sk-vchart .tip:empty { display: none; }
 .sk-vchart > .plot:is(:hover, [data-active]) .tip { opacity: 1; }
 .sk-tiles { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-2); margin-bottom: var(--space-3); }
