@@ -4,6 +4,10 @@ import {
   registerStatsSource,
 } from "../../src/StreamKeepr/wwwroot/js/stats.js";
 import { createStatsPanel } from "../../src/StreamKeepr/Components/Features/Player/StatsPanel.razor.js";
+import {
+  publishTimeline,
+  resetTimelineStore,
+} from "../../src/StreamKeepr/wwwroot/js/recording-timeline.js";
 import { publishViewers, resetViewerStore } from "../../src/StreamKeepr/wwwroot/js/viewer-store.js";
 
 const MARKUP = `
@@ -79,6 +83,7 @@ describe("StatsPanel.razor.js", () => {
     vi.useFakeTimers();
     document.body.innerHTML = MARKUP;
     resetViewerStore();
+    resetTimelineStore();
     now = 0;
     dotNet = fakeDotNet();
     probe = createStatsProbe({ video: fakeVideo(), now: () => now });
@@ -356,6 +361,36 @@ describe("StatsPanel.razor.js", () => {
 
       expect(JSON.parse(writeText.mock.calls[0][0]).viewers)
         .toEqual({ now: null, peak: null, peakAt: null, average: null });
+    });
+
+    it("maps media playhead to wall time across a gap so Stream row agrees with the tile and chip", () => {
+      publishViewers({
+        recordingId: "r1",
+        durationSec: 1800,
+        samples: [
+          { at: 0, count: 100 },
+          { at: 600, count: 400 },
+          { at: 1260, count: 660 },
+          { at: 1500, count: 800 },
+        ],
+      });
+      start();
+
+      playhead(700);
+      // Before timeline publishes, falls back to identity (media 700 = 11:40).
+      expect(hook("stream-at").textContent).toBe("Viewers at 11:40");
+
+      // Once timeline publishes with a 600 s gap, Stream row immediately re-renders at wall 1300 (21:40).
+      publishTimeline({
+        recordingId: "r1",
+        pieces: [
+          { wallStart: 0, mediaStart: 0, seconds: 600 },
+          { wallStart: 1200, mediaStart: 600, seconds: 600 },
+        ],
+        mediaGaps: [{ kind: "unrecorded", wallStart: 600, mediaAt: 600, seconds: 600 }],
+      });
+      expect(hook("stream-at").textContent).toBe("Viewers at 21:40");
+      expect(hook("stream-viewers").textContent).toBe("683 · peak 800");
     });
   });
 });

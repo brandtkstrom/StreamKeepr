@@ -4,6 +4,10 @@ import {
   init,
   update,
 } from "../../src/StreamKeepr/Components/Features/Player/ViewerCountValue.razor.js";
+import {
+  publishTimeline,
+  resetTimelineStore,
+} from "../../src/StreamKeepr/wwwroot/js/recording-timeline.js";
 import { publishViewers, resetViewerStore } from "../../src/StreamKeepr/wwwroot/js/viewer-store.js";
 
 const MARKUP = `
@@ -41,6 +45,7 @@ describe("ViewerCountValue.razor.js", () => {
     document.body.innerHTML = MARKUP;
     root = document.querySelector("[data-sk-viewer-count]");
     resetViewerStore();
+    resetTimelineStore();
   });
 
   afterEach(() => {
@@ -84,6 +89,35 @@ describe("ViewerCountValue.razor.js", () => {
     playhead(2280);
     expect(hook("viewer-count-value").textContent).toBe("1,658");
     expect(hook("viewer-count-at").textContent).toBe("38:00");
+  });
+
+  it("maps media playhead to wall time across a gap so it agrees with the viewer tile", () => {
+    init(root, { recordingId: "r1" });
+    publishViewers({
+      recordingId: "r1",
+      durationSec: 1800,
+      samples: [
+        { at: 0, count: 100 },
+        { at: 600, count: 400 },
+        { at: 1260, count: 660 },
+        { at: 1500, count: 800 },
+      ],
+    });
+    // 600 s unrecorded gap between piece 1 (0..600) and piece 2 (wall 1200..1800, media 600..1200).
+    publishTimeline({
+      recordingId: "r1",
+      pieces: [
+        { wallStart: 0, mediaStart: 0, seconds: 600 },
+        { wallStart: 1200, mediaStart: 600, seconds: 600 },
+      ],
+      mediaGaps: [{ kind: "unrecorded", wallStart: 600, mediaAt: 600, seconds: 600 }],
+    });
+
+    // Media 700 s -> wall 1300 s (21:40); estimate between 1260 (660) and 1500 (800) is 683.
+    playhead(700);
+    expect(hook("viewer-count-at").textContent).toBe("21:40");
+    expect(hook("viewer-count-value").textContent).toBe("683");
+    expect(hook("viewer-estimate-mark").textContent).toBe("~");
   });
 
   it("ignores another recording's playhead and resets on a recording change", () => {
