@@ -231,6 +231,20 @@ public sealed class ViewerSampleRow
     public int Count { get; set; }
 }
 
+/// <summary>A Streamlink advertisement-break notice captured during a part (ADR-0019).</summary>
+public sealed class AdBreakRow
+{
+    public long Id { get; set; }
+
+    public required string SessionId { get; set; }
+
+    public int Part { get; set; }
+
+    public DateTimeOffset DetectedAt { get; set; }
+
+    public int AnnouncedSeconds { get; set; }
+}
+
 /// <summary>The shared resume position for one session.</summary>
 public sealed class ResumePositionRow
 {

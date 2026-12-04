@@ -179,7 +179,7 @@ public sealed class MockSeeder(
             string playlist = MockMedia.RenderPartPlaylist(
                 templatePlaylist,
                 part,
-                session.StartedAt + (MockMedia.PartDuration * (part - 1)));
+                PartStart(session, recording, part));
             await File.WriteAllTextAsync(
                 Path.Combine(session.Directory, $"p{part:D3}.m3u8"), playlist, ct);
         }
@@ -220,15 +220,46 @@ public sealed class MockSeeder(
     private async Task RecordAsync(
         MockRecording recording, Session session, string? thumbnailImage, CancellationToken ct)
     {
+        double totalAdSeconds = recording.AdBreaks?.Sum(adBreak => (double)adBreak.AnnouncedSeconds) ?? 0;
+        TimeSpan wallSpan = (MockMedia.PartDuration * recording.Parts)
+            + TimeSpan.FromSeconds(totalAdSeconds)
+            + (recording.PartGap * Math.Max(0, recording.Parts - 1));
         DateTimeOffset? endedAt = recording.Complete
-            ? session.StartedAt + (MockMedia.PartDuration * recording.Parts)
+            ? session.StartedAt + wallSpan
             : null;
 
         await sessions.SeedAsync(session, [.. MockCatalog.MetadataFor(recording)], endedAt, ct);
+
+        if (recording.AdBreaks is { Count: > 0 } adBreaks)
+        {
+            foreach (IGrouping<int, MockAdBreak> byPart in adBreaks.GroupBy(b => b.Part))
+            {
+                DateTimeOffset partStart = PartStart(session, recording, byPart.Key);
+                double earlierAds = 0;
+                foreach (MockAdBreak adBreak in byPart.OrderBy(b => b.Offset))
+                {
+                    DateTimeOffset detectedAt = partStart + adBreak.Offset + TimeSpan.FromSeconds(earlierAds);
+                    await sessions.AppendAdBreakAsync(
+                        session, adBreak.Part, detectedAt, adBreak.AnnouncedSeconds, ct);
+                    earlierAds += adBreak.AnnouncedSeconds;
+                }
+            }
+        }
+
         if (thumbnailImage is not null)
             await sessions.SaveThumbnailAsync(session.Directory, thumbnailImage, ct);
         if (recording.Complete)
             await sessions.FinalizeAsync(session, ct);
+    }
+
+    private static DateTimeOffset PartStart(Session session, MockRecording recording, int part)
+    {
+        double earlierAdSeconds = recording.AdBreaks?
+            .Where(adBreak => adBreak.Part < part)
+            .Sum(adBreak => (double)adBreak.AnnouncedSeconds) ?? 0;
+        return session.StartedAt
+            + ((MockMedia.PartDuration + recording.PartGap) * (part - 1))
+            + TimeSpan.FromSeconds(earlierAdSeconds);
     }
 
     /// <summary>Where a thumbnail image waits, on the recordings volume, for the store to take it.</summary>

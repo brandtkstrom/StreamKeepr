@@ -1,148 +1,120 @@
 namespace StreamKeepr.Infrastructure.Storage;
 
 /// <summary>
-/// Maps between Twitch wall-clock timestamps and the stitched media timeline. Each part has its
-/// own FFmpeg muxer-start PDT; the content at the part start aired roughly <c>leadIn</c> earlier.
+/// Thin chat-replay adapter over <see cref="RecordingTimeline"/> (ADR-0019, #428). Part timing,
+/// unrecorded stretches, and ad-break splits all live in <see cref="RecordingTimeline"/>; this
+/// type only translates those pieces and media gaps into chat-replay queries.
 /// </summary>
 public sealed class ChatTimeline
 {
-    /// <summary>PDT and segment rounding make adjacent parts differ by well under a second.</summary>
-    private const double MinPartGapSeconds = 1;
+    private readonly RecordingTimeline _timeline;
 
-    private readonly IReadOnlyList<PartTiming> _parts;
+    private ChatTimeline(RecordingTimeline timeline) => _timeline = timeline;
 
-    private ChatTimeline(IReadOnlyList<PartTiming> parts, double leadInSeconds)
+    public double LeadInSeconds => _timeline.LeadInSeconds;
+
+    public bool HasParts => _timeline.HasParts;
+
+    internal static ChatTimeline From(RecordingTimeline timeline)
     {
-        _parts = parts;
-        LeadInSeconds = leadInSeconds;
+        ArgumentNullException.ThrowIfNull(timeline);
+        return new ChatTimeline(timeline);
     }
 
-    public double LeadInSeconds { get; }
+    internal static ChatTimeline Create(
+        IEnumerable<TimelinePart> orderedParts,
+        double leadInSeconds,
+        IEnumerable<AdBreak>? adBreaks = null) =>
+        new(RecordingTimeline.Create(DateTimeOffset.UnixEpoch, leadInSeconds, orderedParts, adBreaks));
 
-    public bool HasParts => _parts.Count > 0;
-
-    /// <summary>
-    /// Stitches parsed parts, in part order, onto one media timeline. A part without a program
-    /// date time still advances the media clock but cannot place chat, so it adds no timing.
-    /// </summary>
-    internal static ChatTimeline Create(IEnumerable<ParsedPart> orderedParts, double leadInSeconds)
-    {
-        ArgumentNullException.ThrowIfNull(orderedParts);
-        var parts = new List<PartTiming>();
-        double mediaStart = 0;
-        foreach (ParsedPart part in orderedParts)
-        {
-            if (part.FirstProgramDateTime is { } start && part.Duration > 0)
-            {
-                parts.Add(new PartTiming(
-                    part.Part,
-                    start.AddSeconds(-leadInSeconds),
-                    mediaStart,
-                    part.Duration));
-            }
-
-            mediaStart += part.Duration;
-        }
-
-        return new ChatTimeline(parts, leadInSeconds);
-    }
-
-    internal static ChatTimeline Empty(double leadInSeconds) => new([], leadInSeconds);
+    internal static ChatTimeline Empty(double leadInSeconds) =>
+        new(RecordingTimeline.Empty(DateTimeOffset.UnixEpoch, leadInSeconds));
 
     /// <summary>Maps a server or local wall-clock timestamp to the stitched media timeline.</summary>
     public double? MapToMedia(long atMs)
     {
         DateTimeOffset at = DateTimeOffset.FromUnixTimeMilliseconds(atMs);
-        PartTiming? match = null;
-        foreach (PartTiming part in _parts)
+        RecordingPiece? match = null;
+        DateTimeOffset matchStart = default;
+
+        foreach (RecordingPiece piece in _timeline.Pieces)
         {
-            DateTimeOffset end = part.ContentStart.AddSeconds(part.Duration);
-            if (at < part.ContentStart || at > end)
+            DateTimeOffset start = ContentStart(piece);
+            DateTimeOffset end = start.AddSeconds(piece.Seconds);
+            if (at < start || at > end)
                 continue;
 
-            if (match is null || part.MediaStart < match.MediaStart)
-                match = part;
+            if (match is null || piece.MediaStart < match.MediaStart)
+            {
+                match = piece;
+                matchStart = start;
+            }
         }
 
         if (match is null)
             return null;
 
-        double media = match.MediaStart +
-                       (at - match.ContentStart).TotalSeconds;
-        return Clamp(media, match.MediaStart, match.MediaStart + match.Duration);
+        double media = match.MediaStart + (at - matchStart).TotalSeconds;
+        return Clamp(media, match.MediaStart, match.MediaStart + match.Seconds);
     }
 
     /// <summary>
-    /// Maps a gap end to the media timeline. A time inside a part maps exactly; a time in the
-    /// unrecorded stretch between parts maps to the next part's start, before the first part to
-    /// its start, and after the last part to the recorded end. Messages must use
-    /// <see cref="MapToMedia"/> instead, so they are never placed at a misleading boundary.
+    /// Maps a gap end to the media timeline. A time inside a recorded piece maps exactly; a time
+    /// inside a media gap maps to the next piece's start, before the first piece to its start,
+    /// and after the last piece to the recorded end. Messages must use <see cref="MapToMedia"/>
+    /// instead, so they are never placed at a misleading boundary.
     /// </summary>
     public double? MapGapEndToMedia(long atMs)
     {
-        if (_parts.Count == 0)
+        if (_timeline.Pieces.Count == 0)
             return null;
 
         if (MapToMedia(atMs) is { } exact)
             return exact;
 
         DateTimeOffset at = DateTimeOffset.FromUnixTimeMilliseconds(atMs);
-        PartTiming? next = _parts
-            .Where(part => part.ContentStart > at)
-            .MinBy(part => part.ContentStart);
+        RecordingPiece? next = _timeline.Pieces
+            .Where(piece => ContentStart(piece) > at)
+            .MinBy(ContentStart);
         if (next is not null)
             return next.MediaStart;
 
-        PartTiming last = _parts.MaxBy(part => part.MediaStart + part.Duration)!;
-        return last.MediaStart + last.Duration;
+        RecordingPiece last = _timeline.Pieces.MaxBy(piece => piece.MediaStart + piece.Seconds)!;
+        return last.MediaStart + last.Seconds;
     }
 
-    /// <summary>Wall-clock ranges covering a media-time window, one per intersecting part.</summary>
+    /// <summary>Wall-clock ranges covering a media-time window, one per intersecting piece.</summary>
     public IReadOnlyList<(DateTimeOffset From, DateTimeOffset To)> WallRanges(
         double fromSec, double toSec)
     {
         var ranges = new List<(DateTimeOffset, DateTimeOffset)>();
-        foreach (PartTiming part in _parts)
+        foreach (RecordingPiece piece in _timeline.Pieces)
         {
-            double start = Math.Max(fromSec, part.MediaStart);
-            double end = Math.Min(toSec, part.MediaStart + part.Duration);
+            double start = Math.Max(fromSec, piece.MediaStart);
+            double end = Math.Min(toSec, piece.MediaStart + piece.Seconds);
             if (end <= start)
                 continue;
 
+            DateTimeOffset contentStart = ContentStart(piece);
             ranges.Add((
-                part.ContentStart.AddSeconds(start - part.MediaStart),
-                part.ContentStart.AddSeconds(end - part.MediaStart)));
+                contentStart.AddSeconds(start - piece.MediaStart),
+                contentStart.AddSeconds(end - piece.MediaStart)));
         }
 
         return ranges;
     }
 
     /// <summary>
-    /// Unrecorded wall-clock time between consecutive parts. The stitched media timeline is
-    /// contiguous, so each gap sits at one media point: the later part's start.
+    /// Broadcast stretches missing from the media (unrecorded stretches between parts and skipped
+    /// ad breaks inside a part). The stitched media timeline is contiguous, so each sits at one
+    /// media point (<see cref="MediaGap.MediaAt"/>).
     /// </summary>
-    public IReadOnlyList<(double MediaAt, double Seconds)> PartGaps()
-    {
-        var gaps = new List<(double, double)>();
-        for (int i = 1; i < _parts.Count; i++)
-        {
-            PartTiming previous = _parts[i - 1];
-            PartTiming next = _parts[i];
-            double seconds = (next.ContentStart -
-                              previous.ContentStart.AddSeconds(previous.Duration)).TotalSeconds;
-            if (seconds >= MinPartGapSeconds)
-                gaps.Add((next.MediaStart, seconds));
-        }
+    public IReadOnlyList<(double MediaAt, double Seconds)> PartGaps() =>
+        _timeline.MediaGaps.Select(gap => (gap.MediaAt, gap.Seconds)).ToList();
 
-        return gaps;
-    }
+    private DateTimeOffset ContentStart(RecordingPiece piece) =>
+        _timeline.StartedAt.AddSeconds(piece.WallStart);
 
     private static double Clamp(double value, double min, double max) =>
         Math.Min(Math.Max(value, min), max);
-
-    /// <summary>One part playlist's parsed timing, independent of the lead-in.</summary>
-    internal sealed record ParsedPart(int Part, DateTimeOffset? FirstProgramDateTime, double Duration);
-
-    private sealed record PartTiming(
-        int Part, DateTimeOffset ContentStart, double MediaStart, double Duration);
 }

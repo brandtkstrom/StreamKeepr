@@ -32,4 +32,14 @@ public sealed record RecordingSummary(
     public double DurationAt(DateTimeOffset now) => IsRecording
         ? Math.Max(0, (now - StartedAt).TotalSeconds)
         : DurationSeconds ?? 0;
+
+    /// <summary>
+    /// The wall-clock span at <paramref name="now"/>: time since the start while recording,
+    /// otherwise <c>EndedAt - StartedAt</c> when recorded, or the media duration when unknown.
+    /// </summary>
+    public double WallDurationAt(DateTimeOffset now) => IsRecording
+        ? Math.Max(0, (now - StartedAt).TotalSeconds)
+        : EndedAt is { } endedAt
+            ? Math.Max(0, (endedAt - StartedAt).TotalSeconds)
+            : DurationSeconds ?? 0;
 }

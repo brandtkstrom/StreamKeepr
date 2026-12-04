@@ -29,7 +29,7 @@ public static class ViewersEndpoint
         IReadOnlyList<ViewerSample> samples = await ViewerSamples.ReadAsync(records, summary.Id, ct);
         // Whole seconds, as in the issue's schema; sample offsets keep their 0.1 s precision.
         long duration = (long)Math.Round(
-            summary.DurationAt(clock.GetUtcNow()), MidpointRounding.AwayFromZero);
+            summary.WallDurationAt(clock.GetUtcNow()), MidpointRounding.AwayFromZero);
         return Results.Json(new ViewersResponse(ViewerSamples.Version, summary.Id, duration, samples));
     }
 }

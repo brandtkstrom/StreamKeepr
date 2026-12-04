@@ -39,6 +39,10 @@ public sealed class ChatLogStore(
         return Path.Combine(storage.Value.RecordingsRoot, summary.Channel, summary.Id);
     }
 
+    /// <summary>The session's captured ad breaks, ordered by part then detection time.</summary>
+    public Task<IReadOnlyList<AdBreak>> ReadAdBreaksAsync(string sessionId, CancellationToken ct) =>
+        AdBreaks.ReadAsync(contexts, sessionId, ct);
+
     public void OpenSession(RecordingSummary summary, string source)
     {
         // Validates the channel and id, as every chat entry point does.

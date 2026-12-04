@@ -20,11 +20,25 @@ import { playerAction } from "/js/player-keys.js";
 import { formatTimecode } from "/js/timecode.js";
 import { iconMarkup, setIcon } from "/js/island-icons.js";
 import { isLiveState } from "/js/recording-state.js";
+import {
+  EMPTY_TIMELINE,
+  TIMELINE_REFRESH_MS,
+  fetchTimeline,
+  formatMediaGapTooltip,
+  publishTimeline,
+} from "/js/recording-timeline.js";
+import {
+  adjacentMediaGapTime,
+  findSeekCutNear,
+  formatSeekGapsDescription,
+  mergeSeekCuts,
+} from "/js/seek-gaps.js";
 
 const SKIP_SECONDS = 10;
 const SEEK_STEP_SECONDS = 5;
 const VOLUME_STEP = 0.05;
 const IDLE_MS = 3000;
+let seekGapsIdCounter = 0;
 
 const WAITING_MESSAGES = {
   "first-segment": "Waiting for the first segment…",
@@ -71,6 +85,7 @@ export function createPlayer(
     dotNet = null,
     fetch = globalThis.fetch,
     storage,
+    timelineRefreshMs = TIMELINE_REFRESH_MS,
   } = {},
 ) {
   const doc = root.ownerDocument;
@@ -78,12 +93,30 @@ export function createPlayer(
   const video = el.video;
   // Built once: the seek tooltip changes text and visibility on every pointer move, never its
   // children, so a scrub does not allocate DOM.
-  const hoverTimeLabel = document.createElement("span");
+  const hoverTimeLabel = doc.createElement("span");
   hoverTimeLabel.className = "time";
-  const hoverChapterLabel = document.createElement("span");
+  const hoverChapterLabel = doc.createElement("span");
   hoverChapterLabel.className = "chapter";
   hoverChapterLabel.hidden = true;
-  el["hover-time"].replaceChildren(hoverTimeLabel, hoverChapterLabel);
+  const hoverGapLabel = doc.createElement("span");
+  hoverGapLabel.className = "media-gap";
+  hoverGapLabel.hidden = true;
+  el["hover-time"].replaceChildren(hoverTimeLabel, hoverChapterLabel, hoverGapLabel);
+
+  const cutsEl = doc.createElement("div");
+  cutsEl.className = "cuts";
+  cutsEl.setAttribute("data-sk-cuts", "");
+  cutsEl.setAttribute("aria-hidden", "true");
+  const trackEl = el.seek.querySelector(".track");
+  if (trackEl) trackEl.after(cutsEl);
+  else el.seek.append(cutsEl);
+
+  const gapsDescEl = doc.createElement("span");
+  gapsDescEl.className = "sk-visually-hidden";
+  gapsDescEl.setAttribute("data-sk-gaps-desc", "");
+  gapsDescEl.id = `sk-seek-gaps-${++seekGapsIdCounter}`;
+  (el.seek.parentElement ?? root).append(gapsDescEl);
+
   const listeners = new AbortController();
   const on = (target, type, handler) =>
     target?.addEventListener(type, handler, { signal: listeners.signal });
@@ -92,6 +125,12 @@ export function createPlayer(
   let disposed = false;
   let dragging = false;
   let chapters = [];
+  let timeline = EMPTY_TIMELINE;
+  let seekCuts = [];
+  let timelineRequest = null;
+  let timelineSeq = 0;
+  let timelineTimer = 0;
+  let lastHoverRatio = null;
   let chipState = null; // the state currently drawn in the chip
   let chapterShown = null; // the chapter title currently drawn in the title strip
   let prefs = readPlayerPrefs(storage); // read once; applied on every load
@@ -204,11 +243,73 @@ export function createPlayer(
     if (!Number.isFinite(total)) return;
     for (const chapter of chapters) {
       if (chapter.startSeconds <= 0) continue;
-      const tick = document.createElement("span");
+      const tick = doc.createElement("span");
       tick.className = "tick";
       tick.style.left = percent(chapter.startSeconds / total);
       el.ticks.append(tick);
     }
+  }
+
+  function renderCuts() {
+    const total = state.duration;
+    const width = el.seek.getBoundingClientRect().width;
+    seekCuts = mergeSeekCuts(timeline.mediaGaps, total, width);
+    cutsEl.replaceChildren();
+    for (const cut of seekCuts) {
+      const node = doc.createElement("span");
+      node.className = "cut";
+      node.dataset.gapKind = cut.kind;
+      node.dataset.gapCount = String(cut.gaps.length);
+      node.dataset.mediaAt = number(cut.mediaAt);
+      node.style.left = percent(cut.ratio);
+      cutsEl.append(node);
+    }
+
+    const description = formatSeekGapsDescription(timeline.mediaGaps, total);
+    gapsDescEl.textContent = description;
+    if (description) el.seek.setAttribute("aria-describedby", gapsDescEl.id);
+    else el.seek.removeAttribute("aria-describedby");
+
+    if (lastHoverRatio !== null) hoverAt(lastHoverRatio);
+  }
+
+  async function loadTimeline() {
+    const recordingId = view?.recordingId;
+    if (disposed || !recordingId || typeof fetch !== "function") return;
+
+    timelineRequest?.abort();
+    const current = new AbortController();
+    timelineRequest = current;
+    const mine = ++timelineSeq;
+    const latest = () =>
+      !disposed && !current.signal.aborted && mine === timelineSeq && recordingId === view?.recordingId;
+
+    try {
+      const result = await fetchTimeline(recordingId, { fetch, signal: current.signal });
+      if (!latest() || !result) return;
+      timeline = result;
+      publishTimeline(result);
+      renderCuts();
+    } catch (error) {
+      if (current.signal.aborted) return;
+      console.warn("Stream Keepr: recording timeline could not be loaded.", error);
+    } finally {
+      if (timelineRequest === current) timelineRequest = null;
+    }
+  }
+
+  function stopTimeline() {
+    clearInterval(timelineTimer);
+    timelineTimer = 0;
+    timelineRequest?.abort();
+    timelineRequest = null;
+  }
+
+  function startTimeline(live) {
+    stopTimeline();
+    if (disposed || !view?.recordingId) return;
+    void loadTimeline();
+    if (live) timelineTimer = setInterval(() => void loadTimeline(), timelineRefreshMs);
   }
 
   function renderPosition(time = state.time) {
@@ -309,6 +410,7 @@ export function createPlayer(
 
   function applyEngineState(next) {
     const wasPaused = state.paused;
+    const wasLive = state.live;
     state = next;
     setBusy(state.busy);
     setSpinner(state.spinning);
@@ -319,6 +421,10 @@ export function createPlayer(
     renderPlayState();
     renderVolume();
     renderSpeed();
+    if (wasLive && !state.live && timelineTimer) {
+      stopTimeline();
+      void loadTimeline();
+    }
     if (wasPaused && !state.paused && !state.ended) wake();
     else if (state.paused) setIdle(false); // never idle while paused
   }
@@ -333,7 +439,10 @@ export function createPlayer(
       seekableEnd: metrics.seekableEnd,
       hasMetadata: metrics.hasMetadata,
     };
-    if (metrics.metadataChanged) renderTicks();
+    if (metrics.metadataChanged) {
+      renderTicks();
+      renderCuts();
+    }
     if (!dragging) renderPosition(metrics.time);
     renderBuffered(metrics.bufferedEnd, metrics.duration);
     renderLive();
@@ -702,16 +811,21 @@ export function createPlayer(
   }
 
   function hoverAt(ratio) {
+    lastHoverRatio = ratio;
     const total = state.duration;
     if (!Number.isFinite(total)) return;
     const time = ratio * total;
     const label = chapterTitle(chapterAt(time));
+    // The chapter title or media-gap line makes the tooltip wider than the timecode alone; keep it
+    // inside the seek bar so tooltips at either end are not clipped by the player frame.
+    const width = el.seek.getBoundingClientRect().width;
+    const cut = findSeekCutNear(seekCuts, ratio, width);
+    const gapLabel = cut ? formatMediaGapTooltip(cut.gaps) : "";
     hoverTimeLabel.textContent = formatTimecode(time);
     hoverChapterLabel.textContent = label;
     hoverChapterLabel.hidden = !label;
-    // The chapter title makes the tooltip wider than the timecode alone; keep it inside the
-    // seek bar so a chapter at either end is not clipped by the player frame.
-    const width = el.seek.getBoundingClientRect().width;
+    hoverGapLabel.textContent = gapLabel;
+    hoverGapLabel.hidden = !gapLabel;
     // CSS also caps the tooltip at the seek width; the min keeps the math sane if it does not.
     const half = Math.min(el["hover-time"].offsetWidth, width) / 2;
     el["hover-time"].style.left = `${clamp(ratio * width, half, Math.max(half, width - half))}px`;
@@ -723,6 +837,14 @@ export function createPlayer(
     el.knob.style.left = percent(ratio);
     el.current.textContent = formatTimecode(time);
     renderChapter(time);
+  }
+
+  let seekResizeObserver = null;
+  if (typeof ResizeObserver === "function") {
+    seekResizeObserver = new ResizeObserver(() => renderCuts());
+    seekResizeObserver.observe(el.seek);
+  } else {
+    on(window, "resize", () => renderCuts());
   }
 
   on(el.seek, "pointerdown", (event) => {
@@ -737,6 +859,9 @@ export function createPlayer(
     hoverAt(ratio);
     if (dragging) preview(ratio);
   });
+  on(el.seek, "pointerleave", () => {
+    lastHoverRatio = null;
+  });
   const endDrag = (event, commit) => {
     if (!dragging) return;
     dragging = false;
@@ -750,6 +875,21 @@ export function createPlayer(
   on(el.seek, "keydown", (event) => {
     if (!state.hasMetadata) return;
     const total = state.duration;
+    if (event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey) {
+      if (event.key === "ArrowRight" || event.key === "ArrowLeft") {
+        const target = adjacentMediaGapTime(
+          timeline.mediaGaps,
+          state.time,
+          total,
+          event.key === "ArrowRight" ? 1 : -1,
+        );
+        if (target !== null) engine.userSeek(target);
+        event.preventDefault();
+        event.stopPropagation();
+      }
+      return;
+    }
+    if (event.ctrlKey || event.metaKey || event.altKey) return;
     if (event.key === "ArrowRight") engine.userSeek(Math.min(state.time + SEEK_STEP_SECONDS, total));
     else if (event.key === "ArrowLeft") engine.userSeek(Math.max(state.time - SEEK_STEP_SECONDS, 0));
     else if (event.key === "Home") engine.userSeek(0);
@@ -773,6 +913,10 @@ export function createPlayer(
       // new id also sees the reset (E2E waits on this; docs/testing-contract.md).
       root.dataset.skRecording = next.recordingId ?? "";
       resetChromeForStart();
+      timeline = EMPTY_TIMELINE;
+      seekCuts = [];
+      lastHoverRatio = null;
+      renderCuts();
       progress.track({
         recordingId: next.recordingId,
         position: () => engine.getState().time,
@@ -790,6 +934,7 @@ export function createPlayer(
       renderFullscreen();
       engine.applyPrefs(prefs);
       renderView();
+      startTimeline(isLiveState(next.state));
       // Open at the resume position when there is one; a live capture without one opens at
       // the live edge, a finished recording at the start. A library selection also starts
       // playing once, after loadedmetadata has applied that position.
@@ -803,13 +948,24 @@ export function createPlayer(
 
     update(next) {
       if (disposed || !next || !view || next.recordingId !== view.recordingId) return;
+      const prevState = view.state;
+      const wasLive = isLiveState(prevState);
+      const nowLive = isLiveState(next.state);
       // Same recording: refresh what it shows, never the source or the position.
       view = { ...next, resumeSec: view.resumeSec };
       theaterAvailable = next.theaterAvailable !== false;
       stats.setView(view);
       renderView();
       renderPosition();
-      engine.setLive(isLiveState(next.state));
+      engine.setLive(nowLive);
+      if (prevState === "reconnecting" && next.state === "recording") {
+        void loadTimeline();
+      } else if (wasLive && !nowLive) {
+        stopTimeline();
+        void loadTimeline();
+      } else if (!wasLive && nowLive) {
+        startTimeline(true);
+      }
     },
 
     /** UiPreferences.Changed: the shell's theater state, from either control. */
@@ -843,6 +999,8 @@ export function createPlayer(
       if (disposed) return;
       progress.flush();
       progress.dispose();
+      stopTimeline();
+      seekResizeObserver?.disconnect();
       clearTimeout(idleTimer);
       disposed = true;
       engine.dispose();

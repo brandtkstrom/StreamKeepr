@@ -1,7 +1,12 @@
 import { describe, expect, it } from "vitest";
 import {
+  drawViewerChart,
   formatCompactCount,
+  formatGapDuration,
+  formatMediaGapTableValue,
   formatViewerTip,
+  NO_SAMPLE_GAP_SEC,
+  viewerChartBandAt,
   viewerChartGeometry,
   viewerChartLabel,
   viewerChartPointAt,
@@ -64,9 +69,23 @@ describe("viewerCountEstimateAt", () => {
 });
 
 describe("formatting", () => {
-  it("formats the hover tooltip as timecode and grouped count", () => {
+  it("formats the hover tooltip as timecode and grouped count, plus gap line over a band", () => {
     expect(formatViewerTip(2280, 1658)).toBe("38:00 · 1,658 viewers");
     expect(formatViewerTip(3733, 1)).toBe("1:02:13 · 1 viewer");
+    expect(formatViewerTip(2280, 1658, { kind: "unrecorded", seconds: 632 }))
+      .toBe("38:00 · 1,658 viewers\nNot recorded · 10:32");
+    expect(formatViewerTip(2280, 1658, { kind: "ad", seconds: 90 }))
+      .toBe("38:00 · 1,658 viewers\nAd break · 1:30");
+  });
+
+  it("formats media gap durations and table descriptions", () => {
+    expect(formatGapDuration(30)).toBe("30 s");
+    expect(formatGapDuration(90)).toBe("1 min 30 s");
+    expect(formatGapDuration(600)).toBe("10 min");
+    expect(formatGapDuration(3600)).toBe("1 hr");
+    expect(formatGapDuration(3900)).toBe("1 hr 5 min");
+    expect(formatMediaGapTableValue({ kind: "unrecorded", seconds: 600 })).toBe("not recorded, 10 min");
+    expect(formatMediaGapTableValue({ kind: "ad", seconds: 90 })).toBe("ad break, 1 min 30 s");
   });
 
   it("labels gridlines with compact numbers", () => {
@@ -77,11 +96,21 @@ describe("formatting", () => {
     expect(formatCompactCount(2_000_000)).toBe("2M");
   });
 
-  it("summarises the chart in one sentence for its img label", () => {
+  it("summarises the chart in one sentence for its img label, including media gaps", () => {
     expect(viewerChartLabel(SAMPLES, { live: true })).toBe(
       "Viewer count over the recording: from 380 at the start to a peak of 1,658 at 38:00, 1,492 now.");
     expect(viewerChartLabel(SAMPLES, { live: false })).toBe(
       "Viewer count over the recording: from 380 at the start to a peak of 1,658 at 38:00, 1,492 at the end.");
+    expect(viewerChartLabel(SAMPLES, { live: false, mediaGaps: [{ kind: "unrecorded", wallStart: 600, mediaAt: 600, seconds: 600 }] })).toBe(
+      "Viewer count over the recording: from 380 at the start to a peak of 1,658 at 38:00, 1,492 at the end, with 1 media gap.");
+    expect(viewerChartLabel(SAMPLES, {
+      live: true,
+      mediaGaps: [
+        { kind: "unrecorded", wallStart: 600, mediaAt: 600, seconds: 600 },
+        { kind: "ad", wallStart: 1500, mediaAt: 900, seconds: 90 },
+      ],
+    })).toBe(
+      "Viewer count over the recording: from 380 at the start to a peak of 1,658 at 38:00, 1,492 now, with 2 media gaps.");
     expect(viewerChartLabel([{ at: 0, count: 1 }], { live: false })).toBe(
       "Viewer count over the recording: 1 viewer at 0:00.");
     expect(viewerChartLabel([], { live: false })).toBe("No viewer data for this recording.");
@@ -89,15 +118,92 @@ describe("formatting", () => {
 });
 
 describe("viewerChartGeometry", () => {
-  it("plots the whole recording timeline, with x as recording time", () => {
+  it("plots the whole recording timeline, with x as wall-clock time for <= 90 s sample spacing", () => {
     const geometry = viewerChartGeometry(
-      [{ at: 0, count: 500 }, { at: 100, count: 1000 }],
-      { durationSec: 100 });
+      [{ at: 0, count: 500 }, { at: 60, count: 1000 }],
+      { durationSec: 60 });
 
-    expect(geometry.domain).toBe(100);
+    expect(geometry.domain).toBe(60);
     expect(geometry.top).toBe(1000);
     expect(geometry.linePath).toBe("M0 50 L1000 0");
     expect(geometry.areaPath).toBe("M0 50 L1000 0 L1000 100 L0 100 Z");
+    expect(geometry.noSamplesPath).toBe("");
+  });
+
+  it("draws a dashed no-samples bridge when consecutive samples are more than 90 s apart", () => {
+    expect(NO_SAMPLE_GAP_SEC).toBe(90);
+    const geometry = viewerChartGeometry(
+      [
+        { at: 0, count: 500 },
+        { at: 60, count: 600 },
+        { at: 150, count: 700 }, // exactly 90 s apart -> solid
+        { at: 300, count: 800 }, // 150 s apart -> bridge
+        { at: 360, count: 1000 }, // 60 s apart -> solid
+      ],
+      { durationSec: 360 },
+    );
+
+    expect(geometry.bridges).toHaveLength(1);
+    expect(geometry.bridges[0][0].at).toBe(150);
+    expect(geometry.bridges[0][1].at).toBe(300);
+    expect(geometry.noSamplesPath).toBe("M416.67 30 L833.33 20");
+    expect(geometry.linePath).toBe("M0 50 L166.67 40 L416.67 30 M833.33 20 L1000 0");
+    expect(geometry.areaPath).toContain("L416.67 100 L0 100 Z");
+    expect(geometry.areaPath).toContain("M833.33 20 L1000 0 L1000 100 L833.33 100 Z");
+  });
+
+  it("derives no-media bands for explicit media gaps plus uncovered start and end", () => {
+    const geometry = viewerChartGeometry(
+      [{ at: 0, count: 100 }, { at: 60, count: 200 }, { at: 1000, count: 300 }],
+      {
+        durationSec: 1000,
+        pieces: [
+          { wallStart: 50, mediaStart: 0, seconds: 250 },
+          { wallStart: 500, mediaStart: 250, seconds: 200 },
+          { wallStart: 790, mediaStart: 450, seconds: 110 },
+        ],
+        mediaGaps: [
+          { kind: "unrecorded", wallStart: 300, mediaAt: 250, seconds: 200 },
+          { kind: "ad", wallStart: 700, mediaAt: 450, seconds: 90 },
+        ],
+      },
+    );
+
+    expect(geometry.noMediaBands).toEqual([
+      { start: 0, end: 50, seconds: 50, kind: "unrecorded", mediaAt: 0, x: 0, width: 50 },
+      { start: 300, end: 500, seconds: 200, kind: "unrecorded", mediaAt: 250, x: 300, width: 200 },
+      { start: 700, end: 790, seconds: 90, kind: "ad", mediaAt: 450, x: 700, width: 90 },
+      { start: 900, end: 1000, seconds: 100, kind: "unrecorded", mediaAt: 560, x: 900, width: 100 },
+    ]);
+  });
+
+  it("enforces a 1 px minimum width for narrow bands at the chart's rendered pixel width", () => {
+    // A 2 s gap in a 7200 s recording is 0.278 viewBox units naturally (< 1 px).
+    const narrowGap = [{ kind: "ad", wallStart: 3600, mediaAt: 3600, seconds: 2 }];
+    const at1000px = viewerChartGeometry([{ at: 0, count: 10 }], {
+      durationSec: 7200,
+      mediaGaps: narrowGap,
+      widthPx: 1000,
+    });
+    expect(at1000px.noMediaBands).toHaveLength(1);
+    expect(at1000px.noMediaBands[0].width).toBe(1);
+
+    // At 500 px rendered width, 1 CSS px = 2 viewBox units.
+    const at500px = viewerChartGeometry([{ at: 0, count: 10 }], {
+      durationSec: 7200,
+      mediaGaps: narrowGap,
+      widthPx: 500,
+    });
+    expect(at500px.noMediaBands[0].width).toBe(2);
+  });
+
+  it("does not add a phantom uncovered band for sub-second duration rounding", () => {
+    const geometry = viewerChartGeometry([{ at: 0, count: 10 }], {
+      durationSec: 100,
+      pieces: [{ wallStart: 0, mediaStart: 0, seconds: 99.6 }],
+      mediaGaps: [],
+    });
+    expect(geometry.noMediaBands).toEqual([]);
   });
 
   it("leaves room after the last sample when the recording runs on", () => {
@@ -154,9 +260,15 @@ describe("viewerChartGeometry", () => {
 });
 
 describe("chart pointer mapping", () => {
-  const geometry = viewerChartGeometry(SAMPLES, { durationSec: 3733 });
+  const geometry = viewerChartGeometry(SAMPLES, {
+    durationSec: 3733,
+    mediaGaps: [
+      { kind: "unrecorded", wallStart: 1000, mediaAt: 1000, seconds: 500 },
+      { kind: "ad", wallStart: 2500, mediaAt: 2000, seconds: 90 },
+    ],
+  });
 
-  it("maps a horizontal fraction to recording time, clamped to the timeline", () => {
+  it("maps a horizontal fraction to wall-clock time, clamped to the timeline", () => {
     expect(viewerChartTimeAt(geometry, 0.5)).toBeCloseTo(1866.5, 6);
     expect(viewerChartTimeAt(geometry, -1)).toBe(0);
     expect(viewerChartTimeAt(geometry, 2)).toBe(3733);
@@ -166,5 +278,53 @@ describe("chart pointer mapping", () => {
     expect(viewerChartPointAt(geometry, 2300 / 3733)).toMatchObject({ at: 2280, count: 1658 });
     expect(viewerChartPointAt(geometry, 1)).toMatchObject({ at: 3720, count: 1492 });
     expect(viewerChartPointAt(viewerChartGeometry([], { durationSec: 10 }), 0.5)).toBeNull();
+  });
+
+  it("finds the no-media band under a fraction, or null over recorded media", () => {
+    expect(viewerChartBandAt(geometry, 500 / 3733)).toBeNull();
+    expect(viewerChartBandAt(geometry, 1200 / 3733)).toMatchObject({ kind: "unrecorded", seconds: 500 });
+    expect(viewerChartBandAt(geometry, 2545 / 3733)).toMatchObject({ kind: "ad", seconds: 90 });
+  });
+});
+
+describe("drawViewerChart with media gaps and bridges", () => {
+  it("draws no-media bands, dimmed warning signal, no-samples bridges, and wall-mapped chapters", () => {
+    const chart = document.createElement("div");
+    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    chart.append(svg);
+
+    const pieces = [
+      { wallStart: 0, mediaStart: 0, seconds: 100 },
+      { wallStart: 300, mediaStart: 100, seconds: 200 },
+    ];
+    const mediaGaps = [
+      { kind: "unrecorded", wallStart: 100, mediaAt: 100, seconds: 200 },
+    ];
+    const samples = [
+      { at: 0, count: 100 },
+      { at: 60, count: 200 },
+      { at: 200, count: 250 }, // inside gap, > 90 s from 60 -> bridge + drawn inside gap
+      { at: 260, count: 300 }, // inside gap, 60 s from 200 -> solid inside gap
+      { at: 320, count: 400 },
+    ];
+    const geometry = viewerChartGeometry(samples, { durationSec: 500, pieces, mediaGaps });
+    drawViewerChart(chart, svg, geometry, { chapters: [150], pieces });
+
+    const bands = [...svg.querySelectorAll('[data-series="no-media"]')];
+    expect(bands).toHaveLength(1);
+    expect(bands[0].getAttribute("data-gap-kind")).toBe("unrecorded");
+    expect(bands[0].getAttribute("x")).toBe("200");
+    expect(bands[0].getAttribute("width")).toBe("400");
+
+    expect(svg.querySelectorAll('[data-series="line"]')).toHaveLength(1);
+    expect(svg.querySelectorAll('[data-series="area"]')).toHaveLength(1);
+    expect(svg.querySelectorAll('[data-series="no-samples"]')).toHaveLength(1);
+    expect(svg.querySelectorAll(".no-media-signal .no-media-line")).toHaveLength(2);
+    expect(svg.querySelectorAll(".no-media-signal .no-media-area")).toHaveLength(1);
+
+    // Chapter at media 150 maps to wall 350 (70% of 500).
+    const chapters = [...chart.querySelectorAll("[data-chapter]")];
+    expect(chapters).toHaveLength(1);
+    expect(chapters[0].style.left).toBe("70%");
   });
 });

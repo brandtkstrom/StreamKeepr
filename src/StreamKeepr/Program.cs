@@ -525,6 +525,7 @@ try
     app.MapPut(ProgressEndpoint.Route, ProgressEndpoint.HandleAsync);
     app.MapGet(ChatEndpoint.Route, ChatEndpoint.Handle);
     app.MapGet(ViewersEndpoint.Route, ViewersEndpoint.HandleAsync);
+    app.MapGet(TimelineEndpoint.Route, TimelineEndpoint.HandleAsync);
     app.MapGet(EmoteEndpoint.Route, EmoteEndpoint.HandleAsync);
     app.MapGet(BadgeEndpoint.Route, BadgeEndpoint.HandleAsync);
 

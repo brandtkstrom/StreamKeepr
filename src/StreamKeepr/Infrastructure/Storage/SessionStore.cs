@@ -191,6 +191,36 @@ public sealed class SessionStore(
     }
 
     /// <summary>
+    /// Inserts one ad-break row for the session (<see cref="AdBreaks"/>; session-store contract §7.3).
+    /// Takes no session lock and never touches the session folder. A write failure logs one warning
+    /// and never throws into the recorder job.
+    /// </summary>
+    public async Task AppendAdBreakAsync(
+        Session session,
+        int part,
+        DateTimeOffset detectedAt,
+        int announcedSeconds,
+        CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(session);
+
+        try
+        {
+            await AdBreaks.AppendAsync(_contexts, session.Id, part, detectedAt, announcedSeconds, ct)
+                .ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            logger.LogWarning(
+                ex,
+                "Could not store ad break ({Seconds}s) for session {SessionId} part {Part}; recording continues.",
+                announcedSeconds,
+                session.Id,
+                part);
+        }
+    }
+
+    /// <summary>
     /// Stitches every non-empty part into <c>index.m3u8</c> with one ENDLIST and marks the record
     /// Complete with its final aggregates. A session with no media is deleted. If the record
     /// write fails, the session stays Recording and startup recovery finalizes it.

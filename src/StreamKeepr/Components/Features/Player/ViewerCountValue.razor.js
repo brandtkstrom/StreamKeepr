@@ -1,11 +1,13 @@
 import { formatCount } from "/js/stats.js";
 import { formatTimecode } from "/js/timecode.js";
+import { mediaToWall, subscribeTimeline, timelineFor } from "/js/recording-timeline.js";
 import { viewerCountEstimateAt } from "/js/viewer-chart.js";
 import { subscribeViewers, viewersFor } from "/js/viewer-store.js";
 
 // The title-row viewer chip's readout. The Viewers chart remains the only fetch owner; this
-// module reads the samples it publishes and follows the player's playhead. It never calls .NET
-// on a playhead move, so the details block does not re-render while the video plays.
+// module reads the samples and timeline it publishes and follows the player's playhead (mapped
+// media→wall via pieces). It never calls .NET on a playhead move, so the details block does not
+// re-render while the video plays.
 
 // Mirrors the data-sk hooks ViewerCountValue.razor renders (its bUnit test guards the markup).
 const HOOKS = [
@@ -20,6 +22,7 @@ export function createViewerCount(root) {
 
   let options = {};
   let samples = [];
+  let pieces = [];
   let playheadAt = 0;
   let disposed = false;
 
@@ -30,12 +33,13 @@ export function createViewerCount(root) {
   function render() {
     if (disposed) return;
     const has = samples.length > 0;
-    const estimate = has ? viewerCountEstimateAt(samples, playheadAt) : null;
+    const wallAt = mediaToWall(pieces, playheadAt);
+    const estimate = has ? viewerCountEstimateAt(samples, wallAt) : null;
     const estimated = Boolean(estimate?.estimated);
 
     setText(el["viewer-estimate-mark"], estimated ? "~" : "");
     setText(el["viewer-count-value"], formatCount(estimate?.count ?? null));
-    setText(el["viewer-count-at"], estimate ? formatTimecode(playheadAt) : "");
+    setText(el["viewer-count-at"], estimate ? formatTimecode(wallAt) : "");
     setText(el["viewer-estimate-text"], estimated ? "estimated" : "");
     root.setAttribute("data-estimated", estimated ? "true" : "false");
   }
@@ -46,13 +50,22 @@ export function createViewerCount(root) {
     render();
   }
 
+  function applyTimeline(data) {
+    if (disposed || !data || data.recordingId !== options.recordingId) return;
+    pieces = Array.isArray(data.pieces) ? data.pieces : [];
+    render();
+  }
+
   function loadPublished() {
+    const publishedTimeline = timelineFor(options.recordingId);
+    pieces = Array.isArray(publishedTimeline?.pieces) ? publishedTimeline.pieces : [];
     const published = viewersFor(options.recordingId);
     if (published) apply(published);
     else render();
   }
 
   const unsubscribe = subscribeViewers(apply);
+  const unsubscribeTimeline = subscribeTimeline(applyTimeline);
 
   on(document, "sk:playhead", (event) => {
     const detail = event instanceof CustomEvent ? event.detail : null;
@@ -64,6 +77,7 @@ export function createViewerCount(root) {
   function init(next) {
     options = next ?? {};
     samples = [];
+    pieces = [];
     playheadAt = 0;
     loadPublished();
   }
@@ -74,6 +88,7 @@ export function createViewerCount(root) {
     options = { ...options, ...next };
     if (previous.recordingId !== options.recordingId) {
       samples = [];
+      pieces = [];
       playheadAt = 0;
       loadPublished();
     }
@@ -83,6 +98,7 @@ export function createViewerCount(root) {
     if (disposed) return;
     disposed = true;
     unsubscribe();
+    unsubscribeTimeline();
     listeners.abort();
   }
 

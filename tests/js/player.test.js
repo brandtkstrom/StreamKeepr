@@ -230,10 +230,30 @@ describe("VideoPlayer.razor.js", () => {
   let dotNet;
   let fetch;
   let storage;
+  const progressCalls = () => fetch.mock.calls.filter(([url]) => /\/progress$/.test(url));
 
   async function start(initial = view()) {
     dotNet = { invokeMethodAsync: vi.fn(() => Promise.resolve()) };
-    fetch = vi.fn(() => Promise.resolve({ status: 204 }));
+    fetch = vi.fn((url) => {
+      const timelineMatch = typeof url === "string" && url.match(/\/api\/recordings\/([^/]+)\/timeline$/);
+      if (timelineMatch) {
+        const recordingId = decodeURIComponent(timelineMatch[1]);
+        return Promise.resolve({
+          ok: true,
+          status: 200,
+          json: () => Promise.resolve({
+            v: 1,
+            recordingId,
+            state: "complete",
+            mediaDurationSec: 0,
+            wallDurationSec: 0,
+            pieces: [],
+            mediaGaps: [],
+          }),
+        });
+      }
+      return Promise.resolve({ status: 204 });
+    });
     storage ??= memoryStorage();
     player = createPlayer(document.querySelector("[data-sk-player]"), { loadHls, dotNet, fetch, storage });
     await player.load(initial);
@@ -559,7 +579,7 @@ describe("VideoPlayer.razor.js", () => {
         vi.advanceTimersByTime(60_000);
         window.dispatchEvent(new Event("pagehide"));
         expect(dotNet.invokeMethodAsync).not.toHaveBeenCalled();
-        expect(fetch).not.toHaveBeenCalled();
+        expect(progressCalls()).toHaveLength(0);
       });
 
       it("leaves the paused UI when the browser rejects play", async () => {
@@ -1045,25 +1065,25 @@ describe("VideoPlayer.razor.js", () => {
       media.time(50);
 
       window.dispatchEvent(new Event("pagehide"));
-      expect(fetch).toHaveBeenCalledTimes(1);
-      expect(fetch.mock.calls[0][1]).toMatchObject({ method: "PUT", keepalive: true });
+      expect(progressCalls()).toHaveLength(1);
+      expect(progressCalls()[0][1]).toMatchObject({ method: "PUT", keepalive: true });
 
       vi.advanceTimersByTime(2_000);
       Object.defineProperty(document, "visibilityState", { configurable: true, get: () => "hidden" });
       document.dispatchEvent(new Event("visibilitychange"));
       delete document.visibilityState;
-      expect(fetch).toHaveBeenCalledTimes(2);
+      expect(progressCalls()).toHaveLength(2);
 
       vi.advanceTimersByTime(2_000);
       await player.load(view({ recordingId: "r2", playlistUrl: "/media/ann/r2/index.m3u8" }));
-      expect(fetch).toHaveBeenCalledTimes(3);
-      expect(fetch.mock.calls[2][0]).toMatch(/\/api\/recordings\/r1\/progress$/);
+      expect(progressCalls()).toHaveLength(3);
+      expect(progressCalls()[2][0]).toMatch(/\/api\/recordings\/r1\/progress$/);
 
       media.metadata(300);
       media.time(20);
       player.dispose();
-      expect(fetch).toHaveBeenCalledTimes(4);
-      expect(fetch.mock.calls[3][0]).toMatch(/\/api\/recordings\/r2\/progress$/);
+      expect(progressCalls()).toHaveLength(4);
+      expect(progressCalls()[3][0]).toMatch(/\/api\/recordings\/r2\/progress$/);
       player = null;
     });
 
@@ -1079,7 +1099,7 @@ describe("VideoPlayer.razor.js", () => {
       window.dispatchEvent(new Event("pagehide"));
 
       expect(calls("SaveProgress")).toEqual([]);
-      expect(fetch).not.toHaveBeenCalled();
+      expect(progressCalls()).toHaveLength(0);
     });
 
     it("saves a live position once a pause or a seek back leaves the live edge", async () => {

@@ -3,6 +3,7 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using StreamKeepr.Configuration;
 using StreamKeepr.Domain;
+using StreamKeepr.Infrastructure.Storage;
 using StreamKeepr.Infrastructure.Telemetry;
 
 namespace StreamKeepr.Infrastructure.Media;
@@ -17,7 +18,8 @@ public sealed class RecorderJob(
     IOptions<RecorderOptions> options,
     TimeProvider clock,
     ILogger<RecorderJob> logger,
-    StreamKeeprTelemetry telemetry) : IRecorder
+    StreamKeeprTelemetry telemetry,
+    SessionStore? sessions = null) : IRecorder
 {
     private const int StderrCapacity = 20;
 
@@ -25,6 +27,8 @@ public sealed class RecorderJob(
     private readonly Func<int?, DateTime?, ProcessIdentity> _identityProbe =
         ProcessIdentityInspector.Inspect;
     private readonly Func<string, int, long> _partBytesScan = PartFiles.TotalBytes;
+    private readonly Func<Session, int, DateTimeOffset, int, CancellationToken, Task>? _appendAdBreak =
+        sessions is not null ? sessions.AppendAdBreakAsync : null;
 
     /// <summary>
     /// Test seam: production uses the CliWrap runner, the real process table, and a full scan of
@@ -38,7 +42,8 @@ public sealed class RecorderJob(
         StreamKeeprTelemetry telemetry,
         IRecorderProcessRunner processRunner,
         Func<int?, DateTime?, ProcessIdentity>? identityProbe = null,
-        Func<string, int, long>? partBytesScan = null)
+        Func<string, int, long>? partBytesScan = null,
+        Func<Session, int, DateTimeOffset, int, CancellationToken, Task>? appendAdBreak = null)
         : this(options, clock, logger, telemetry)
     {
         _processRunner = processRunner;
@@ -46,6 +51,8 @@ public sealed class RecorderJob(
             _identityProbe = identityProbe;
         if (partBytesScan is not null)
             _partBytesScan = partBytesScan;
+        if (appendAdBreak is not null)
+            _appendAdBreak = appendAdBreak;
     }
 
     private static readonly TimeSpan WatchdogInterval = TimeSpan.FromSeconds(5);
@@ -178,8 +185,10 @@ public sealed class RecorderJob(
             string safe = ForLog(line);
 
             // Streamlink announces skipped ads before it starves FFmpeg of media. Extend the
-            // grace window before logging so a later stall check observes the new deadline.
-            if (StreamlinkAdBreak.TryGetGraceUntil(line, clock.GetUtcNow(), out DateTimeOffset graceUntil))
+            // grace window before logging so a later stall check observes the new deadline, and
+            // record the break asynchronously so reading Streamlink output never blocks.
+            DateTimeOffset now = clock.GetUtcNow();
+            if (StreamlinkAdBreak.TryParse(line, now, out int announcedSeconds, out DateTimeOffset graceUntil))
             {
                 long candidate = graceUntil.UtcTicks;
                 long current = Interlocked.Read(ref adGraceUntilTicks);
@@ -191,6 +200,9 @@ public sealed class RecorderJob(
                         break;
                     current = seen;
                 }
+
+                if (_appendAdBreak is { } append && announcedSeconds > 0)
+                    _ = RecordAdBreakAsync(append, session, job.Part, now, announcedSeconds);
             }
 
             tail.Add("streamlink", safe);
@@ -596,4 +608,28 @@ public sealed class RecorderJob(
 
     private static string FormatStart(DateTime? startTime) =>
         startTime?.ToString("O") ?? "unknown";
+
+    private async Task RecordAdBreakAsync(
+        Func<Session, int, DateTimeOffset, int, CancellationToken, Task> append,
+        Session session,
+        int part,
+        DateTimeOffset detectedAt,
+        int announcedSeconds)
+    {
+        try
+        {
+            await Task.Run(
+                    () => append(session, part, detectedAt, announcedSeconds, CancellationToken.None))
+                .ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(
+                ex,
+                "Could not store ad break ({Seconds}s) for session {SessionId} part {Part}; recording continues.",
+                announcedSeconds,
+                session.Id,
+                part);
+        }
+    }
 }

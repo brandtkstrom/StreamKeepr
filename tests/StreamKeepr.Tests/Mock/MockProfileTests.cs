@@ -628,8 +628,8 @@ public sealed class MockSeederTests : IDisposable
                 continue;
             }
 
-            // A 60 s part every 10 s: 0, 10, …, 60 → seven samples per part.
-            double duration = summary.DurationSeconds!.Value;
+            // Samples span the wall-clock duration every 10 s, including media gaps (ADR-0019).
+            double duration = summary.WallDurationAt(summary.EndedAt ?? summary.StartedAt);
             Assert.Equal((int)(duration / 10) + 1, samples.Count);
             Assert.Equal(0, samples[0].At);
             Assert.InRange(samples[^1].At, duration - 10, duration);

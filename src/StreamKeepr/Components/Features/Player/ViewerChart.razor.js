@@ -2,9 +2,19 @@ import { callDotNet } from "/js/circuit.js";
 import { formatCount } from "/js/stats.js";
 import { formatTimecode } from "/js/timecode.js";
 import {
+  EMPTY_TIMELINE,
+  fetchTimeline,
+  formatMediaGapTooltip,
+  mediaToWall,
+  publishTimeline,
+  wallToMedia,
+} from "/js/recording-timeline.js";
+import {
   drawViewerChart,
+  formatMediaGapTableValue,
   formatViewerTip,
   placeViewerPlayhead,
+  viewerChartBandAt,
   viewerChartGeometry,
   viewerChartLabel,
   viewerChartPointAt,
@@ -15,9 +25,10 @@ import {
 import { publishViewers } from "/js/viewer-store.js";
 import { isLiveState } from "/js/recording-state.js";
 
-// The Viewers panel's chart island (design system: Viewers; the chart itself is #211). It loads
-// the samples once, or every 60 s while the recording is live, draws the tile and chart, writes
-// the panel header's hint, and publishes the samples for the Statistics overlay.
+// The Viewers panel's chart island (design system: Viewers; the chart itself is #211, wall clock
+// and media gaps are ADR-0019). It loads the samples and recording timeline once, or every 60 s
+// while live, draws the tile and chart, writes the panel header's hint, and publishes both for
+// the title-row chip and Statistics overlay.
 
 // Mirrors the data-sk hooks ViewerChart.razor renders (ViewersPanelTests guards the markup).
 const HOOKS = [
@@ -63,6 +74,7 @@ export function createViewerChart(root, {
   let options = {};
   let disposed = false;
   let viewers = NO_VIEWERS;
+  let timeline = EMPTY_TIMELINE;
   let geometry = null;
   let request = null;
   let sequence = 0;
@@ -73,6 +85,7 @@ export function createViewerChart(root, {
   let seekInFlight = false;
   let pendingSeek = null;
   let reported = null;
+  let lastWidthPx = 0;
 
   async function reportHasSamples(has) {
     if (reported === has) return;
@@ -84,14 +97,28 @@ export function createViewerChart(root, {
     }
   }
 
-  function renderTable(samples) {
-    el["rows-viewers"]?.replaceChildren(...samples.map((sample) => {
+  function renderTable(samples, mediaGaps) {
+    const entries = [
+      ...samples.map((sample, index) => ({ sortAt: sample.at, order: 0, index, sample })),
+      ...(Array.isArray(mediaGaps) ? mediaGaps : []).map((gap, index) => ({
+        sortAt: gap.wallStart, order: 1, index, gap,
+      })),
+    ];
+    entries.sort((a, b) => (a.sortAt - b.sortAt) || (a.order - b.order) || (a.index - b.index));
+
+    el["rows-viewers"]?.replaceChildren(...entries.map((entry) => {
       const row = document.createElement("tr");
       const time = document.createElement("th");
       time.scope = "row";
-      time.textContent = formatTimecode(sample.at);
       const value = document.createElement("td");
-      value.textContent = formatCount(sample.count);
+      if (entry.gap) {
+        row.setAttribute("data-media-gap", entry.gap.kind);
+        time.textContent = formatTimecode(entry.gap.wallStart);
+        value.textContent = formatMediaGapTableValue(entry.gap);
+      } else {
+        time.textContent = formatTimecode(entry.sample.at);
+        value.textContent = formatCount(entry.sample.count);
+      }
       row.append(time, value);
       return row;
     }));
@@ -99,11 +126,12 @@ export function createViewerChart(root, {
 
   function renderPlayhead() {
     if (!geometry) return;
-    const estimate = viewerCountEstimateAt(viewers.samples, playheadAt);
+    const wallAt = mediaToWall(timeline.pieces, playheadAt);
+    const estimate = viewerCountEstimateAt(viewers.samples, wallAt);
     const count = estimate.count;
-    if (el["viewer-at"]) el["viewer-at"].textContent = `Viewers at ${formatTimecode(playheadAt)}`;
+    if (el["viewer-at"]) el["viewer-at"].textContent = `Viewers at ${formatTimecode(wallAt)}`;
     if (el["viewer-count"]) el["viewer-count"].textContent = formatCount(count);
-    placeViewerPlayhead(el["viewer-chart"], geometry, playheadAt, count);
+    placeViewerPlayhead(el["viewer-chart"], geometry, wallAt, count);
   }
 
   function showTip(fraction) {
@@ -111,8 +139,20 @@ export function createViewerChart(root, {
     const point = viewerChartPointAt(geometry, fraction);
     if (!tip || !point) return;
 
-    tip.textContent = formatViewerTip(point.at, point.count);
-    tip.style.left = `${(point.x / geometry.width) * 100}%`;
+    const band = viewerChartBandAt(geometry, fraction);
+    if (band) {
+      const main = document.createElement("span");
+      main.textContent = formatViewerTip(point.at, point.count);
+      const gapLine = document.createElement("span");
+      gapLine.className = "tip-gap";
+      gapLine.textContent = formatMediaGapTooltip(band);
+      tip.replaceChildren(main, document.createTextNode("\n"), gapLine);
+      tip.style.left = `${fraction * 100}%`;
+    } else {
+      tip.textContent = formatViewerTip(point.at, point.count);
+      tip.style.left = `${(point.x / geometry.width) * 100}%`;
+    }
+
     const crosshair = el["viewer-svg"]?.querySelector(".xh");
     if (crosshair) {
       crosshair.setAttribute("x1", String(point.x));
@@ -131,8 +171,11 @@ export function createViewerChart(root, {
     const has = samples.length > 0;
     const live = isLiveState(options.state);
 
-    el["viewer-chart"]?.setAttribute("aria-label", viewerChartLabel(samples, { live }));
-    renderTable(samples);
+    el["viewer-chart"]?.setAttribute(
+      "aria-label",
+      viewerChartLabel(samples, { live, mediaGaps: timeline.mediaGaps }),
+    );
+    renderTable(samples, timeline.mediaGaps);
     if (el["viewer-now-label"]) el["viewer-now-label"].textContent = live ? "Now" : "Last";
 
     const node = hint();
@@ -144,11 +187,21 @@ export function createViewerChart(root, {
       el["viewer-chart"]?.querySelector("[data-chart-overlay]")?.remove();
       hideTip();
     } else {
+      const durationSec = Math.max(viewers.durationSec, timeline.wallDurationSec);
+      const rectWidth = el["viewer-chart"]?.getBoundingClientRect?.().width;
+      const widthPx = Number.isFinite(rectWidth) && rectWidth > 0 ? rectWidth : undefined;
+      if (widthPx) lastWidthPx = widthPx;
+
       geometry = drawViewerChart(
         el["viewer-chart"],
         el["viewer-svg"],
-        viewerChartGeometry(samples, { durationSec: viewers.durationSec }),
-        { live, chapters: options.chapters });
+        viewerChartGeometry(samples, {
+          durationSec,
+          pieces: timeline.pieces,
+          mediaGaps: timeline.mediaGaps,
+          widthPx,
+        }),
+        { live, chapters: options.chapters, pieces: timeline.pieces });
       // A refresh must not leave a stale tooltip: reposition the active one against the new data.
       if (hoverAt !== null) showTip(hoverAt);
       else hideTip();
@@ -165,6 +218,28 @@ export function createViewerChart(root, {
     void reportHasSamples(has);
   }
 
+  async function fetchViewersPayload(recordingId, signal) {
+    const response = await fetch(viewersUrl(recordingId), {
+      signal,
+      cache: "no-store",
+      headers: { Accept: "application/json" },
+    });
+
+    // An unknown recording has no samples; any other failure keeps what is shown.
+    let body = { recordingId, durationSec: 0, samples: [] };
+    if (response.ok) body = await response.json();
+    else if (response.status !== 404)
+      throw new Error(`Viewer samples returned HTTP ${response.status}.`);
+
+    if (body?.recordingId !== recordingId) return null;
+    return {
+      recordingId,
+      durationSec: Number.isFinite(body.durationSec) ? body.durationSec : 0,
+      samples: readSamples(body),
+      loaded: true,
+    };
+  }
+
   async function load() {
     const recordingId = options.recordingId;
     if (disposed || !recordingId || typeof fetch !== "function") return;
@@ -178,31 +253,36 @@ export function createViewerChart(root, {
       !disposed && !current.signal.aborted && mine === sequence && recordingId === options.recordingId;
 
     try {
-      const response = await fetch(viewersUrl(recordingId), {
-        signal: current.signal,
-        cache: "no-store",
-        headers: { Accept: "application/json" },
-      });
+      const [viewersResult, timelineResult] = await Promise.allSettled([
+        fetchViewersPayload(recordingId, current.signal),
+        fetchTimeline(recordingId, { fetch, signal: current.signal }),
+      ]);
       if (!latest()) return;
 
-      // An unknown recording has no samples; any other failure keeps what is shown.
-      let body = { recordingId, durationSec: 0, samples: [] };
-      if (response.ok) body = await response.json();
-      else if (response.status !== 404)
-        throw new Error(`Viewer samples returned HTTP ${response.status}.`);
+      let viewersUpdated = false;
+      if (viewersResult.status === "fulfilled") {
+        if (viewersResult.value) {
+          viewers = viewersResult.value;
+          viewersUpdated = true;
+        }
+      } else if (!current.signal.aborted) {
+        console.warn("Stream Keepr: viewer samples could not be loaded.", viewersResult.reason);
+      }
 
-      if (!latest() || body?.recordingId !== recordingId) return;
-      viewers = {
-        recordingId,
-        durationSec: Number.isFinite(body.durationSec) ? body.durationSec : 0,
-        samples: readSamples(body),
-        loaded: true,
-      };
-      render();
-      publishViewers({ recordingId, durationSec: viewers.durationSec, samples: viewers.samples });
-    } catch (error) {
-      if (current.signal.aborted) return;
-      console.warn("Stream Keepr: viewer samples could not be loaded.", error);
+      let timelineUpdated = false;
+      if (timelineResult.status === "fulfilled") {
+        if (timelineResult.value) {
+          timeline = timelineResult.value;
+          timelineUpdated = true;
+        }
+      } else if (!current.signal.aborted) {
+        console.warn("Stream Keepr: recording timeline could not be loaded.", timelineResult.reason);
+      }
+
+      if (viewersUpdated || timelineUpdated) render();
+      if (viewersUpdated)
+        publishViewers({ recordingId, durationSec: viewers.durationSec, samples: viewers.samples });
+      if (timelineUpdated) publishTimeline(timeline);
     } finally {
       if (request === current) request = null;
     }
@@ -256,10 +336,22 @@ export function createViewerChart(root, {
 
   function seekToPointer(event) {
     if (!geometry) return;
-    void sendSeek(viewerChartTimeAt(geometry, fraction(event)));
+    const wallSec = viewerChartTimeAt(geometry, fraction(event));
+    void sendSeek(wallToMedia(timeline.pieces, wallSec));
   }
 
   const chart = el["viewer-chart"];
+  const resizeObserver = typeof ResizeObserver === "function" && chart
+    ? new ResizeObserver(() => {
+      if (disposed || !geometry) return;
+      const width = chart.getBoundingClientRect?.().width ?? 0;
+      if (width > 0 && Math.abs(width - lastWidthPx) >= 1 && geometry.noMediaBands.length > 0) {
+        render();
+      }
+    })
+    : null;
+  resizeObserver?.observe(chart);
+
   const hover = (event) => {
     hoverAt = fraction(event);
     showTip(hoverAt);
@@ -312,6 +404,7 @@ export function createViewerChart(root, {
     if (previous.recordingId !== options.recordingId) {
       stop();
       viewers = NO_VIEWERS;
+      timeline = EMPTY_TIMELINE;
       playheadAt = 0;
       hoverAt = null;
       render();
@@ -319,10 +412,12 @@ export function createViewerChart(root, {
       return;
     }
 
-    // A capture that has just finished needs one last fetch for its final samples and duration.
+    // A capture that has just finished needs one last fetch for its final samples and timeline;
+    // a Reconnecting -> Recording transition also refreshes the timeline once the new part starts.
     const wasLive = isLiveState(previous.state);
-    if (wasLive !== isLiveState(options.state)) {
-      if (wasLive) viewers = { ...viewers, loaded: false };
+    const reconnected = previous.state === "reconnecting" && options.state === "recording";
+    if (wasLive !== isLiveState(options.state) || reconnected) {
+      if (wasLive && !isLiveState(options.state)) viewers = { ...viewers, loaded: false };
       start();
     }
   }
@@ -331,6 +426,7 @@ export function createViewerChart(root, {
     if (disposed) return;
     disposed = true;
     stop();
+    resizeObserver?.disconnect();
     listeners.abort();
   }
 

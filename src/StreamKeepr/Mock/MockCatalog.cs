@@ -9,6 +9,9 @@ public sealed record MockStreamer(string Login, string DisplayName, string UserI
 /// <summary>A title/game change seeded into a mock session; offsets are from stream start.</summary>
 public sealed record MockChapter(TimeSpan Offset, string Title, string Game);
 
+/// <summary>An ad break seeded into a mock part; offset is media seconds into the part.</summary>
+public sealed record MockAdBreak(int Part, TimeSpan Offset, int AnnouncedSeconds);
+
 /// <summary>
 /// One deterministic mock recording. <see cref="Parts"/> is the number of seeded parts;
 /// <see cref="Complete"/> marks a finished session. One two-part partial and the growing
@@ -22,7 +25,9 @@ public sealed record MockRecording(
     DateTimeOffset StartedAt,
     int Parts,
     bool Complete,
-    IReadOnlyList<MockChapter> Chapters)
+    IReadOnlyList<MockChapter> Chapters,
+    TimeSpan PartGap = default,
+    IReadOnlyList<MockAdBreak>? AdBreaks = null)
 {
     public LiveStream Live => new(StreamId, Title, Game, StartedAt, ThumbnailUrl: null);
 }
@@ -73,7 +78,9 @@ public static class MockCatalog
             [
                 new(TimeSpan.FromSeconds(3), "Co-op horror night — the basement", "Phasmophobia"),
                 new(TimeSpan.FromSeconds(9), "Co-op horror night — the attic", "Phasmophobia"),
-            ]),
+            ],
+            PartGap: TimeSpan.FromSeconds(60),
+            AdBreaks: [new MockAdBreak(Part: 1, Offset: TimeSpan.FromSeconds(25), AnnouncedSeconds: 30)]),
         new(
             "mock_echo", "9100003", "Speedrun practice", "Celeste",
             T0.AddHours(2), Parts: 1, Complete: true,

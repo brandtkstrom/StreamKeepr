@@ -17,6 +17,7 @@ import {
 } from "/js/stats.js";
 import { drawSparkline, formatSparklineTip, sparklinePointAt } from "/js/sparkline.js";
 import { formatTimecode } from "/js/timecode.js";
+import { mediaToWall, subscribeTimeline, timelineFor } from "/js/recording-timeline.js";
 import { viewerCountEstimateAt, viewerSummary } from "/js/viewer-chart.js";
 import { subscribeViewers, viewersFor } from "/js/viewer-store.js";
 import { isLiveState } from "/js/recording-state.js";
@@ -312,9 +313,11 @@ export function createStatsPanel(root, {
     if (el["stats-stream"]) el["stats-stream"].hidden = !data;
     if (!data) return;
 
+    const pieces = timelineFor(options.recordingId)?.pieces ?? [];
+    const wallAt = mediaToWall(pieces, playheadAt);
     const summary = viewerSummary(data.samples);
-    const estimate = viewerCountEstimateAt(data.samples, playheadAt);
-    if (el["stream-at"]) el["stream-at"].textContent = `Viewers at ${formatTimecode(playheadAt)}`;
+    const estimate = viewerCountEstimateAt(data.samples, wallAt);
+    if (el["stream-at"]) el["stream-at"].textContent = `Viewers at ${formatTimecode(wallAt)}`;
     if (el["stream-viewers"])
       el["stream-viewers"].textContent =
         `${formatCount(estimate.count)} · peak ${formatCount(summary.peak)}`;
@@ -411,6 +414,7 @@ export function createStatsPanel(root, {
     disposed = true;
     stopWindow();
     unsubscribe();
+    unsubscribeTimeline();
     listeners.abort();
   }
 
@@ -419,6 +423,9 @@ export function createStatsPanel(root, {
 
   const unsubscribe = subscribeViewers((data) => {
     if (data.recordingId === options.recordingId) renderStream();
+  });
+  const unsubscribeTimeline = subscribeTimeline((data) => {
+    if (data.recordingId === options.recordingId && open) renderStream();
   });
 
   // The player owns its stats button. It announces the new state immediately; this

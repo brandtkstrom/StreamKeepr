@@ -39,7 +39,7 @@ public sealed class MockViewerSeeder(
             if (library.Find(session.Id) is not { IsRecording: false } summary)
                 continue;
 
-            double duration = summary.DurationSeconds ?? 0;
+            double duration = summary.WallDurationAt(summary.EndedAt ?? summary.StartedAt);
             double spacing = MockCatalog.SeededViewerSpacing.TotalSeconds;
             IEnumerable<ViewerSample> samples = Enumerable.Range(0, (int)(duration / spacing) + 1)
                 .Select(i => i * spacing)
