@@ -886,15 +886,53 @@ public sealed class PlayerJourneyTests(MockAppFixture app)
         await page.Mouse.MoveAsync(box.X + box.Width / 2, box.Y + box.Height / 3);
         await page.Locator("[data-sk-player]:not([data-idle])").WaitForAsync();
 
-        // Fullscreen idles too, also when F re-enters it: F leaves keyboard focus on the
-        // container, which must not hold the overlays up (contract §6).
+        // Fullscreen covers the watch row when the recording has chat (ADR-0020). It idles too,
+        // also when F re-enters it: F leaves keyboard focus on the player container, which must
+        // not hold the overlays up (contract §6).
         await page.Locator("[data-sk='fullscreen']").ClickAsync();
-        await page.WaitForFunctionAsync("document.fullscreenElement?.matches('[data-sk-player]') === true");
+        await page.WaitForFunctionAsync("document.fullscreenElement?.matches('[data-watch-top]') === true");
         await page.Locator("[data-sk-player][data-idle]").WaitForAsync(new() { Timeout = 6_000 });
+
+        await page.Keyboard.PressAsync("c");
+        ILocator watchChat = page.Locator("[data-watch-chat]");
+        ILocator chatPane = watchChat.Locator("[data-sk-chat][data-open='true']");
+        await chatPane.WaitForAsync();
+        LocatorBoundingBoxResult chatBox = (await watchChat.BoundingBoxAsync())!;
+        Assert.Equal(400, chatBox.Width, precision: 1);
+        Assert.Equal(
+            "rgb(0, 0, 0)|0px",
+            await chatPane.EvaluateAsync<string>(
+                "el => `${getComputedStyle(el).backgroundColor}|${getComputedStyle(el).borderLeftWidth}`"));
+        await page.Mouse.MoveAsync(5, 5);
+        await page.Locator("[data-sk-player][data-idle]").WaitForAsync(new() { Timeout = 6_000 });
+        await page.WaitForFunctionAsync(
+            """
+            () => {
+              const head = document.querySelector('[data-watch-chat] .sk-chat-head');
+              return head !== null && getComputedStyle(head).opacity === '0' && getComputedStyle(head).pointerEvents === 'none';
+            }
+            """);
+        Assert.Equal(
+            "1",
+            await watchChat.Locator("[data-sk='chat-log']").EvaluateAsync<string>("el => getComputedStyle(el).opacity"));
+        await page.Mouse.MoveAsync(chatBox.X + chatBox.Width / 2, chatBox.Y + 32);
+        await page.WaitForFunctionAsync(
+            "() => getComputedStyle(document.querySelector('[data-watch-chat] .sk-chat-head')).opacity === '1'");
+        await watchChat.Locator("[data-chat-prefs-trigger]").ClickAsync();
+        ILocator prefsPanel = watchChat.Locator("[data-chat-prefs-panel]");
+        await Assertions.Expect(prefsPanel).ToBeVisibleAsync();
+        Assert.True((await prefsPanel.BoundingBoxAsync())!.Height > 100, "fullscreen chat preferences panel keeps full height");
+        await watchChat.Locator("[data-chat-prefs-close]").ClickAsync();
+        await Assertions.Expect(prefsPanel).ToBeHiddenAsync();
+        await page.EvaluateAsync("() => document.activeElement?.blur()");
+        await page.Mouse.MoveAsync(5, 5);
+        await page.Keyboard.PressAsync("c");
+        await watchChat.Locator("[data-sk-chat][data-open='false']").WaitForAsync(new() { State = WaitForSelectorState.Attached });
+
         await page.Keyboard.PressAsync("f");
         await page.WaitForFunctionAsync("document.fullscreenElement === null");
         await page.Keyboard.PressAsync("f");
-        await page.WaitForFunctionAsync("document.fullscreenElement?.matches('[data-sk-player]') === true");
+        await page.WaitForFunctionAsync("document.fullscreenElement?.matches('[data-watch-top]') === true");
         Assert.True(
             await player.EvaluateAsync<bool>("p => document.activeElement === p && p.matches(':focus-visible')"),
             "F leaves keyboard focus on the container");
