@@ -277,6 +277,8 @@ internal sealed class ChatSessionWriter(
         ReplyDisplay = message.Reply?.DisplayName,
         ReplyText = message.Reply?.Text,
         IsAction = message.Action,
+        IsHighlighted = message.Highlighted,
+        IsFirstMessage = message.FirstMessage,
     };
 
     /// <summary>The UTF-8 size of a row's text columns plus a fixed overhead; the cap's measure.</summary>

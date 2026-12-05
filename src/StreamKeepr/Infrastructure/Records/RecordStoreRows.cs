@@ -183,6 +183,10 @@ public sealed class ChatMessageRow
     public string? ReplyText { get; set; }
 
     public bool IsAction { get; set; }
+
+    public bool IsHighlighted { get; set; }
+
+    public bool IsFirstMessage { get; set; }
 }
 
 /// <summary>A chat event (deletion, clear, room state, notice, gap, truncation, purge).</summary>

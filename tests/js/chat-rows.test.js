@@ -5,6 +5,7 @@ import {
   createChatRows,
   emptyText,
   failImage,
+  tokenizeMentions,
 } from "../../src/StreamKeepr/wwwroot/js/chat-rows.js";
 
 // The renderer is driven with fixtures and a minimal applier that does what the pane does with a
@@ -498,3 +499,175 @@ describe("typography", () => {
     expect(() => applyTypography(null, 1, 400)).not.toThrow();
   });
 });
+
+describe("mentions and message highlights", () => {
+  it("tokenizes @mentions case-insensitively and preserves typed text", () => {
+    expect(tokenizeMentions("hi @Streamer, check @bob and @streamer_2!", "streamer")).toEqual([
+      { type: "text", text: "hi " },
+      { type: "mention", text: "@Streamer", login: "Streamer", isChannel: true },
+      { type: "text", text: ", check " },
+      { type: "mention", text: "@bob", login: "bob", isChannel: false },
+      { type: "text", text: " and " },
+      { type: "mention", text: "@streamer_2", login: "streamer_2", isChannel: false },
+      { type: "text", text: "!" },
+    ]);
+  });
+
+  it("ignores email addresses and double-@ tokens in tokenizeMentions", () => {
+    expect(tokenizeMentions("mail user@streamer.com a.b@streamer @@streamer", "streamer"))
+      .toEqual([{ type: "text", text: "mail user@streamer.com a.b@streamer @@streamer" }]);
+  });
+
+  it("matches mentions inside parentheses and trailing punctuation", () => {
+    expect(tokenizeMentions("(@CName) and @cname.", "cname")).toEqual([
+      { type: "text", text: "(" },
+      { type: "mention", text: "@CName", login: "CName", isChannel: true },
+      { type: "text", text: ") and " },
+      { type: "mention", text: "@cname", login: "cname", isChannel: true },
+      { type: "text", text: "." },
+    ]);
+  });
+
+  it("highlights a message row and inline pill when tagging the channel", () => {
+    show(
+      { messages: [msg("a", 1, { text: "hey @Streamer nice play!" })] },
+      context({ channelLogin: "streamer", channelColor: 5 }),
+    );
+    const row = rowEls()[0];
+    expect(row.dataset.highlight).toBe("mention");
+    expect(row.style.getPropertyValue("--sk-chat-mention-accent")).toBe("var(--channel-5)");
+    expect(row.querySelector("[data-chat-highlight-label]")).toBeNull();
+    const mention = row.querySelector("[data-chat-mention='channel']");
+    expect(mention.textContent).toBe("@Streamer");
+    expect(mention.classList.contains("sk-chat-mention-channel")).toBe(true);
+    expect(row.querySelector(".sk-chat-text").textContent).toBe("hey @Streamer nice play!");
+  });
+
+  it("styles other @mentions inline without highlighting the row", () => {
+    show(
+      { messages: [msg("a", 1, { text: "hi @bob" })] },
+      context({ channelLogin: "streamer", channelColor: 2 }),
+    );
+    const row = rowEls()[0];
+    expect(row.dataset.highlight).toBeUndefined();
+    const mention = row.querySelector("[data-chat-mention='other']");
+    expect(mention.textContent).toBe("@bob");
+    expect(mention.classList.contains("sk-chat-mention-channel")).toBe(false);
+  });
+
+  it("does not treat @channel inside an http(s) URL as a mention", () => {
+    show(
+      { messages: [msg("a", 1, { text: "see https://example.com/@streamer/clips" })] },
+      context({ channelLogin: "streamer", channelColor: 3 }),
+    );
+    const row = rowEls()[0];
+    expect(row.dataset.highlight).toBeUndefined();
+    expect(row.querySelector("[data-chat-mention]")).toBeNull();
+    expect(row.querySelector(".sk-chat-text a").href).toBe("https://example.com/@streamer/clips");
+  });
+
+  it("keeps the inline pill but skips row-level mention highlight on the streamer's own message", () => {
+    show(
+      { messages: [msg("a", 1, { login: "streamer", display: "Streamer", text: "@streamer test" })] },
+      context({ channelLogin: "streamer", channelColor: 4 }),
+    );
+    const row = rowEls()[0];
+    expect(row.dataset.highlight).toBeUndefined();
+    expect(row.querySelector("[data-chat-mention='channel']").textContent).toBe("@streamer");
+  });
+
+  it("highlights a reply to the channel and clears highlight when the reply is redacted in place", () => {
+    const ctx = context({ channelLogin: "streamer", channelColor: 2 });
+    show({
+      messages: [msg("a", 1, {
+        text: "thanks!",
+        reply: { id: "p1", login: "Streamer", display: "Streamer", text: "welcome" },
+      })],
+    }, ctx);
+    const row = rowEls()[0];
+    expect(row.dataset.highlight).toBe("mention");
+    expect(row.style.getPropertyValue("--sk-chat-mention-accent")).toBe("var(--channel-2)");
+
+    const plan = show({ messages: [msg("a", 1, { text: "thanks!", reply: null })] }, ctx);
+    expect(plan.items[0].op).toBe("update");
+    expect(rowEls()[0]).toBe(row);
+    expect(row.dataset.highlight).toBeUndefined();
+    expect(row.style.getPropertyValue("--sk-chat-mention-accent")).toBe("");
+  });
+
+  it("highlights Channel Points highlighted messages, cheers with bits, and first-time chatters", () => {
+    show({
+      messages: [
+        msg("h", 1, { highlighted: true, text: "notice me" }),
+        msg("b1", 2, { bits: 1, text: "Cheer1" }),
+        msg("b100", 3, { bits: 100, text: "Cheer100" }),
+        msg("b0", 4, { bits: 0, text: "zero" }),
+        msg("f", 5, { firstMessage: true, text: "hello!" }),
+      ],
+    });
+    const [h, b1, b100, b0, f] = rowEls();
+    expect(h.dataset.highlight).toBe("highlighted");
+    expect(h.querySelector("[data-chat-highlight-label]").textContent).toBe("Highlighted message");
+    expect(b1.dataset.highlight).toBe("bits");
+    expect(b1.querySelector("[data-chat-highlight-label]").textContent).toBe("Cheered 1 bit");
+    expect(b100.dataset.highlight).toBe("bits");
+    expect(b100.querySelector("[data-chat-highlight-label]").textContent).toBe("Cheered 100 bits");
+    expect(b0.dataset.highlight).toBeUndefined();
+    expect(b0.querySelector("[data-chat-highlight-label]")).toBeNull();
+    expect(f.dataset.highlight).toBe("first-message");
+    expect(f.querySelector("[data-chat-highlight-label]").textContent).toBe("First-time chatter");
+  });
+
+  it("composes multiple highlight cues by priority while preserving all labels and inline mentions", () => {
+    show({
+      messages: [msg("all", 1, {
+        highlighted: true,
+        bits: 250,
+        firstMessage: true,
+        text: "hi @streamer!",
+      })],
+    }, context({ channelLogin: "streamer", channelColor: 6 }));
+    const row = rowEls()[0];
+    expect(row.dataset.highlight).toBe("highlighted");
+    expect(row.querySelector("[data-chat-highlight-label]").textContent)
+      .toBe("Highlighted message · Cheered 250 bits · First-time chatter");
+    expect(row.querySelector("[data-chat-mention='channel']").textContent).toBe("@streamer");
+  });
+
+  it("renders /me action messages without a colon and in the chatter's readable name colour", () => {
+    show(
+      {
+        messages: [
+          msg("a", 1, { action: true, color: "#ffffff", text: "waves" }),
+          msg("b", 2, { action: true, color: "#111111", text: "lurks" }),
+          msg("c", 3, { action: true, login: "streamer", display: "Streamer", text: "streams" }),
+        ],
+      },
+      context({ channelLogin: "streamer", channelColor: 3, ground: () => [0, 0, 0] }),
+    );
+    const [a, b, c] = rowEls();
+    expect(a.querySelector(".sk-chat-colon").textContent).toBe(" ");
+    expect(a.querySelector(".sk-chat-text").style.color).toBe("rgb(255, 255, 255)");
+    expect(b.querySelector(".sk-chat-colon").textContent).toBe(" ");
+    expect(b.querySelector(".sk-chat-text").style.color).toBe("");
+    expect(c.querySelector(".sk-chat-colon").textContent).toBe(" ");
+    expect(c.querySelector(".sk-chat-text").style.color).toBe("var(--channel-3)");
+  });
+
+  it("drops a borderline chatter colour on highlighted rows so contrast stays readable", () => {
+    // #8f8f8f reaches 4.5:1 on #27272f (~4.9:1) but drops below 4.5:1 once tinted by 16%.
+    show(
+      {
+        messages: [
+          msg("plain", 1, { color: "#8f8f8f", text: "plain" }),
+          msg("hl", 2, { color: "#8f8f8f", highlighted: true, text: "highlighted" }),
+        ],
+      },
+      context({ ground: () => [39, 39, 47] }),
+    );
+    const [plain, hl] = rowEls();
+    expect(plain.querySelector(".sk-chat-name").style.color).not.toBe("");
+    expect(hl.querySelector(".sk-chat-name").style.color).toBe("");
+  });
+});
+

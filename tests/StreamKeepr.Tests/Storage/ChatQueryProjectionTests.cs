@@ -26,6 +26,8 @@ public sealed class ChatQueryProjectionTests
         Assert.Equal(100, message.Bits);
         Assert.Equal(new ChatQueryReply("p1", "bob", "Bob", "parent"), message.Reply);
         Assert.True(message.Action);
+        Assert.True(message.Highlighted);
+        Assert.True(message.FirstMessage);
     }
 
     [Fact]
@@ -61,6 +63,8 @@ public sealed class ChatQueryProjectionTests
         Assert.Equal("Bob", reply.GetProperty("display").GetString());
         Assert.Equal("parent", reply.GetProperty("text").GetString());
         Assert.True(root.GetProperty("action").GetBoolean());
+        Assert.True(root.GetProperty("highlighted").GetBoolean());
+        Assert.True(root.GetProperty("firstMessage").GetBoolean());
     }
 
     [Fact]
@@ -101,5 +105,7 @@ public sealed class ChatQueryProjectionTests
         ReplyDisplay = "Bob",
         ReplyText = "parent",
         IsAction = true,
+        IsHighlighted = true,
+        IsFirstMessage = true,
     };
 }

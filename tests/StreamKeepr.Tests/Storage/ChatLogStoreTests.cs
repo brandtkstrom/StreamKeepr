@@ -942,6 +942,42 @@ public sealed class ChatLogStoreTests : IDisposable
         return (store, ChatTestRecords.CreateReader(store, options));
     }
 
+    [Fact]
+    public async Task Persists_highlighted_and_first_message_flags()
+    {
+        var options = new ChatOptions();
+        ChatLogStore store = _records.CreateStore(options, _clock);
+        WritePlaylist(store.SessionDirectory(_summary));
+
+        store.OpenSession(_summary, ChatSources.Anonymous);
+        store.Append("chan", new ChatSourceEvent.MessageEvent(new ChatMessage(
+            "m-hl",
+            _summary.Channel,
+            At(10),
+            AtIsLocal: false,
+            UserId: "42",
+            Login: "alice",
+            DisplayName: "Alice",
+            Color: "#00FF00",
+            Badges: [],
+            Emotes: [],
+            Bits: 100,
+            Reply: null,
+            Action: false,
+            Text: "hello @chan",
+            Highlighted: true,
+            FirstMessage: true)));
+        store.CloseSession(_summary.Id, finalize: true);
+
+        ChatReader reader = ChatTestRecords.CreateReader(store, options);
+        ChatQueryResult result = await QueryAsync(reader, 0, 60);
+
+        ChatQueryMessage saved = Assert.Single(result.Messages);
+        Assert.True(saved.Highlighted);
+        Assert.True(saved.FirstMessage);
+        Assert.Equal(100, saved.Bits);
+    }
+
     /// <summary>
     /// What the store counts for one <c>Message("a", 2, "first")</c>, read back from an uncapped
     /// side session so the cap tests take their boundary from the store, not from its formula.

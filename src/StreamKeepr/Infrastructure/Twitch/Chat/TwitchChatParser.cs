@@ -62,6 +62,10 @@ public sealed partial class TwitchChatParser(TimeProvider clock)
         var badges = ParseBadges(message);
         ChatReply? reply = ParseReply(message);
 
+        bool highlighted = string.Equals(
+            message.Tag("msg-id"), "highlighted-message", StringComparison.Ordinal);
+        bool firstMessage = message.Tag("first-msg") == "1";
+
         return new ChatMessage(
             message.Tag("id") ?? "",
             channel,
@@ -76,7 +80,9 @@ public sealed partial class TwitchChatParser(TimeProvider clock)
             ParseInt(message.Tag("bits")),
             reply,
             action,
-            text);
+            text,
+            highlighted,
+            firstMessage);
     }
 
     private IReadOnlyList<ChatSourceEvent> ParseClearMessage(IrcMessage message)

@@ -51,7 +51,7 @@ public sealed class MockChatSeeder(
                 "broadcaster", "1", Chatter.Streamer(summary.Channel));
             Append(store, summary.Channel, baseAt, 16, "seed-2", "Kappa this is a chat replay",
                 null, null);
-            Append(store, summary.Channel, baseAt, 27, "seed-3", "PogChamp nice clip",
+            Append(store, summary.Channel, baseAt, 27, "seed-3", $"@{summary.Channel} PogChamp nice clip",
                 null, null);
             // Only the channel with a channel fixture gets these badges: it overrides
             // subscriber/0 and adds subscriber/3 and bits/100, subscriber/12 uses the global
@@ -63,7 +63,7 @@ public sealed class MockChatSeeder(
                 Append(store, summary.Channel, baseAt, 21, "seed-channel-3",
                     "Channel subscriber months", "subscriber", "3");
                 Append(store, summary.Channel, baseAt, 24, "seed-bits",
-                    "Channel bits badge", "bits", "100");
+                    "Channel bits badge", "bits", "100", bits: 100);
                 Append(store, summary.Channel, baseAt, 28, "seed-global-12",
                     "Global subscriber version", "subscriber", "12");
                 Append(store, summary.Channel, baseAt, 31, "seed-unmatched",
@@ -85,7 +85,8 @@ public sealed class MockChatSeeder(
         string text,
         string? badgeSet,
         string? badgeVersion,
-        Chatter? chatter = null)
+        Chatter? chatter = null,
+        int? bits = null)
     {
         Chatter who = chatter ?? Chatter.Viewer;
         var message = new ChatMessage(
@@ -103,7 +104,7 @@ public sealed class MockChatSeeder(
             Emotes: text.Contains("Kappa", StringComparison.Ordinal)
                 ? [new ChatEmote("25", [new ChatEmoteRange(0, 4)])]
                 : [],
-            Bits: null,
+            Bits: bits,
             Reply: null,
             Action: false,
             Text: text);

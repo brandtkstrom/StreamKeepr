@@ -824,6 +824,41 @@ mark.sk-mark { background: var(--highlight); color: var(--highlight-contrast-tex
 .sk-chat-log > :first-child { margin-top: auto; }
 .sk-chat .sk-chat-log:focus-visible { outline-offset: -2px; }
 .sk-chat-row.action .sk-chat-text { font-style: italic; }
+/* Highlighted rows (Channel Points highlight, cheers/bits, channel @mentions, first-time chatters)
+   extend slightly into the log's horizontal padding so message text stays aligned with normal rows. */
+.sk-chat-row[data-highlight] {
+  margin: 0 calc(var(--space-2) * -1);
+  padding: var(--space-1) var(--space-2) var(--space-1) calc(var(--space-2) - 3px);
+  border-left: 3px solid var(--primary);
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--primary) 12%, transparent);
+}
+.sk-chat-row[data-highlight="highlighted"] {
+  border-left-color: var(--primary);
+  background: color-mix(in srgb, var(--primary) 16%, transparent);
+}
+.sk-chat-row[data-highlight="bits"] {
+  border-left-color: var(--warning);
+  background: color-mix(in srgb, var(--warning) 12%, transparent);
+}
+.sk-chat-row[data-highlight="mention"] {
+  border-left-color: var(--sk-chat-mention-accent, var(--primary));
+  background: color-mix(in srgb, var(--sk-chat-mention-accent, var(--primary)) 12%, transparent);
+}
+.sk-chat-row[data-highlight="first-message"] {
+  border-left-color: var(--tertiary);
+  background: color-mix(in srgb, var(--tertiary) 12%, transparent);
+}
+.sk-chat-highlight-label {
+  display: block; margin: 0 0 2px;
+  color: var(--text-secondary); font: var(--text-caption); letter-spacing: var(--text-caption-letter-spacing);
+}
+.sk-chat-mention { font-weight: 700; }
+.sk-chat-mention-channel {
+  padding: 0 4px; border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--sk-chat-mention-accent, var(--primary)) 22%, transparent);
+  color: var(--text-primary);
+}
 /* The name's colour is the chatter's Twitch colour, or the channel colour (channel-*) on the
    streamer's own messages; the module sets it inline. */
 .sk-chat-name { font-weight: 700; }
