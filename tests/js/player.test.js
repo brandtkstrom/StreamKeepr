@@ -232,7 +232,7 @@ describe("VideoPlayer.razor.js", () => {
   let storage;
   const progressCalls = () => fetch.mock.calls.filter(([url]) => /\/progress$/.test(url));
 
-  async function start(initial = view()) {
+  async function start(initial = view(), options = {}) {
     dotNet = { invokeMethodAsync: vi.fn(() => Promise.resolve()) };
     fetch = vi.fn((url) => {
       const timelineMatch = typeof url === "string" && url.match(/\/api\/recordings\/([^/]+)\/timeline$/);
@@ -255,7 +255,7 @@ describe("VideoPlayer.razor.js", () => {
       return Promise.resolve({ status: 204 });
     });
     storage ??= memoryStorage();
-    player = createPlayer(document.querySelector("[data-sk-player]"), { loadHls, dotNet, fetch, storage });
+    player = createPlayer(document.querySelector("[data-sk-player]"), { loadHls, dotNet, fetch, storage, ...options });
     await player.load(initial);
     return player;
   }
@@ -1119,6 +1119,164 @@ describe("VideoPlayer.razor.js", () => {
       media.time(12);
       vi.advanceTimersByTime(15_000);
       expect(calls("SaveProgress").at(-1)).toEqual(["SaveProgress", "r1", 12]);
+    });
+  });
+
+  describe("media session", () => {
+    let session;
+
+    class FakeMetadata {
+      constructor(init) {
+        Object.assign(this, init);
+      }
+    }
+
+    beforeEach(() => {
+      const handlers = new Map();
+      session = {
+        metadata: null,
+        playbackState: "none",
+        handlers,
+        setActionHandler: vi.fn((action, handler) => {
+          if (handler) handlers.set(action, handler);
+          else handlers.delete(action);
+        }),
+        setPositionState: vi.fn(),
+      };
+    });
+
+    const startWithSession = (initial = view()) =>
+      start(initial, { mediaSession: session, MediaMetadata: FakeMetadata });
+    const actionNames = () => [...session.handlers.keys()].sort();
+
+    it("shows the recording with its streamer name and category", async () => {
+      await startWithSession(view({ streamerName: "Ann", category: "Food & Drink", thumbnailUrl: "/t.jpg" }));
+      expect(session.metadata).toEqual({
+        title: "Night chef special",
+        artist: "Ann",
+        album: "Food & Drink",
+        artwork: [{ src: "/t.jpg" }],
+      });
+    });
+
+    it("falls back to the login when the view has no streamer name", async () => {
+      await startWithSession();
+      expect(session.metadata.artist).toBe("ann");
+    });
+
+    it("routes play and pause to the element", async () => {
+      await startWithSession();
+      media.metadata(120);
+      session.handlers.get("play")();
+      expect(hook("video").play).toHaveBeenCalled();
+      session.handlers.get("pause")();
+      expect(hook("video").pause).toHaveBeenCalled();
+    });
+
+    it("seeks through the viewer's seek path, so the playhead event follows", async () => {
+      await startWithSession();
+      media.metadata(120);
+      const playheads = [];
+      document.addEventListener("sk:playhead", (event) => playheads.push(event.detail.time));
+
+      session.handlers.get("seekto")({ action: "seekto", seekTime: 42 });
+      hook("video").dispatchEvent(new Event("seeked"));
+      expect(media.currentTime).toBe(42);
+      expect(playheads.at(-1)).toBe(42);
+
+      session.handlers.get("seekforward")({ action: "seekforward" });
+      expect(media.currentTime).toBe(52);
+      session.handlers.get("seekbackward")({ action: "seekbackward", seekOffset: 30 });
+      expect(media.currentTime).toBe(22);
+    });
+
+    it("passes fastSeek through to the element", async () => {
+      await startWithSession();
+      media.metadata(120);
+      hook("video").fastSeek = vi.fn();
+      session.handlers.get("seekto")({ action: "seekto", seekTime: 70, fastSeek: true });
+      expect(hook("video").fastSeek).toHaveBeenCalledWith(70);
+    });
+
+    it("follows the element's play, pause and end", async () => {
+      await startWithSession();
+      media.metadata(120);
+      hook("video").play();
+      expect(session.playbackState).toBe("playing");
+      hook("video").pause();
+      expect(session.playbackState).toBe("paused");
+      media.ended = true;
+      hook("video").dispatchEvent(new Event("ended"));
+      expect(session.playbackState).toBe("paused");
+    });
+
+    it("refreshes the position on seek, rate and duration changes but not on every timeupdate", async () => {
+      await startWithSession();
+      media.metadata(120);
+      expect(session.setPositionState).toHaveBeenLastCalledWith({ duration: 120, position: 0, playbackRate: 1 });
+
+      session.setPositionState.mockClear();
+      media.time(5);
+      expect(session.setPositionState).not.toHaveBeenCalled();
+
+      media.currentTime = 30;
+      hook("video").dispatchEvent(new Event("seeked"));
+      expect(session.setPositionState).toHaveBeenLastCalledWith({ duration: 120, position: 30, playbackRate: 1 });
+
+      hook("video").playbackRate = 2;
+      hook("video").dispatchEvent(new Event("ratechange"));
+      expect(session.setPositionState).toHaveBeenLastCalledWith({ duration: 120, position: 30, playbackRate: 2 });
+    });
+
+    it("offers no seek actions and no fixed duration while live", async () => {
+      await startWithSession(view({ state: "recording", durationSec: 300 }));
+      expect(actionNames()).toEqual(["pause", "play"]);
+      session.setPositionState.mockClear();
+      media.metadata(300);
+      expect(session.setPositionState.mock.calls.every((args) => args.length === 0)).toBe(true);
+    });
+
+    it("adds the seek actions when the live recording finishes", async () => {
+      await startWithSession(view({ state: "recording" }));
+      player.update(view({ state: "saved" }));
+      expect(actionNames()).toEqual(["pause", "play", "seekbackward", "seekforward", "seekto"]);
+    });
+
+    it("shows the scrubber as soon as the server says a live capture finished", async () => {
+      await startWithSession(view({ state: "recording" }));
+      media.metadata(300); // the duration settles while the view still says live
+      expect(session.setPositionState).toHaveBeenLastCalledWith();
+
+      player.update(view({ state: "saved" }));
+      expect(session.setPositionState).toHaveBeenLastCalledWith({ duration: 300, position: 0, playbackRate: 1 });
+    });
+
+    it("never reports the previous recording's position for the next one", async () => {
+      await startWithSession(view({ state: "recording" }));
+      media.metadata(300);
+      session.setPositionState.mockClear();
+      await player.load(view({ recordingId: "r2", state: "saved" }));
+      expect(session.setPositionState.mock.calls.every((args) => args.length === 0)).toBe(true);
+    });
+
+    it("replaces the metadata and drops the old position on a recording switch", async () => {
+      await startWithSession();
+      media.metadata(120);
+      await player.load(view({ recordingId: "r2", title: "Speedrun", streamerName: "Bob" }));
+      expect(session.metadata.title).toBe("Speedrun");
+      expect(session.metadata.artist).toBe("Bob");
+      expect(session.setPositionState).toHaveBeenCalledWith();
+    });
+
+    it("clears everything on dispose", async () => {
+      await startWithSession();
+      media.metadata(120);
+      hook("video").play();
+      player.dispose();
+      player = null;
+      expect(session.metadata).toBeNull();
+      expect(session.playbackState).toBe("none");
+      expect(session.handlers.size).toBe(0);
     });
   });
 

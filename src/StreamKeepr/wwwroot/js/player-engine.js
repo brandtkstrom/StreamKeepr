@@ -265,10 +265,16 @@ export function createPlayerEngine(
 
   // ----- seeking and live edge -----
 
-  function seekTo(time) {
+  /**
+   * `fast` trades precision for speed (the OS scrubber's fastSeek): the element's fastSeek where
+   * it exists, otherwise an exact seek.
+   */
+  function seekTo(time, fast = false) {
     const total = duration();
     if (!Number.isFinite(total)) return;
-    video.currentTime = clamp(time, 0, total);
+    const target = clamp(time, 0, total);
+    if (fast && typeof video.fastSeek === "function") video.fastSeek(target);
+    else video.currentTime = target;
     emitTime();
   }
 
@@ -282,7 +288,7 @@ export function createPlayerEngine(
   }
 
   /** A seek the viewer asked for; while live it also decides whether to keep following. */
-  function userSeek(time) {
+  function userSeek(time, fast = false) {
     if (!Number.isFinite(time)) return;
     if (live) {
       const end = seekableEnd();
@@ -295,7 +301,7 @@ export function createPlayerEngine(
         setFollowing(Number.isFinite(sync) && time >= sync - LIVE_SLACK_SEC, true);
       }
     }
-    seekTo(time);
+    seekTo(time, fast);
     emitState();
   }
 
@@ -632,14 +638,15 @@ export function createPlayerEngine(
       emitState();
     },
 
-    seek(time) {
+    /** `fast`: see seekTo. A seek queued before metadata is always exact. */
+    seek(time, { fast = false } = {}) {
       if (disposed || !Number.isFinite(time)) return;
       if (!Number.isFinite(duration())) {
         // Metadata is not loaded yet; loadedmetadata seeks to the queued position.
         startAt = Math.max(0, time);
         return;
       }
-      userSeek(time);
+      userSeek(time, fast);
     },
 
     userSeek(time) {

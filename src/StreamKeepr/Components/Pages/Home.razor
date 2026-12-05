@@ -60,6 +60,7 @@ else
                 @if (Selected is { } playing)
                 {
                     <VideoPlayer Recording="playing"
+                                 StreamerDisplayName="@StreamerFor(playing)?.DisplayName"
                                  Autoplay="@(_autoplayRecordingId == RecordingId)"
                                  StatsOpen="@Preferences.StatsOpen"
                                  TheaterAvailable="@(!Compact)" />

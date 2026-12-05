@@ -484,3 +484,42 @@ describe("player-engine.js", () => {
     engine.dispose();
   });
 });
+
+describe("player-engine.js fast seek", () => {
+  async function loadedEngine(video, state) {
+    const { FakeHls } = createFakeHlsClass();
+    const engine = createPlayerEngine(video, { loadHls: async () => FakeHls });
+    await engine.load({ playlistUrl: "/media/rec-1/index.m3u8", live: false });
+    state.duration = 100;
+    state.readyState = 1;
+    video.dispatchEvent(new Event("loadedmetadata"));
+    return engine;
+  }
+
+  it("uses the element's fastSeek for a fast seek where it exists", async () => {
+    const { video, state } = createFakeVideo();
+    video.fastSeek = vi.fn((time) => { state.currentTime = time; });
+    const engine = await loadedEngine(video, state);
+    const seeksBefore = state.seeks.length;
+
+    engine.seek(150, { fast: true });
+
+    expect(video.fastSeek).toHaveBeenCalledWith(100);
+    expect(state.seeks.length).toBe(seeksBefore);
+    engine.dispose();
+  });
+
+  it("sets currentTime for a precise seek, or when fastSeek is missing", async () => {
+    const { video, state } = createFakeVideo();
+    const engine = await loadedEngine(video, state);
+
+    engine.seek(30, { fast: true });
+    expect(state.currentTime).toBe(30);
+
+    video.fastSeek = vi.fn();
+    engine.seek(40);
+    expect(state.currentTime).toBe(40);
+    expect(video.fastSeek).not.toHaveBeenCalled();
+    engine.dispose();
+  });
+});

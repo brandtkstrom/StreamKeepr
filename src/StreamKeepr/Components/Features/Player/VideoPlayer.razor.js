@@ -20,6 +20,7 @@ import { playerAction } from "/js/player-keys.js";
 import { formatTimecode } from "/js/timecode.js";
 import { iconMarkup, setIcon } from "/js/island-icons.js";
 import { isLiveState } from "/js/recording-state.js";
+import { createMediaSession } from "/js/media-session.js";
 import {
   EMPTY_TIMELINE,
   TIMELINE_REFRESH_MS,
@@ -86,6 +87,8 @@ export function createPlayer(
     fetch = globalThis.fetch,
     storage,
     timelineRefreshMs = TIMELINE_REFRESH_MS,
+    mediaSession: osSession = globalThis.navigator?.mediaSession,
+    MediaMetadata = globalThis.MediaMetadata,
   } = {},
 ) {
   const doc = root.ownerDocument;
@@ -160,6 +163,33 @@ export function createPlayer(
   });
 
   let state = engine.getState();
+
+  // Lock-screen and notification controls (#440). Seeks take the viewer's own engine path so
+  // the playhead, progress and chat follow exactly as for an in-player seek.
+  const mediaSession = createMediaSession(osSession, {
+    Metadata: MediaMetadata,
+    skipSeconds: SKIP_SECONDS,
+    actions: {
+      play: () => view && engine.play(),
+      pause: () => view && engine.pause(),
+      seekTo: (time, fast) => view && engine.seek(time, { fast }),
+      seekBy: (seconds) => view && engine.seekBy(seconds),
+    },
+  });
+
+  function syncMediaSession() {
+    mediaSession.setRecording(
+      {
+        id: view.recordingId,
+        title: view.title,
+        // VideoPlayer.razor already falls back to the login; this covers payloads without the field.
+        streamerName: view.streamerName || view.streamerLogin,
+        category: view.category,
+        thumbnailUrl: view.thumbnailUrl,
+      },
+      { live: isLiveState(view.state) },
+    );
+  }
 
   // ----- chrome rendering -----
 
@@ -406,6 +436,7 @@ export function createPlayer(
     if (view.thumbnailUrl) video.setAttribute("poster", view.thumbnailUrl);
     else video.removeAttribute("poster");
     renderTicks();
+    syncMediaSession();
   }
 
   function applyEngineState(next) {
@@ -421,6 +452,7 @@ export function createPlayer(
     renderPlayState();
     renderVolume();
     renderSpeed();
+    mediaSession.setPlayback(state);
     if (wasLive && !state.live && timelineTimer) {
       stopTimeline();
       void loadTimeline();
@@ -447,6 +479,8 @@ export function createPlayer(
     renderBuffered(metrics.bufferedEnd, metrics.duration);
     renderLive();
     if (metrics.dispatchPlayhead) dispatchPlayhead(Boolean(metrics.forcePlayhead));
+    // Forced on seek, rate, duration, play, pause and end; between those the OS extrapolates.
+    if (metrics.forcePlayhead) mediaSession.setPosition(state);
   }
 
   function resetChromeForStart() {
@@ -991,6 +1025,9 @@ export function createPlayer(
       stats.setView(view);
       renderView();
       renderPosition();
+      // A finish can settle the duration while the view still said live, which cleared the OS
+      // scrubber; now that the server agrees, report it. Same recording, so the state is ours.
+      mediaSession.setPosition(state);
       engine.setLive(nowLive);
       if (prevState === "reconnecting" && next.state === "recording") {
         void loadTimeline();
@@ -1037,6 +1074,7 @@ export function createPlayer(
       seekResizeObserver?.disconnect();
       clearTimeout(idleTimer);
       disposed = true;
+      mediaSession.dispose();
       engine.dispose();
       stats.dispose();
       listeners.abort();
