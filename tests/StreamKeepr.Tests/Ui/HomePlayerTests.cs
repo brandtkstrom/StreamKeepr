@@ -112,6 +112,23 @@ public sealed class HomePlayerTests
     }
 
     [Fact]
+    public async Task A_reload_opens_paused_at_the_saved_position()
+    {
+        // The circuit-expiry fallback (#441): reconnect.js reloads the stripped /r/{id} URL.
+        await using BunitContext context = CreateContext(out BunitJSModuleInterop module, out TestLibraryView view);
+        view.FindById["r1"] = view.FindById["r1"] with { ResumeSec = 754.5 };
+        context.Services.GetRequiredService<NavigationManager>().NavigateTo("/r/r1");
+
+        context.Render<Home>(p => p.Add(c => c.RecordingId, "r1"));
+
+        JSRuntimeInvocation init = Assert.Single(module.Invocations, call => call.Identifier == "init");
+        JsonElement payload = JsonSerializer.SerializeToElement(
+            init.Arguments[2], new JsonSerializerOptions(JsonSerializerDefaults.Web));
+        Assert.False(payload.GetProperty("autoplay").GetBoolean());
+        Assert.Equal(754.5, payload.GetProperty("resumeSec").GetDouble());
+    }
+
+    [Fact]
     public async Task A_later_recording_does_not_inherit_the_selection_intent()
     {
         await using BunitContext context = CreateContext(out BunitJSModuleInterop module);

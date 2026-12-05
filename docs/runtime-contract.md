@@ -49,6 +49,12 @@ Chat capture is isolated from the DVR path: a source or store failure is logged 
 
 Third-party emote catalogs are fetched on demand by `GET /api/recordings/{id}/emotes` behind an `IEmoteProvider` seam; global refreshes start before channel-ID resolution, and the five-minute cache and three-second provider bound are constants, not configuration. Catalog and image failures never affect chat capture, replay, or health (ADR 0011).
 
+A Blazor circuit whose connection drops (for example, a locked phone) is kept on the server so the page resumes without reloading. Past the retention period, `wwwroot/js/reconnect.js` reloads the page, which reopens `/r/{id}` paused at the saved position (`docs/research/background-playback-on-lock.md` §6.2–6.3).
+
+| `Circuit:` key | Default | Meaning |
+| --- | --- | --- |
+| `DisconnectedRetentionMinutes` | `60` | Copied into `CircuitOptions.DisconnectedCircuitRetentionPeriod` (framework default 3 min). Range 1–1440, validated at startup. Each retained circuit keeps its component state in server memory. |
+
 Only the coordinator loop mutates domain state. Readers use `DvrStatus` and `RecordingLibrary`; they never inspect a live coordinator.
 
 ## 2. Event queue and routing

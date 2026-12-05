@@ -417,6 +417,26 @@ describe("player-engine.js", () => {
     engine.dispose();
   });
 
+  it("opens a reload paused at the resume position without calling play", async () => {
+    // The circuit-expiry fallback (#441): a reloaded /r/{id} carries no autoplay intent.
+    const { video, state } = createFakeVideo();
+    const { FakeHls } = createFakeHlsClass();
+    const engine = createPlayerEngine(video, {
+      loadHls: async () => FakeHls,
+      hasMediaSource: () => true,
+    });
+
+    await engine.load({ playlistUrl: "/media/rec-1/index.m3u8", live: false, resumeSec: 60 });
+    state.duration = 100;
+    state.readyState = 1;
+    video.dispatchEvent(new Event("loadedmetadata"));
+
+    expect(state.currentTime).toBe(60);
+    expect(state.playCalls).toBe(0);
+
+    engine.dispose();
+  });
+
   it("handles resume clamping, autoplay, queued seek, replay, and media prefs", async () => {
     const { video, state } = createFakeVideo();
     const { FakeHls } = createFakeHlsClass();
