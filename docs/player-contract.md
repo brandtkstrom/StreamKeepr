@@ -257,7 +257,7 @@ Background and evidence: [`docs/research/background-playback-on-lock.md`](resear
 | --- | --- | --- |
 | iPhone / iPad: Safari and the home-screen app | WebKit pauses it. This is engine policy for any media with a video track, whatever the engine; the page cannot opt out. | WebKit resumes by itself. The lock-screen Now Playing play button also resumes. |
 | iPhone, Picture-in-Picture first, then lock | Likely keeps playing, because the app is already in the background (not yet verified on a device). | — |
-| Android Chrome and the installed app | Keeps playing if playback was started or last resumed by a tap or the system media controls. Otherwise Chrome pauses it. | Keeps playing. |
+| Android Chrome and the installed app | Chrome keeps it playing only if playback was started or last resumed by a tap or the system media controls, and otherwise pauses it. On a device (OnePlus 15, Android 17) it paused even after a tap on the play button (#442), so expect a pause. The lock-screen play button resumes it, and it then keeps playing while locked. | Chrome resumes by itself, from where it paused; a live recording stays behind the live edge. |
 
 - **Muted playback pauses when hidden** on both platforms, because both engines suspend silent media in the background. Unmute before locking to keep listening on Android.
 - **Tip for iPhone:** to keep listening, start Picture-in-Picture, then lock.

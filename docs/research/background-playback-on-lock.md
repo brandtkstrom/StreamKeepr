@@ -117,6 +117,8 @@ Defaults:
 
 **What this means for StreamKeepr.** Unmuted playback that started from a tap continues through an Android screen lock. If `play()` runs after the click's transient activation has expired, playback is "locked" and pauses when hidden. StreamKeepr calls `play()` after the playlist and metadata load (`playWhenReady`, `VideoPlayer.razor.js:805-806`, set from `autoplay` at `:1136`). The user can recover by pressing play in the media notification, which counts as an authorized system resume. The HTML spec leaves transient activation duration to the UA. **Test**: route-selection autoplay, then lock.
 
+**Device result (#442).** OnePlus 15, Android 17, Chrome and the installed app, unmuted over Bluetooth headphones. A finished recording that started by itself paused on lock, as expected. A live recording started by a tap on the control bar's play button *also* paused on lock, which the source reading above does not predict: the play button calls `video.play()` synchronously in the click handler (`player-engine.js` `togglePlay`). In both cases playback resumed by itself on unlock, from where it paused (live stayed behind the live edge, no stall), and the media notification's play button resumed it and kept it playing while locked. The automatic resume on unlock points to Chromium's own background pause rather than the app. Whether the tap's unlock is lost inside Chromium (for example reset by a later internal pause or source change) or the OEM's power management pauses it is **unverified**.
+
 **Installed Android PWA.** No Chromium source path distinguishes a WebAPK/standalone display from a tab for media backgrounding in the files above. **Unverified** (inferred).
 
 ### 3.3 Video vs audio elements, audio-only route
