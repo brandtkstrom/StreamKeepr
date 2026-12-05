@@ -249,6 +249,42 @@ The pane's tail fill, read-ahead window, polling, backfill, and emotes are descr
 - The overlay is `role="alert"`, focuses Retry, and offers Retry plus a link back to `/`. Retry reloads at the last known position (live and following: the live edge) and resets attempts. A Complete recording whose playlist stays 404 reads as unavailable; the Home deletion path may already be navigating away. A live capture that becomes Complete while still on the first-load wait reads as unavailable; a mid-stream reconnect does not. While buffered media remains, a fatal live playlist error never shows the overlay.
 - The unsupported-browser state uses the same overlay without Retry. Playback/permission failures from `video.play()` leave the centre play button visible; they are not errors.
 
+## 13a. Lock, background, and lock-screen controls (#439)
+
+Background and evidence: [`docs/research/background-playback-on-lock.md`](research/background-playback-on-lock.md). The table assumes an unmuted recording with audio and video, started by a tap, playing inline and not AirPlaying.
+
+| Platform | On lock | On unlock |
+| --- | --- | --- |
+| iPhone / iPad: Safari and the home-screen app | WebKit pauses it. This is engine policy for any media with a video track, whatever the engine; the page cannot opt out. | WebKit resumes by itself. The lock-screen Now Playing play button also resumes. |
+| iPhone, Picture-in-Picture first, then lock | Likely keeps playing, because the app is already in the background (not yet verified on a device). | — |
+| Android Chrome and the installed app | Keeps playing if playback was started or last resumed by a tap or the system media controls. Otherwise Chrome pauses it. | Keeps playing. |
+
+- **Muted playback pauses when hidden** on both platforms, because both engines suspend silent media in the background. Unmute before locking to keep listening on Android.
+- **Tip for iPhone:** to keep listening, start Picture-in-Picture, then lock.
+- The player is never torn down on `visibilitychange`, `pagehide`, or `freeze`; hiding only flushes progress (§8).
+
+### Media Session
+
+`wwwroot/js/media-session.js` mirrors the open recording into `navigator.mediaSession`, so the iOS Now Playing controls and the Android media notification show and control it (#440). It is feature-detected: without `navigator.mediaSession` or `MediaMetadata`, every call is a no-op.
+
+- **Metadata:** title is the recording title; artist is the streamer display name (the login when there is none); album is the category, omitted when there is none; artwork is the thumbnail, or the web app manifest icons (`icon-192.png`, `icon-512.png`) when there is none or its URL is rejected. Unchanged metadata is not reassigned, so the artwork is not refetched on every update.
+- **Actions:**
+
+  | Action | Finished recording | Live recording |
+  | --- | --- | --- |
+  | `play`, `pause` | yes | yes |
+  | `seekbackward`, `seekforward` | yes: the OS `seekOffset`, else 10 s | no (handler `null`) |
+  | `seekto` | yes, passing `fastSeek` through to `video.fastSeek` where it exists | no (handler `null`) |
+
+  The lock-screen jump is 10 s; the in-player step (`SEEK_STEP_SECONDS`, §7) stays 5 s. Actions use the same engine seek path as viewer seeks, so the playhead, progress, and chat stay consistent.
+- **`playbackState`:** `playing` while playing; `paused` when paused or ended.
+- **Position state:** finished recordings report duration, position, and rate. It is refreshed on seek, rate change, duration change, play, pause, end, and server updates; the OS extrapolates in between. It is cleared while live, while the duration is unknown or not finite, and on a recording switch. A rejected `setPositionState` is ignored; Media Session never stops playback.
+- **Dispose:** clears metadata, every action handler, and position, and sets `playbackState` to `none`. A recording switch clears the previous recording's state first.
+
+### Connection retention and the reload fallback
+
+A locked phone usually drops the Blazor Server connection. The server keeps the disconnected circuit for `Circuit:DisconnectedRetentionMinutes` (default 60 min; `docs/runtime-contract.md`), so an unlock within that window reconnects or resumes without a reload (#441). Past it, `wwwroot/js/reconnect.js` reloads the page. The reload opens `/r/{id}` **paused at the saved position** (§8) and **does not auto-play**: the one-shot `?autoplay=1` selection intent is removed from the URL when it is used (§4), so the reloaded URL no longer carries it.
+
 ## 14. Accessibility and known limitations
 
 - Every control has an accessible name; focus uses the 2 px ring: `player-accent` inside the player, `primary` in stats and chat; the player container is keyboard focusable; the seek and volume sliders expose values and value text; menus, the stats switch, and the panel use the ARIA patterns above. The chapter readout and timecode are not live regions.
@@ -257,7 +293,7 @@ The pane's tail fill, read-ahead window, polling, backfill, and emotes are descr
   - One source level; there is no quality control or quality preference (E-20).
   - No captions: the recorder does not capture a subtitle track and the player has no caption control. The axe media-caption best-practice rule is not a v3 gate.
   - The live edge is about one target duration behind the true playlist end.
-  - Native HLS (iOS Safari) may use native fullscreen/controls and exposes limited stats.
+  - iPhone on iOS 17.1+ plays through hls.js on ManagedMediaSource, like every other supported browser. The native HLS fallback (§3), with native fullscreen/controls and limited stats, applies only to older iOS without MediaSource or ManagedMediaSource.
   - Resume/progress and playback preferences are shared per recording/browser, not per user or tab.
   - Fullscreen, PiP, and native-HLS transitions are unit-tested only. There is no manual iPhone Safari pass: it was dropped on 2026-11-12 because no iOS device is available (#108).
 
@@ -279,6 +315,7 @@ Vitest:
 
 - Timecode, chapter lookup/ticks, the current-chapter readout and two-line hover tooltip, seek math, prefs parse/clamp, ring buffer, retry policy, copy JSON, and title/URL text handling.
 - Module with a fake hls loader and fake media: init/load/update/dispose, source swap and live/VOD transitions, live edge/follow, selection autoplay at a resume position, the live edge and 0, repeat selection without a reload, a rejected `play()` leaving the paused UI, keyboard scope, idle, progress cadence/pagehide/dispose, retries and overlay, native fallback, stats sampler/sparkline/copy, stats/theater sync.
+- Media Session with a fake `navigator.mediaSession` (`media-session.test.js`, `player.test.js`): metadata and artwork fallback, the action set for finished and live recordings, the 10 s jump and `fastSeek`, `playbackState`, position refresh and clearing, switch and dispose; a reload of `/r/{id}` opens paused at the saved position (`HomePlayerTests`, `player-engine.test.js`).
 - Waiting and reconnect policy (#247): first-load manifest, parse, timeout and empty-playlist waits; a buffered mid-stream playlist failure shows Reconnecting without a spinner and keeps playing; an empty-buffer failure spins with Reconnecting; `LEVEL_LOADED`/`FRAG_LOADED` recovery restores the capture chip; `waiting` with and without a buffer; a seek into an unbuffered region; the 0.5 s boundary; `bufferStalledError`; and Complete-without-a-segment versus mid-stream reconnect.
 - Menu and slider ARIA/keyboard behaviour; reduced motion paths; playhead throttle/immediate events; global keys ignored inside `[data-sk-chat]`.
 - Viewer chart (#211): summary figures, count at the playhead, tooltip/compact/label text, geometry, gridlines and x labels, pointer mapping; the module's fetch on open, once per finished recording, 60 s and reopen refresh while live, abort on close/dispose, stale and mismatched responses, 404 and empty state, playhead, hover, click/drag seek, live edge, and the snapshot's `viewers`.
@@ -323,4 +360,6 @@ Freedom: exact markup beyond the `sk-` classes, JS helper style and internal fun
 - `docs/library-contract.md` for the F8-T3 boundary and library live updates.
 - `docs/session-store-contract.md` for the stitched EVENT playlist and chapters.
 - `docs/hosting-contract.md` for `/media`, caching, and public access.
+- `docs/research/background-playback-on-lock.md` for lock and background behaviour per platform, Media Session, and circuit retention (§13a).
+- `docs/runtime-contract.md` for `Circuit:DisconnectedRetentionMinutes`.
 - `docs/reviews/implementation-plan-amendments.md` (E-20, E-21).
