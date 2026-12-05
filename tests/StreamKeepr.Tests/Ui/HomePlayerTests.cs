@@ -114,7 +114,8 @@ public sealed class HomePlayerTests
     [Fact]
     public async Task A_reload_opens_paused_at_the_saved_position()
     {
-        // The circuit-expiry fallback (#441): reconnect.js reloads the stripped /r/{id} URL.
+        // The circuit-expiry fallback (#441): reconnect.js reloads the current URL, which no longer
+        // carries ?autoplay=1 (A_selection_intent_reaches_the_player_once_and_is_stripped_from_the_url).
         await using BunitContext context = CreateContext(out BunitJSModuleInterop module, out TestLibraryView view);
         view.FindById["r1"] = view.FindById["r1"] with { ResumeSec = 754.5 };
         context.Services.GetRequiredService<NavigationManager>().NavigateTo("/r/r1");

@@ -1,7 +1,6 @@
 using System.Diagnostics.Metrics;
 using MudBlazor.Services;
 using Microsoft.AspNetCore.Components.Authorization;
-using Microsoft.AspNetCore.Components.Server;
 using Microsoft.AspNetCore.Diagnostics.HealthChecks;
 using Microsoft.AspNetCore.Hosting.StaticWebAssets;
 using Microsoft.AspNetCore.Http.Features;
@@ -181,14 +180,7 @@ try
            .ValidateDataAnnotations()
            .ValidateOnStart();
 
-    builder.Services.AddOptions<CircuitRetentionOptions>()
-           .BindConfiguration(CircuitRetentionOptions.SectionName)
-           .ValidateDataAnnotations()
-           .ValidateOnStart();
-    builder.Services.AddOptions<CircuitOptions>()
-           .Configure<IOptions<CircuitRetentionOptions>>((circuit, retention) =>
-               circuit.DisconnectedCircuitRetentionPeriod =
-                   TimeSpan.FromMinutes(retention.Value.DisconnectedRetentionMinutes));
+    builder.Services.AddStreamKeeprCircuitRetention();
 
     builder.Services.AddOptions<AuthOptions>()
            .BindConfiguration(AuthOptions.SectionName)

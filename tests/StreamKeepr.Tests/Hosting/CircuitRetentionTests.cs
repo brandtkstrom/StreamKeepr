@@ -1,3 +1,4 @@
+using System.Globalization;
 using Microsoft.AspNetCore.Components.Server;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
@@ -23,14 +24,14 @@ public sealed class CircuitRetentionTests
     }
 
     [Theory]
-    [InlineData("1", 1)]
-    [InlineData("15", 15)]
-    [InlineData("1440", 1440)]
-    public void The_configured_minutes_become_the_circuit_retention_period(string configured, int minutes)
+    [InlineData(1)]
+    [InlineData(15)]
+    [InlineData(1440)]
+    public void The_configured_minutes_become_the_circuit_retention_period(int minutes)
     {
         using var factory = new StreamKeeprAppFactory(new Dictionary<string, string?>
         {
-            ["Circuit:DisconnectedRetentionMinutes"] = configured,
+            ["Circuit:DisconnectedRetentionMinutes"] = minutes.ToString(CultureInfo.InvariantCulture),
         });
 
         Assert.Equal(TimeSpan.FromMinutes(minutes), factory.Services.GetRequiredService<IOptions<CircuitOptions>>()

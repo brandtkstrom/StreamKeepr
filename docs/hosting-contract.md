@@ -250,6 +250,7 @@ Host and media:
 - GET/HEAD and Range; finalized index has exactly one ENDLIST; live index serves the cached snapshot with no session I/O and no session lock; finalize switches to the index immediately; a deleted session is 404 immediately; cold cache is 503 + `Retry-After: 1` + `no-store`; a snapshot at the staleness threshold is 200 with `X-StreamKeepr-Stale: true` and a fresh one omits it; HEAD matches GET's content length for fresh and LKG bodies; a client abort is 499/empty and never a 500 or an `Error` request event; 320 concurrent warm requests return 200/503 only.
 - `RequestLogPolicy`: `/media` 499 is `Debug`; other 4xx are `Warning`; 5xx and unhandled exceptions are `Error`. `LiveIndex` logs one `Warning` per failure window and `Debug` after that, resetting on success.
 - Export download requires sign-in; progress is public; delete/settings require sign-in.
+- `Circuit:DisconnectedRetentionMinutes` (`docs/runtime-contract.md`) defaults to 60, sets `CircuitOptions.DisconnectedCircuitRetentionPeriod`, and fails startup outside 1–1440 (`CircuitRetentionTests`, `OptionsStartupTests`).
 
 Health:
 

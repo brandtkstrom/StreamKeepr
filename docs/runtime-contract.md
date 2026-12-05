@@ -53,7 +53,7 @@ A Blazor circuit whose connection drops (for example, a locked phone) is kept on
 
 | `Circuit:` key | Default | Meaning |
 | --- | --- | --- |
-| `DisconnectedRetentionMinutes` | `60` | Copied into `CircuitOptions.DisconnectedCircuitRetentionPeriod` (framework default 3 min). Range 1–1440, validated at startup. Each retained circuit keeps its component state in server memory. |
+| `DisconnectedRetentionMinutes` | `60` | Copied into `CircuitOptions.DisconnectedCircuitRetentionPeriod` (framework default 3 min). Range 1–1440 (one day), validated at startup. Each retained circuit keeps its component state in server memory; `DisconnectedCircuitMaxRetained` stays at the framework default (100), which bounds that for this single-owner app. |
 
 Only the coordinator loop mutates domain state. Readers use `DvrStatus` and `RecordingLibrary`; they never inspect a live coordinator.
 
