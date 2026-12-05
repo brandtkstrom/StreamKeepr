@@ -908,7 +908,7 @@ public sealed class PlayerJourneyTests(MockAppFixture app)
         await page.WaitForFunctionAsync(
             """
             () => {
-              const head = document.querySelector('[data-watch-chat] .sk-chat-head');
+              const head = document.querySelector('[data-watch-chat] [data-sk-chat] > header');
               return head !== null && getComputedStyle(head).opacity === '0' && getComputedStyle(head).pointerEvents === 'none';
             }
             """);
@@ -917,7 +917,7 @@ public sealed class PlayerJourneyTests(MockAppFixture app)
             await watchChat.Locator("[data-sk='chat-log']").EvaluateAsync<string>("el => getComputedStyle(el).opacity"));
         await page.Mouse.MoveAsync(chatBox.X + chatBox.Width / 2, chatBox.Y + 32);
         await page.WaitForFunctionAsync(
-            "() => getComputedStyle(document.querySelector('[data-watch-chat] .sk-chat-head')).opacity === '1'");
+            "() => getComputedStyle(document.querySelector('[data-watch-chat] [data-sk-chat] > header')).opacity === '1'");
         await watchChat.Locator("[data-chat-prefs-trigger]").ClickAsync();
         ILocator prefsPanel = watchChat.Locator("[data-chat-prefs-panel]");
         await Assertions.Expect(prefsPanel).ToBeVisibleAsync();
