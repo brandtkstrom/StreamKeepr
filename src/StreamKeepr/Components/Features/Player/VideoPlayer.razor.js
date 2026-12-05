@@ -487,16 +487,25 @@ export function createPlayer(
   }
 
   const fullscreenElement = () => doc.fullscreenElement ?? doc.webkitFullscreenElement ?? null;
+  const DESKTOP_MIN_WIDTH = 960;
+
+  function fullscreenAtDesktopWidth() {
+    const win = doc.defaultView ?? window;
+    return Math.max(win.innerWidth ?? 0, win.screen?.width ?? 0) >= DESKTOP_MIN_WIDTH;
+  }
 
   /**
-   * What container fullscreen covers (ADR-0020): the watch row when it holds a chat pane, so an
-   * open chat stays beside the video; otherwise the player. Home.razor renders the row's chat
-   * slot only Md and up, so phones and recordings without chat keep the player alone. A closed
-   * pane still counts: C and the Chat button can open it inside fullscreen.
+   * What container fullscreen covers (ADR-0020): at Md and up, the watch row when the recording
+   * has chat, so an open chat stays beside the video even if fullscreen started from a narrower
+   * desktop window; otherwise the player. Phones and recordings without chat keep the player
+   * alone, including before MudBreakpointProvider removes the desktop chat slot.
    */
   function fullscreenRoot() {
     const row = root.closest("[data-watch-top]");
-    return row?.querySelector("[data-watch-chat] [data-sk-chat]") ? row : root;
+    const hasChat = Boolean(
+      row?.hasAttribute("data-watch-has-chat") || row?.querySelector("[data-watch-chat] [data-sk-chat]"),
+    );
+    return row && hasChat && fullscreenAtDesktopWidth() ? row : root;
   }
 
   /** Whether one of the player's containers (the player or its watch row) is fullscreen. */
@@ -624,8 +633,9 @@ export function createPlayer(
   function renderChat({ available, open }) {
     chatState = { available, open };
     if (!el.chat) return;
-    const videoFullscreen = fullscreenElement() !== null && fullscreenElement() === video;
-    el.chat.hidden = !available || videoFullscreen;
+    const current = fullscreenElement();
+    const hiddenByFullscreen = current !== null && !current.querySelector("[data-watch-chat] [data-sk-chat]");
+    el.chat.hidden = !available || hiddenByFullscreen;
     el.chat.setAttribute("aria-pressed", available && open ? "true" : "false");
   }
 

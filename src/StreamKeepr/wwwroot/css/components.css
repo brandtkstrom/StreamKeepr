@@ -1050,17 +1050,25 @@ mark.sk-mark { background: var(--highlight); color: var(--highlight-contrast-tex
   }
   .sk-watch-top:fullscreen .sk-chat-footer { border-top: 0; }
   .sk-watch-top:fullscreen .sk-chat-row[data-highlight] { background: transparent; }
-  /* The header lies over the top of the log, so showing or hiding it never moves a message. */
+  .sk-watch-top:fullscreen .sk-chat-mention-channel {
+    padding: 0; background: transparent; color: var(--sk-chat-mention-accent, var(--primary));
+  }
+  /* The header lies over the top of the log, so showing or hiding it never moves a message.
+     Positioning the 64px header makes it the containing block for the preferences panel inside
+     it, so the panel sizes against 100dvh at top: 64px instead of 100% of the header. */
   .sk-watch-top:fullscreen .sk-chat-head {
     position: absolute; z-index: 1; top: 0; left: 0; right: 0;
     border-bottom: 0; background: var(--player-scrim); transition: opacity 200ms;
+  }
+  .sk-watch-top:fullscreen .sk-chat-prefs-panel {
+    top: 64px; max-height: calc(100dvh - 64px - 96px);
   }
   /* It is player chrome: it fades with the player's overlays (idle only while playing), and
      stays while the pointer is over the column, focus is inside it, or the preferences panel
      is open. The log never fades, and the cursor hides over the video only. */
   .sk-watch-top:fullscreen:has(.sk-player.idle)
     .sk-watch-chat:not(:hover, :focus-within, :has([data-chat-prefs-panel]:not([hidden]))) .sk-chat-head {
-    opacity: 0;
+    opacity: 0; pointer-events: none;
   }
 }
 @media (prefers-reduced-motion: reduce) {

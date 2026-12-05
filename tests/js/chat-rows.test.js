@@ -669,5 +669,21 @@ describe("mentions and message highlights", () => {
     expect(plain.querySelector(".sk-chat-name").style.color).not.toBe("");
     expect(hl.querySelector(".sk-chat-name").style.color).toBe("");
   });
+
+  it("checks highlighted chatter colours directly against black when fullscreen drops the row tint", () => {
+    // #808080 is ~5.3:1 on #000000, but ~3.3:1 on highlightGround([0, 0, 0]) = rgb(41, 41, 41).
+    show(
+      { messages: [msg("hl", 1, { color: "#808080", highlighted: true, text: "highlighted" })] },
+      context({ surface: { version: 0, read: () => ({ ground: [0, 0, 0], highlightsTinted: true }) } }),
+    );
+    expect(rowEls()[0].querySelector(".sk-chat-name").style.color).toBe("");
+
+    const plan = show(
+      { messages: [msg("hl", 1, { color: "#808080", highlighted: true, text: "highlighted" })] },
+      context({ surface: { version: 1, read: () => ({ ground: [0, 0, 0], highlightsTinted: false }) } }),
+    );
+    expect(plan?.rebuild).toBe(true);
+    expect(rowEls()[0].querySelector(".sk-chat-name").style.color).toBe("rgb(128, 128, 128)");
+  });
 });
 

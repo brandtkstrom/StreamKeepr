@@ -55,7 +55,7 @@ else
 @if (RecordingId is not null)
 {
     <div class="sk-watch" data-watch>
-        <div class="sk-watch-top" data-watch-top>
+        <div class="sk-watch-top" data-watch-top data-watch-has-chat="@(ShowChat ? "" : null)">
             <div class="sk-watch-player" data-slot="player" data-selected-recording="@Selected?.Id">
                 @if (Selected is { } playing)
                 {

@@ -1,8 +1,15 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   dispose,
   init,
 } from "../../src/StreamKeepr/Components/Features/Chat/ChatPreferencesPopover.razor.js";
+
+const componentsCss = readFileSync(
+  resolve(import.meta.dirname, "../../src/StreamKeepr/wwwroot/css/components.css"),
+  "utf8",
+);
 
 const MARKUP = `
   <div id="host">
@@ -149,5 +156,19 @@ describe("chat preferences popover", () => {
     trigger.click();
 
     expect(panel.hidden).toBe(true);
+  });
+
+  it("keeps the fullscreen preferences panel sized to the viewport, untints channel mentions, and disables idle header hits", () => {
+    // .sk-chat-head becomes position: absolute (64px, borderless) in fullscreen, so .sk-chat-prefs-panel
+    // must size against 100dvh at top: 64px rather than resolving 100% against the 64px header.
+    expect(componentsCss).toMatch(
+      /\.sk-watch-top:fullscreen\s+\.sk-chat-prefs-panel\s*\{[^}]*top:\s*64px;[^}]*max-height:\s*calc\(100dvh\s*-\s*64px\s*-\s*96px\)/,
+    );
+    expect(componentsCss).toMatch(
+      /\.sk-watch-top:fullscreen\s+\.sk-chat-mention-channel\s*\{[^}]*background:\s*transparent/,
+    );
+    expect(componentsCss).toMatch(
+      /\.sk-watch-top:fullscreen:has\(\.sk-player\.idle\)\s+\.sk-watch-chat:not\(:hover,\s*:focus-within,\s*:has\(\[data-chat-prefs-panel\]:not\(\[hidden\]\)\)\)\s+\.sk-chat-head\s*\{[^}]*opacity:\s*0;[^}]*pointer-events:\s*none/,
+    );
   });
 });
