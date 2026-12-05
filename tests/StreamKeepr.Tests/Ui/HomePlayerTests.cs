@@ -245,6 +245,20 @@ public sealed class HomePlayerTests
         Assert.Empty(host.FindAll("[data-slot='details']"));
     }
 
+    [Fact]
+    public async Task Watch_top_marks_chat_availability_even_below_md_and_omits_it_without_chat()
+    {
+        await using BunitContext context = CreateContext(out _, out TestLibraryView view);
+        view.FindById["r1"] = VideoPlayerTests.Recording("r1", "First") with { HasChat = true };
+
+        IRenderedComponent<Home> withChat = RenderShell(context, compact: true);
+        Assert.True(withChat.Find("[data-watch-top]").HasAttribute("data-watch-has-chat"));
+
+        view.FindById["r1"] = VideoPlayerTests.Recording("r1", "First") with { HasChat = false };
+        IRenderedComponent<Home> withoutChat = RenderShell(context, compact: true);
+        Assert.False(withoutChat.Find("[data-watch-top]").HasAttribute("data-watch-has-chat"));
+    }
+
     private static IRenderedComponent<Home> RenderShell(BunitContext context, bool compact) =>
         context.Render<Home>(parameters => parameters
             .Add(component => component.RecordingId, "r1")

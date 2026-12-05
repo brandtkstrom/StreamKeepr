@@ -1021,6 +1021,60 @@ mark.sk-mark { background: var(--highlight); color: var(--highlight-contrast-tex
   .sk-chat, .sk-chat[data-open="true"] { width: 100%; max-height: 50vh; min-height: 0; contain: none; }
 }
 
+/* ---------- fullscreen watch row (ADR-0020; design system: VideoPlayer, ChatPane) ----------
+   When the watch row holds a chat pane, VideoPlayer.razor.js puts the row in fullscreen instead
+   of the player. The row is one black canvas: the player fills it and letterboxes the video.
+   These rules come after the watch layout and theater mode so they win the player's height cap. */
+.sk-watch-top:fullscreen {
+  display: flex; align-items: stretch; gap: 0; margin: 0; width: 100%; height: 100%;
+  background: var(--player-background);
+}
+.sk-watch-top:fullscreen .sk-watch-player { flex: 1 1 auto; min-width: 0; height: 100%; }
+.sk-watch-top:fullscreen .sk-watch-player > .sk-player {
+  width: 100%; height: 100%; max-height: none; aspect-ratio: auto; border-radius: 0;
+}
+
+@media (min-width: 960px) {
+  /* An open chat is a column beside the video, never over it: in flow, the row's full height.
+     Closed, .sk-watch-chat's own rule still removes it and the player takes the whole row. */
+  .sk-watch-top:fullscreen .sk-watch-chat {
+    position: relative; top: auto; right: auto; bottom: auto; flex: none; height: 100%;
+  }
+  /* The fullscreen chat look: pure black with no divider, so the column reads as part of the
+     letterbox, and nothing bright stays static on an OLED display. Remapping the drawer ground
+     inside the pane keeps the preferences panel on the same black. Names are contrast-checked
+     against this ground (ChatPane.razor.js redraws them on fullscreenchange). */
+  .sk-watch-top:fullscreen .sk-chat[data-open] {
+    --drawer-background: var(--player-background);
+    background: var(--player-background); border: 0;
+  }
+  .sk-watch-top:fullscreen .sk-chat-footer { border-top: 0; }
+  .sk-watch-top:fullscreen .sk-chat-row[data-highlight] { background: transparent; }
+  .sk-watch-top:fullscreen .sk-chat-mention-channel {
+    padding: 0; background: transparent; color: var(--sk-chat-mention-accent, var(--primary));
+  }
+  /* The header lies over the top of the log, so showing or hiding it never moves a message.
+     Positioning the 64px header makes it the containing block for the preferences panel inside
+     it, so the panel sizes against 100dvh at top: 64px instead of 100% of the header. */
+  .sk-watch-top:fullscreen .sk-chat-head {
+    position: absolute; z-index: 1; top: 0; left: 0; right: 0;
+    border-bottom: 0; background: var(--player-scrim); transition: opacity 200ms;
+  }
+  .sk-watch-top:fullscreen .sk-chat-prefs-panel {
+    top: 64px; max-height: calc(100dvh - 64px - 96px);
+  }
+  /* It is player chrome: it fades with the player's overlays (idle only while playing), and
+     stays while the pointer is over the column, focus is inside it, or the preferences panel
+     is open. The log never fades, and the cursor hides over the video only. */
+  .sk-watch-top:fullscreen:has(.sk-player.idle)
+    .sk-watch-chat:not(:hover, :focus-within, :has([data-chat-prefs-panel]:not([hidden]))) .sk-chat-head {
+    opacity: 0; pointer-events: none;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .sk-watch-top:fullscreen .sk-chat-head { transition: none; }
+}
+
 /* ---------- Statistics (design system: StatsPanel; JS island, #180) ----------
    StatsPanel.razor.js owns this DOM. Md and up it is a card laid over the top-left of the video,
    inside the player's frame; on phones it is the Stats tab. Series colours: video primary,

@@ -517,6 +517,78 @@ describe("chat replay pane", () => {
     pane.dispose();
   });
 
+  it("redraws names against the new ground when fullscreen starts or ends (ADR-0020)", async () => {
+    document.body.innerHTML = MARKUP;
+    const root = document.querySelector("[data-sk-chat]");
+    root.style.backgroundColor = "rgb(245, 245, 245)"; // a light ground the name cannot reach
+    const fetch = windowFetch([{ ...message, id: "pale", mt: 2, color: "#EEEEEE" }]);
+    const pane = createChatPane(root, { fetch });
+
+    await pane.load({ ...VIEW });
+    playhead(10);
+    await flush();
+
+    const name = () => document.querySelector("[data-message-id='pale'] [data-chat-name]");
+    expect(name().style.color).toBe("");
+
+    // Fullscreen puts the pane on black (player-background), where #EEEEEE reads.
+    root.style.backgroundColor = "rgb(0, 0, 0)";
+    document.dispatchEvent(new Event("fullscreenchange"));
+    expect(name().style.color).toBe("rgb(238, 238, 238)");
+
+    root.style.backgroundColor = "rgb(245, 245, 245)";
+    document.dispatchEvent(new Event("fullscreenchange"));
+    expect(name().style.color).toBe("");
+    pane.dispose();
+  });
+
+  it("keeps chatter colours on untinted highlighted rows in watch-row fullscreen and ignores C when fullscreen excludes the pane", async () => {
+    document.body.innerHTML = `<div data-watch-top><div data-watch-chat>${MARKUP}</div></div><video id="vid"></video>`;
+    const watchTop = document.querySelector("[data-watch-top]");
+    const video = document.querySelector("#vid");
+    const root = document.querySelector("[data-sk-chat]");
+    root.style.backgroundColor = "rgb(39, 39, 47)";
+    // #808080 fails on tinted drawer highlights, but passes 4.5:1 on untinted #000000 in fullscreen.
+    const fetch = windowFetch([
+      { ...message, id: "hl", mt: 2, color: "#808080", highlighted: true },
+    ]);
+    const pane = createChatPane(root, { fetch });
+    let currentFs = null;
+    Object.defineProperty(document, "fullscreenElement", {
+      configurable: true,
+      get: () => currentFs,
+    });
+
+    try {
+      await pane.load({ ...VIEW });
+      playhead(10);
+      await flush();
+
+      const name = () => document.querySelector("[data-message-id='hl'] [data-chat-name]");
+      expect(name().style.color).toBe("");
+
+      currentFs = watchTop;
+      root.style.backgroundColor = "rgb(0, 0, 0)";
+      document.dispatchEvent(new Event("fullscreenchange"));
+      expect(name().style.color).toBe("rgb(128, 128, 128)");
+
+      // Inside watch-row fullscreen, C still toggles the pane.
+      document.dispatchEvent(new KeyboardEvent("keydown", { key: "c", bubbles: true, cancelable: true }));
+      expect(root.dataset.open).toBe("false");
+      document.dispatchEvent(new KeyboardEvent("keydown", { key: "c", bubbles: true, cancelable: true }));
+      expect(root.dataset.open).toBe("true");
+
+      // When fullscreen covers only the video (or player alone), C leaves the hidden pane alone.
+      currentFs = video;
+      document.dispatchEvent(new Event("fullscreenchange"));
+      document.dispatchEvent(new KeyboardEvent("keydown", { key: "c", bubbles: true, cancelable: true }));
+      expect(root.dataset.open).toBe("true");
+    } finally {
+      delete document.fullscreenElement;
+      pane.dispose();
+    }
+  });
+
   describe("chat sync", () => {
     /** A loaded pane with the playhead at 10 s and its first tail fetched. */
     async function syncPane(view = VIEW) {

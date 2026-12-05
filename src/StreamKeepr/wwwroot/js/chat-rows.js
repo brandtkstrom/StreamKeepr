@@ -315,9 +315,9 @@ function renderGap(gap) {
 
 /**
  * Draws a message row, creating it or redrawing `row` in place when its content changed.
- * `ground` is the pane's resolved background as [r, g, b], or null.
+ * `surface` holds the pane's resolved `ground` ([r, g, b] or null) and `highlightsTinted`.
  */
-function renderMessage(message, row, ctx, ground) {
+function renderMessage(message, row, ctx, surface) {
   row.className = "sk-chat-row";
   row.dataset.messageId = message.id || "";
   row.dataset.mt = String(message.mt);
@@ -389,7 +389,10 @@ function renderMessage(message, row, ctx, ground) {
     nameColor = `var(--channel-${channelColor})`;
     name.style.color = nameColor;
   } else {
-    nameColor = readableNameColor(message.color, primaryHighlight ? highlightGround(ground) : ground);
+    const rowGround = primaryHighlight && surface.highlightsTinted
+      ? highlightGround(surface.ground)
+      : surface.ground;
+    nameColor = readableNameColor(message.color, rowGround);
     if (nameColor) name.style.color = nameColor;
   }
   row.append(name);
@@ -578,9 +581,25 @@ export function failImage(image, { failedEmotes, failedBadges }) {
  * Tracks which rows the log was last told to show, by identity and rendered content.
  * One instance per pane.
  */
+function resolveSurface(context) {
+  if (context.surface) {
+    const resolved = typeof context.surface.read === "function"
+      ? context.surface.read()
+      : context.surface;
+    return {
+      ground: resolved?.ground ?? null,
+      highlightsTinted: resolved?.highlightsTinted !== false,
+    };
+  }
+  return {
+    ground: typeof context.ground === "function" ? context.ground() : null,
+    highlightsTinted: context.highlightsTinted !== false,
+  };
+}
+
 export function createChatRows() {
   let lastKey = "";
-  // What every row's markup depends on (state, emote catalog, background); a change redraws.
+  // What every row's markup depends on (state, catalogs, surface); a change redraws.
   let shellKey = "";
   // The content each row was drawn from, by row key; null for a gap. A tail can update a
   // surviving message under the same id (a redacted reply becomes null), so the content, not the
@@ -606,24 +625,27 @@ export function createChatRows() {
      *   new node) or "update" (`draw(node)` redraws that node in place).
      * `context` is the pane's current state: `state`, `hasChat`, `channelLogin`, `channelColor`,
      * `emoteCatalog`, `failedEmotes`, `emoteVersion`, `badgeCatalog`, `failedBadges`,
-     * `badgeVersion`, and `ground()`, the background as [r, g, b] or null, read only when the log
-     * changes.
+     * `badgeVersion`, and `surface` (`{ version, read() -> { ground, highlightsTinted } }`, read
+     * only when `key` advances; tests may still pass `ground()`).
      */
     plan({ messages, gaps }, context) {
       // The payload, not just the id: a surviving message can lose its quoted reply under the
       // same id, and that change must reach the log. Each payload is serialized once and its
       // string keys both the change check and the row the item draws.
       const contents = messages.map((message) => JSON.stringify(message));
+      const surfaceVersion = context.surface?.version ?? 0;
       const key = JSON.stringify(contents) + "|" +
         gaps.map((gap) => `${gap.from}:${gap.to}`).join("|") + "|" +
         (context.state ?? "") + "|" + (context.hasChat === false ? "empty" : "") +
-        `|emotes:${context.emoteVersion}|badges:${context.badgeVersion}`;
+        `|emotes:${context.emoteVersion}|badges:${context.badgeVersion}|surface:${surfaceVersion}`;
       if (key === lastKey) return null;
       lastKey = key;
 
-      const ground = context.ground();
-      const shell = [context.state, context.hasChat, context.channelLogin, context.channelColor,
-        context.emoteVersion, context.badgeVersion, ground].join("|");
+      const surface = resolveSurface(context);
+      const shell = [
+        context.state, context.hasChat, context.channelLogin, context.channelColor,
+        context.emoteVersion, context.badgeVersion, surface.ground, surface.highlightsTinted,
+      ].join("|");
       const rebuild = fresh || shell !== shellKey || drawn.size === 0;
       fresh = false;
       shellKey = shell;
@@ -646,7 +668,7 @@ export function createChatRows() {
         entries.push({
           key: `m:${messageKey(message)}`,
           content: contents[index],
-          draw: (row = document.createElement("div")) => renderMessage(message, row, context, ground),
+          draw: (row = document.createElement("div")) => renderMessage(message, row, context, surface),
         });
       }
       while (gapQueue.length > 0) pushGap(gapQueue.shift());

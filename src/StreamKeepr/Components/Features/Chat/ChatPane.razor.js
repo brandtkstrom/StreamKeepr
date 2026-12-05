@@ -168,6 +168,16 @@ export function createChatPane(root, {
   let badgeController = null;
   // A badge catalog that arrives after the log is visible must rebuild it exactly once.
   let badgeVersion = 0;
+  let surfaceVersion = 0; // bumped when fullscreen may have changed the pane's surface
+
+  function readSurface() {
+    const currentFs = ownerDoc.fullscreenElement ?? ownerDoc.webkitFullscreenElement ?? null;
+    const row = root?.closest?.("[data-watch-top]") ?? null;
+    return {
+      ground: opaqueGround(root),
+      highlightsTinted: !(row !== null && currentFs === row),
+    };
+  }
 
   // The transport owns which chat window is loaded and how it is fetched; the pane draws what it
   // publishes and is the only DOM owner. Catalogs, typography and preferences stay here.
@@ -516,7 +526,7 @@ export function createChatPane(root, {
       badgeCatalog,
       failedBadges,
       badgeVersion,
-      ground: () => opaqueGround(root),
+      surface: { version: surfaceVersion, read: readSurface },
     };
   }
 
@@ -641,8 +651,10 @@ export function createChatPane(root, {
     closeFromUi();
   });
   on(document, "keydown", (event) => {
-    // Holding C must not flap the pane.
+    // Holding C must not flap the pane, and fullscreen covering another element hides the pane.
     if (fixedOpen || event.repeat || event.key.toLowerCase() !== "c") return;
+    const currentFs = ownerDoc.fullscreenElement ?? ownerDoc.webkitFullscreenElement ?? null;
+    if (currentFs !== null && !currentFs.contains(root)) return;
     if (shortcutBlocked(event, document)) return;
     event.preventDefault();
     toggleAndPersist();
@@ -650,6 +662,14 @@ export function createChatPane(root, {
   on(document, "visibilitychange", () => {
     if (!document.hidden) transport.wake();
   });
+  // Fullscreen puts the pane on black without highlight tints (ADR-0020) and leaving it restores
+  // the drawer's ground, so the names' contrast check runs again against the surface rows sit on.
+  const groundChanged = () => {
+    surfaceVersion++;
+    render({ instant: true });
+  };
+  on(document, "fullscreenchange", groundChanged);
+  on(document, "webkitfullscreenchange", groundChanged);
 
   applyBadges();
   applyOpen();
