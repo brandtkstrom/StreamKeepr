@@ -175,6 +175,12 @@
 
     [Parameter, EditorRequired] public RecordingView Recording { get; set; } = null!;
 
+    /// <summary>
+    /// The channel's display name for the lock-screen controls; the login when the channel is
+    /// not in the index. Read with each load or update payload.
+    /// </summary>
+    [Parameter] public string? StreamerDisplayName { get; set; }
+
     /// <summary>Initial sk-ui stats state; the player and panel modules toggle it.</summary>
     [Parameter] public bool StatsOpen { get; set; }
 
@@ -289,6 +295,8 @@
         playlistUrl = recording.PlaylistUrl,
         title = recording.Title,
         streamerLogin = recording.StreamerLogin,
+        streamerName = string.IsNullOrWhiteSpace(StreamerDisplayName) ? recording.StreamerLogin : StreamerDisplayName,
+        category = recording.Category,
         thumbnailUrl = recording.ThumbnailUrl,
         state = recording.State switch
         {

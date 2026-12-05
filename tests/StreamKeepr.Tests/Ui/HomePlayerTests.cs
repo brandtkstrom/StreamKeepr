@@ -36,6 +36,20 @@ public sealed class HomePlayerTests
     }
 
     [Fact]
+    public async Task The_player_names_the_channel_by_its_display_name_for_the_lock_screen()
+    {
+        await using BunitContext context = CreateContext(out BunitJSModuleInterop module, out TestLibraryView view);
+        view.StreamerItems = [new StreamerView("ann", "Chef Ann", null, false, false, true, 2, Now)];
+
+        context.Render<Home>(p => p.Add(c => c.RecordingId, "r1"));
+
+        JSRuntimeInvocation init = Assert.Single(module.Invocations, call => call.Identifier == "init");
+        JsonElement payload = JsonSerializer.SerializeToElement(
+            init.Arguments[2], new JsonSerializerOptions(JsonSerializerDefaults.Web));
+        Assert.Equal("Chef Ann", payload.GetProperty("streamerName").GetString());
+    }
+
+    [Fact]
     public async Task The_library_page_has_no_player()
     {
         await using BunitContext context = CreateContext(out _);

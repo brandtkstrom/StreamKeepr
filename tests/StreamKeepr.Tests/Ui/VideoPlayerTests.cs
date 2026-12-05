@@ -141,6 +141,36 @@ public sealed class VideoPlayerTests
     }
 
     [Fact]
+    public void The_payload_names_the_streamer_and_category_for_the_lock_screen()
+    {
+        using BunitContext context = CreateContext(out BunitJSModuleInterop module);
+
+        context.Render<VideoPlayer>(p => p
+            .Add(c => c.Recording, Recording("r1", "First"))
+            .Add(c => c.StreamerDisplayName, "Ann the Chef"));
+
+        JSRuntimeInvocation init = Assert.Single(module.Invocations, call => call.Identifier == "init");
+        JsonElement payload = JsonSerializer.SerializeToElement(
+            init.Arguments[2], new JsonSerializerOptions(JsonSerializerDefaults.Web));
+        Assert.Equal("Ann the Chef", payload.GetProperty("streamerName").GetString());
+        Assert.Equal("ann", payload.GetProperty("streamerLogin").GetString());
+        Assert.Equal("Food", payload.GetProperty("category").GetString());
+    }
+
+    [Fact]
+    public void Without_a_display_name_the_payload_names_the_streamer_by_login()
+    {
+        using BunitContext context = CreateContext(out BunitJSModuleInterop module);
+
+        context.Render<VideoPlayer>(p => p.Add(c => c.Recording, Recording("r1", "First")));
+
+        JSRuntimeInvocation init = Assert.Single(module.Invocations, call => call.Identifier == "init");
+        JsonElement payload = JsonSerializer.SerializeToElement(
+            init.Arguments[2], new JsonSerializerOptions(JsonSerializerDefaults.Web));
+        Assert.Equal("ann", payload.GetProperty("streamerName").GetString());
+    }
+
+    [Fact]
     public void A_selection_load_carries_the_one_shot_autoplay_flag()
     {
         using BunitContext context = CreateContext(out BunitJSModuleInterop module);
