@@ -18,6 +18,8 @@ public sealed class OptionsStartupTests
     [InlineData("Auth:AllowedTwitchLogins:0", "not a login", "AllowedTwitchLogins")]
     [InlineData("Hosting:ForwardedHeaders:KnownProxies:0", "not-an-ip", "KnownProxies")]
     [InlineData("Hosting:ForwardedHeaders:KnownNetworks:0", "10.0.0.0/99", "KnownNetworks")]
+    [InlineData("Circuit:DisconnectedRetentionMinutes", "0", "DisconnectedRetentionMinutes")]
+    [InlineData("Circuit:DisconnectedRetentionMinutes", "1441", "DisconnectedRetentionMinutes")]
     public void Invalid_options_stop_startup_with_the_offending_setting(
         string key, string value, string expectedSetting)
     {

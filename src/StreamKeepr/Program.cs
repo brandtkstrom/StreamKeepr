@@ -180,6 +180,8 @@ try
            .ValidateDataAnnotations()
            .ValidateOnStart();
 
+    builder.Services.AddStreamKeeprCircuitRetention();
+
     builder.Services.AddOptions<AuthOptions>()
            .BindConfiguration(AuthOptions.SectionName)
            .ValidateDataAnnotations()
