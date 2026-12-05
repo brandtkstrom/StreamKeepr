@@ -84,6 +84,8 @@ The `<video>` policy also has a page-visibility path ([MediaElementSession.cpp](
 - If the user is already in PiP, or has switched apps with the video in PiP, the app is already "in background" and a later lock does not interrupt again. **Unverified on device.**
 - The only in-engine way to keep audio going through a *direct* lock from inline playback on iPhone is media with no video track (an audio-only rendition or an `<audio>` element) or AirPlay.
 
+**Device result (#442).** On an iPhone, a direct lock from inline playback paused it, as above, for finished and live recordings. Pressing play on the lock screen resumed it, and after that, unlocking and locking again kept it playing in the background. Locking while in PiP kept it playing (confirming the PiP bullet above). On unlock, a paused live recording resumed from where it paused, behind the live edge, with no stall. Why a lock-screen resume lets later locks through is **unverified**; WebKit may treat the system-resumed session as already authorized for background playback.
+
 **Observed.**
 - Vindral's docs (vendor, secondary) report that on iPhone Safari "iOS pauses the video when the viewer leaves Safari or locks the phone, unless it is in PiP; resume from the lock screen" for its MSE path. Their WebCodecs/WASM decoders, which play audio through other paths, continue ([Vindral docs](https://docs.vindral.com/playback/websdk/background-playback/)). This matches the source reading. **Unverified** as vendor documentation.
 - [hls.js #6725](https://github.com/video-dev/hls.js/issues/6725) (hls.js 1.5.15, closed): "After some time the screen locks and the video stops playing", reported for an iOS home-screen web app.
@@ -128,7 +130,7 @@ Defaults:
 
 ### 3.4 Picture-in-Picture as a route
 
-- **iOS.** PiP overrides the `EnteringBackground` interruption but not `SuspendedUnderLock` (§3.1). Flow that should keep audio: tap PiP (or go home from native fullscreen), then lock. Locking directly from inline playback still pauses. **Unverified on device.** `requestPictureInPicture()` needs a user gesture, so it cannot run on `visibilitychange`.
+- **iOS.** PiP overrides the `EnteringBackground` interruption but not `SuspendedUnderLock` (§3.1). Flow that should keep audio: tap PiP (or go home from native fullscreen), then lock. Locking directly from inline playback still pauses. **Verified on an iPhone** (#442). `requestPictureInPicture()` needs a user gesture, so it cannot run on `visibilitychange`.
 - **Chrome desktop 134+.** [Automatic PiP for media playback](https://developer.chrome.com/blog/automatic-picture-in-picture-media-playback): eligible web apps that register a Media Session `enterpictureinpicture` action handler get the callback when the user switches tabs, and may open PiP without a gesture. Documented for desktop only. Not a phone screen-lock mechanism.
 - **Chromium.** PiP video is exempt from background pause (`ShouldPausePlaybackWhenHidden`, §3.2).
 - The W3C Media Session spec defines the `enterpictureinpicture` action ([Media Session](https://w3c.github.io/mediasession/)).
