@@ -109,4 +109,25 @@ public sealed class TwitchChatParserTests
         Assert.Equal("42", clear.TargetUserId);
         Assert.Equal("alice", clear.TargetLogin);
     }
+
+    [Fact]
+    public void Maps_highlighted_message_and_first_message_tags()
+    {
+        IrcMessage highlighted = ParseLine(
+            "@first-msg=1;id=h1;msg-id=highlighted-message;tmi-sent-ts=1507246572675;user-id=42 " +
+            ":alice!alice@alice.tmi.twitch.tv PRIVMSG #chan :hello @chan");
+        IrcMessage normal = ParseLine(
+            "@first-msg=0;id=n1;msg-id=other;tmi-sent-ts=1507246572676;user-id=43 " +
+            ":bob!bob@bob.tmi.twitch.tv PRIVMSG #chan :hi");
+
+        ChatMessage highlightedChat = Assert.IsType<ChatSourceEvent.MessageEvent>(
+            Assert.Single(Parser().Parse(highlighted))).Message;
+        ChatMessage normalChat = Assert.IsType<ChatSourceEvent.MessageEvent>(
+            Assert.Single(Parser().Parse(normal))).Message;
+
+        Assert.True(highlightedChat.Highlighted);
+        Assert.True(highlightedChat.FirstMessage);
+        Assert.False(normalChat.Highlighted);
+        Assert.False(normalChat.FirstMessage);
+    }
 }

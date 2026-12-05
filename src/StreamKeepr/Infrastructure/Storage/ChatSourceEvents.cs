@@ -27,7 +27,9 @@ public sealed record ChatMessage(
     int? Bits,
     ChatReply? Reply,
     bool Action,
-    string Text);
+    string Text,
+    bool Highlighted = false,
+    bool FirstMessage = false);
 
 /// <summary>
 /// One event from a chat source; the log store decides how to persist it. This is the chat

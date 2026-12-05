@@ -246,9 +246,62 @@ export function emptyText({ state, hasChat }) {
   return "No chat at this point.";
 }
 
+// A Twitch @mention: @ followed by one or more login characters (letters, digits, underscore).
+// Preceded by start-of-string or a character that cannot belong to an email local-part, so
+// addresses like "user@cname.com" or "a.b@cname" stay plain text, while "@cname!", "(@cname)"
+// and "hi @cname," match cleanly with trailing punctuation left outside the mention.
+const MENTION_PATTERN = /(^|[^A-Za-z0-9_.+@-])@([A-Za-z0-9_]+)/g;
+
+/**
+ * Splits plain text into text and @mention segments. Mentions matching `channelLogin`
+ * (case-insensitive) are marked `isChannel: true`; visible text stays exactly as typed.
+ */
+export function tokenizeMentions(text, channelLogin) {
+  const value = String(text ?? "");
+  const channelLower = typeof channelLogin === "string" && channelLogin !== ""
+    ? channelLogin.toLowerCase()
+    : "";
+  const segments = [];
+  const pattern = new RegExp(MENTION_PATTERN.source, MENTION_PATTERN.flags);
+  let cursor = 0;
+  let match;
+  while ((match = pattern.exec(value)) !== null) {
+    const prefix = match[1];
+    const login = match[2];
+    const mentionStart = match.index + prefix.length;
+    const mentionEnd = mentionStart + 1 + login.length;
+    if (mentionStart > cursor) {
+      segments.push({ type: "text", text: value.slice(cursor, mentionStart) });
+    }
+    segments.push({
+      type: "mention",
+      text: `@${login}`,
+      login,
+      isChannel: channelLower !== "" && login.toLowerCase() === channelLower,
+    });
+    cursor = mentionEnd;
+  }
+  if (cursor < value.length) {
+    segments.push({ type: "text", text: value.slice(cursor) });
+  }
+  return segments;
+}
+
 function isChannelOwn(message, channelLogin) {
   return typeof channelLogin === "string" && channelLogin !== "" &&
     typeof message.login === "string" && message.login.toLowerCase() === channelLogin.toLowerCase();
+}
+
+function repliesToChannel(message, channelLogin) {
+  return typeof channelLogin === "string" && channelLogin !== "" &&
+    typeof message.reply?.login === "string" &&
+    message.reply.login.toLowerCase() === channelLogin.toLowerCase();
+}
+
+function highlightGround(ground) {
+  // Highlighted rows tint the pane's ground by up to 16%; blending 16% white into `ground` is a
+  // conservative upper bound so a chatter's Twitch colour never drops below 4.5:1 on a highlight.
+  return ground ? ground.map((channel) => Math.round(channel + (255 - channel) * 0.16)) : null;
 }
 
 function renderGap(gap) {
@@ -268,8 +321,49 @@ function renderMessage(message, row, ctx, ground) {
   row.className = "sk-chat-row";
   row.dataset.messageId = message.id || "";
   row.dataset.mt = String(message.mt);
+  delete row.dataset.highlight;
+  row.style.removeProperty("--sk-chat-mention-accent");
   row.classList.toggle("action", Boolean(message.action));
   row.replaceChildren();
+
+  const text = document.createElement("span");
+  text.className = "sk-chat-text";
+  const { mentionedChannel } = appendText(text, message.text || "", message.emotes || [], ctx);
+
+  const own = isChannelOwn(message, ctx.channelLogin);
+  const bits = Number.isInteger(message.bits) && message.bits > 0 ? message.bits : 0;
+  const highlighted = Boolean(message.highlighted);
+  const firstMessage = Boolean(message.firstMessage);
+  const mentionHighlight = !own && (mentionedChannel || repliesToChannel(message, ctx.channelLogin));
+
+  const primaryHighlight = highlighted
+    ? "highlighted"
+    : bits > 0
+      ? "bits"
+      : mentionHighlight
+        ? "mention"
+        : firstMessage
+          ? "first-message"
+          : null;
+
+  const channelColor = Number(ctx.channelColor);
+  const hasChannelColor = Number.isInteger(channelColor) && channelColor > 0;
+  if (primaryHighlight) row.dataset.highlight = primaryHighlight;
+  if ((mentionedChannel || primaryHighlight === "mention") && hasChannelColor) {
+    row.style.setProperty("--sk-chat-mention-accent", `var(--channel-${channelColor})`);
+  }
+
+  const labels = [];
+  if (highlighted) labels.push("Highlighted message");
+  if (bits > 0) labels.push(`Cheered ${bits} ${bits === 1 ? "bit" : "bits"}`);
+  if (firstMessage) labels.push("First-time chatter");
+  if (labels.length > 0) {
+    const label = document.createElement("div");
+    label.className = "sk-chat-highlight-label";
+    label.dataset.chatHighlightLabel = "";
+    label.textContent = labels.join(" · ");
+    row.append(label);
+  }
 
   if (message.reply?.text) {
     const reply = document.createElement("div");
@@ -288,25 +382,25 @@ function renderMessage(message, row, ctx, ground) {
   name.className = "sk-chat-name";
   name.dataset.chatName = "";
   name.textContent = message.display || message.login || "unknown";
-  const channelColor = Number(ctx.channelColor);
-  if (isChannelOwn(message, ctx.channelLogin) && Number.isInteger(channelColor) && channelColor > 0) {
+  let nameColor = null;
+  if (own && hasChannelColor) {
     // The streamer's own messages take the channel colour the drawer shows (ChannelColor).
     name.dataset.channelColor = String(channelColor);
-    name.style.color = `var(--channel-${channelColor})`;
+    nameColor = `var(--channel-${channelColor})`;
+    name.style.color = nameColor;
   } else {
-    const color = readableNameColor(message.color, ground);
-    if (color) name.style.color = color;
+    nameColor = readableNameColor(message.color, primaryHighlight ? highlightGround(ground) : ground);
+    if (nameColor) name.style.color = nameColor;
   }
   row.append(name);
 
   const colon = document.createElement("span");
   colon.className = "sk-chat-colon";
-  colon.textContent = ": ";
+  // Twitch renders /me actions without a colon and in the chatter's name colour.
+  colon.textContent = message.action ? " " : ": ";
   row.append(colon);
 
-  const text = document.createElement("span");
-  text.className = "sk-chat-text";
-  appendText(text, message.text || "", message.emotes || [], ctx);
+  if (message.action && nameColor) text.style.color = nameColor;
   row.append(text);
   return row;
 }
@@ -321,19 +415,26 @@ function appendText(parent, value, emotes, ctx) {
     }
   }
 
+  let mentionedChannel = false;
   for (const segment of matchEmotes(value, ranges, ctx.emoteCatalog)) {
     if (segment.type === "emote") {
       parent.append(emoteImage(segment.entry, segment.text, ctx));
     } else if (segment.type === "native") {
       parent.append(nativeEmoteImage(segment.id, segment.text));
-    } else {
-      appendLinkified(parent, segment.text);
+    } else if (appendLinkified(parent, segment.text, { channelLogin: ctx.channelLogin })) {
+      mentionedChannel = true;
     }
   }
+  return { mentionedChannel };
 }
 
-/** Appends text with absolute http(s) URLs as safe links; message text is never parsed as HTML. */
-function appendLinkified(parent, value) {
+/**
+ * Appends text with absolute http(s) URLs as safe links and (when `channelLogin` is provided as
+ * an option object) @mentions as styled spans; message text is never parsed as HTML. Returns
+ * whether any mention matched `channelLogin`.
+ */
+function appendLinkified(parent, value, mentionOptions = null) {
+  let mentionedChannel = false;
   for (const segment of linkify(value)) {
     if (segment.type === "link") {
       const link = document.createElement("a");
@@ -342,10 +443,26 @@ function appendLinkified(parent, value) {
       link.target = "_blank";
       link.rel = "noopener noreferrer nofollow";
       parent.append(link);
+    } else if (mentionOptions !== null) {
+      for (const part of tokenizeMentions(segment.text, mentionOptions.channelLogin)) {
+        if (part.type === "mention") {
+          const mention = document.createElement("span");
+          mention.className = part.isChannel
+            ? "sk-chat-mention sk-chat-mention-channel"
+            : "sk-chat-mention";
+          mention.dataset.chatMention = part.isChannel ? "channel" : "other";
+          mention.textContent = part.text;
+          parent.append(mention);
+          if (part.isChannel) mentionedChannel = true;
+        } else {
+          parent.append(document.createTextNode(part.text));
+        }
+      }
     } else {
       parent.append(document.createTextNode(segment.text));
     }
   }
+  return mentionedChannel;
 }
 
 /** The shared alt/title and lazy/async attributes for emotes and badges. */

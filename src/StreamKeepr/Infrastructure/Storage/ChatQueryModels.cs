@@ -43,7 +43,9 @@ public sealed record ChatQueryMessage(
     [property: JsonPropertyName("emotes")] IReadOnlyList<ChatQueryEmote> Emotes,
     [property: JsonPropertyName("bits")] int? Bits,
     [property: JsonPropertyName("reply")] ChatQueryReply? Reply,
-    [property: JsonPropertyName("action")] bool Action);
+    [property: JsonPropertyName("action")] bool Action,
+    [property: JsonPropertyName("highlighted")] bool Highlighted = false,
+    [property: JsonPropertyName("firstMessage")] bool FirstMessage = false);
 
 /// <summary>
 /// A stretch with no chat. <c>From</c>/<c>To</c> are media seconds; <c>Seconds</c> is the

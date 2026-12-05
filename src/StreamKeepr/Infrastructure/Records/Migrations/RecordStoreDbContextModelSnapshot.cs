@@ -14,7 +14,7 @@ partial class RecordStoreDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261204081232_AdBreaks";
+    public override string LastMigrationId => "20261205004404_ChatMessageHighlights";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -192,6 +192,12 @@ partial class RecordStoreDbContextModelSnapshot : ModelSnapshot
                     .HasColumnType("TEXT");
 
                 b.Property<bool>("IsAction")
+                    .HasColumnType("INTEGER");
+
+                b.Property<bool>("IsFirstMessage")
+                    .HasColumnType("INTEGER");
+
+                b.Property<bool>("IsHighlighted")
                     .HasColumnType("INTEGER");
 
                 b.Property<bool?>("Local")

@@ -35,7 +35,9 @@ internal static class ChatQueryProjection
             Emotes(row.EmotesJson),
             row.Bits,
             reply,
-            row.IsAction);
+            row.IsAction,
+            row.IsHighlighted,
+            row.IsFirstMessage);
     }
 
     private static ChatQueryBadge[] Badges(string json) =>
