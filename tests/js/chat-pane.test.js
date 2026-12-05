@@ -517,6 +517,31 @@ describe("chat replay pane", () => {
     pane.dispose();
   });
 
+  it("redraws names against the new ground when fullscreen starts or ends (ADR-0020)", async () => {
+    document.body.innerHTML = MARKUP;
+    const root = document.querySelector("[data-sk-chat]");
+    root.style.backgroundColor = "rgb(245, 245, 245)"; // a light ground the name cannot reach
+    const fetch = windowFetch([{ ...message, id: "pale", mt: 2, color: "#EEEEEE" }]);
+    const pane = createChatPane(root, { fetch });
+
+    await pane.load({ ...VIEW });
+    playhead(10);
+    await flush();
+
+    const name = () => document.querySelector("[data-message-id='pale'] [data-chat-name]");
+    expect(name().style.color).toBe("");
+
+    // Fullscreen puts the pane on black (player-background), where #EEEEEE reads.
+    root.style.backgroundColor = "rgb(0, 0, 0)";
+    document.dispatchEvent(new Event("fullscreenchange"));
+    expect(name().style.color).toBe("rgb(238, 238, 238)");
+
+    root.style.backgroundColor = "rgb(245, 245, 245)";
+    document.dispatchEvent(new Event("fullscreenchange"));
+    expect(name().style.color).toBe("");
+    pane.dispose();
+  });
+
   describe("chat sync", () => {
     /** A loaded pane with the playhead at 10 s and its first tail fetched. */
     async function syncPane(view = VIEW) {

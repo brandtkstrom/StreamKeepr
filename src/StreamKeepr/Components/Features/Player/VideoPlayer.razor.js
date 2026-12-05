@@ -488,13 +488,31 @@ export function createPlayer(
 
   const fullscreenElement = () => doc.fullscreenElement ?? doc.webkitFullscreenElement ?? null;
 
+  /**
+   * What container fullscreen covers (ADR-0020): the watch row when it holds a chat pane, so an
+   * open chat stays beside the video; otherwise the player. Home.razor renders the row's chat
+   * slot only Md and up, so phones and recordings without chat keep the player alone. A closed
+   * pane still counts: C and the Chat button can open it inside fullscreen.
+   */
+  function fullscreenRoot() {
+    const row = root.closest("[data-watch-top]");
+    return row?.querySelector("[data-watch-chat] [data-sk-chat]") ? row : root;
+  }
+
+  /** Whether one of the player's containers (the player or its watch row) is fullscreen. */
+  function containerFullscreen() {
+    const current = fullscreenElement();
+    return current !== null && (current === root || current.contains(root));
+  }
+
   async function toggleFullscreen() {
     try {
+      const target = fullscreenRoot();
       if (fullscreenElement()) {
         await (doc.exitFullscreen?.() ?? doc.webkitExitFullscreen?.());
-      } else if (typeof root.requestFullscreen === "function") {
-        // The container keeps the custom controls.
-        await root.requestFullscreen();
+      } else if (typeof target.requestFullscreen === "function") {
+        // A container keeps the custom controls.
+        await target.requestFullscreen();
       } else if (typeof video.requestFullscreen === "function") {
         await video.requestFullscreen();
       } else {
@@ -507,7 +525,7 @@ export function createPlayer(
 
   function renderFullscreen() {
     const active = fullscreenElement() !== null;
-    const ours = fullscreenElement() === root;
+    const ours = containerFullscreen();
     if (el.fullscreen) {
       el.fullscreen.setAttribute("aria-label", ours ? "Exit full screen" : "Full screen");
       setIcon(el.fullscreen, ours ? "FullscreenExit" : "Fullscreen");
@@ -516,6 +534,8 @@ export function createPlayer(
     if (ours && !wasFullscreen) root.focus();
     else if (!ours && wasFullscreen) el.fullscreen?.focus();
     wasFullscreen = ours;
+    // The native video fallback cannot show the chat pane, so its button hides meanwhile.
+    renderChat(chatState);
   }
 
   const pipSupported = () =>
@@ -599,9 +619,13 @@ export function createPlayer(
   // state with sk:chat; the button asks it to toggle with sk:chat-toggle, the same request
   // the C shortcut makes, so the pane stays the one owner of its state and persistence.
 
+  let chatState = { available: false, open: false };
+
   function renderChat({ available, open }) {
+    chatState = { available, open };
     if (!el.chat) return;
-    el.chat.hidden = !available;
+    const videoFullscreen = fullscreenElement() !== null && fullscreenElement() === video;
+    el.chat.hidden = !available || videoFullscreen;
     el.chat.setAttribute("aria-pressed", available && open ? "true" : "false");
   }
 

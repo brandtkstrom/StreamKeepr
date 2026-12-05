@@ -606,8 +606,9 @@ export function createChatRows() {
      *   new node) or "update" (`draw(node)` redraws that node in place).
      * `context` is the pane's current state: `state`, `hasChat`, `channelLogin`, `channelColor`,
      * `emoteCatalog`, `failedEmotes`, `emoteVersion`, `badgeCatalog`, `failedBadges`,
-     * `badgeVersion`, and `ground()`, the background as [r, g, b] or null, read only when the log
-     * changes.
+     * `badgeVersion`, `groundVersion` (bumped when the pane's background may have changed, as when
+     * fullscreen starts or ends), and `ground()`, the background as [r, g, b] or null, read only
+     * when the log changes.
      */
     plan({ messages, gaps }, context) {
       // The payload, not just the id: a surviving message can lose its quoted reply under the
@@ -617,7 +618,8 @@ export function createChatRows() {
       const key = JSON.stringify(contents) + "|" +
         gaps.map((gap) => `${gap.from}:${gap.to}`).join("|") + "|" +
         (context.state ?? "") + "|" + (context.hasChat === false ? "empty" : "") +
-        `|emotes:${context.emoteVersion}|badges:${context.badgeVersion}`;
+        `|emotes:${context.emoteVersion}|badges:${context.badgeVersion}` +
+        `|ground:${context.groundVersion ?? 0}`;
       if (key === lastKey) return null;
       lastKey = key;
 

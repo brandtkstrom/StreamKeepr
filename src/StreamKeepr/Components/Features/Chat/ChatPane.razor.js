@@ -168,6 +168,7 @@ export function createChatPane(root, {
   let badgeController = null;
   // A badge catalog that arrives after the log is visible must rebuild it exactly once.
   let badgeVersion = 0;
+  let groundVersion = 0; // bumped when fullscreen may have changed the pane's background
 
   // The transport owns which chat window is loaded and how it is fetched; the pane draws what it
   // publishes and is the only DOM owner. Catalogs, typography and preferences stay here.
@@ -516,6 +517,7 @@ export function createChatPane(root, {
       badgeCatalog,
       failedBadges,
       badgeVersion,
+      groundVersion,
       ground: () => opaqueGround(root),
     };
   }
@@ -650,6 +652,14 @@ export function createChatPane(root, {
   on(document, "visibilitychange", () => {
     if (!document.hidden) transport.wake();
   });
+  // Fullscreen puts the pane on black (ADR-0020) and leaving it restores the drawer's ground,
+  // so the names' contrast check runs again against the ground the rows now sit on.
+  const groundChanged = () => {
+    groundVersion++;
+    render({ instant: true });
+  };
+  on(document, "fullscreenchange", groundChanged);
+  on(document, "webkitfullscreenchange", groundChanged);
 
   applyBadges();
   applyOpen();

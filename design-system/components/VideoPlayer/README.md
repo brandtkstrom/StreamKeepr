@@ -21,3 +21,4 @@ Loading is a spinner in `player-accent`. A live capture without segments shows "
 - Layers, bottom to top: video, title strip and control bar, Statistics, menus.
 - The focus ring inside the player is `player-accent` (today the same magenta as `primary`). Keep the player on its own tokens, so the island never depends on the page theme.
 - Never put a gradient behind the controls.
+- Fullscreen covers the watch row when it holds a chat pane (Md and up), so an open chat sits beside the letterboxed video in its fullscreen look, and its header shows and fades with these overlays (see `ChatPane`, ADR-0020). Otherwise fullscreen covers the player alone.

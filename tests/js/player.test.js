@@ -1723,6 +1723,95 @@ describe("VideoPlayer.razor.js", () => {
       delete document.exitFullscreen;
     });
 
+    describe("fullscreen with chat (ADR-0020)", () => {
+      let current = null;
+
+      beforeEach(() => {
+        current = null;
+        Object.defineProperty(document, "fullscreenElement", { configurable: true, get: () => current });
+        document.exitFullscreen = vi.fn(async () => {
+          current = null;
+          document.dispatchEvent(new Event("fullscreenchange"));
+        });
+      });
+
+      afterEach(() => {
+        delete document.fullscreenElement;
+        delete document.exitFullscreen;
+      });
+
+      /** Wraps the player in the watch row, as Home.razor renders it, with or without a chat pane. */
+      function watchRow({ chat }) {
+        const row = document.createElement("div");
+        row.setAttribute("data-watch-top", "");
+        const slot = document.createElement("div");
+        slot.setAttribute("data-slot", "player");
+        slot.append(root());
+        row.append(slot);
+        if (chat) {
+          row.insertAdjacentHTML("beforeend",
+            '<div data-watch-chat><aside data-sk-chat data-open="false"></aside></div>');
+        }
+        document.body.append(row);
+        row.requestFullscreen = vi.fn(async () => {
+          current = row;
+          document.dispatchEvent(new Event("fullscreenchange"));
+        });
+        root().requestFullscreen = vi.fn(async () => {
+          current = root();
+          document.dispatchEvent(new Event("fullscreenchange"));
+        });
+        return row;
+      }
+
+      it("puts the watch row in fullscreen when it holds a chat pane, even a closed one", async () => {
+        const row = watchRow({ chat: true });
+        await start();
+
+        hook("fullscreen").click();
+        await Promise.resolve();
+        expect(row.requestFullscreen).toHaveBeenCalledOnce();
+        expect(root().requestFullscreen).not.toHaveBeenCalled();
+        expect(document.activeElement).toBe(root());
+        expect(hook("fullscreen").getAttribute("aria-label")).toBe("Exit full screen");
+        expect(hook("pip").disabled).toBe(true);
+
+        press("f");
+        await Promise.resolve();
+        expect(document.exitFullscreen).toHaveBeenCalledOnce();
+        expect(document.activeElement).toBe(hook("fullscreen"));
+        expect(hook("fullscreen").getAttribute("aria-label")).toBe("Full screen");
+      });
+
+      it("puts the player alone in fullscreen when the row has no chat pane", async () => {
+        const row = watchRow({ chat: false });
+        await start();
+
+        hook("fullscreen").click();
+        await Promise.resolve();
+        expect(root().requestFullscreen).toHaveBeenCalledOnce();
+        expect(row.requestFullscreen).not.toHaveBeenCalled();
+      });
+
+      it("hides the Chat button while the video fallback is fullscreen", async () => {
+        await start();
+        document.dispatchEvent(new CustomEvent("sk:chat", { detail: { available: true, open: true } }));
+        expect(hook("chat").hidden).toBe(false);
+
+        current = hook("video");
+        document.dispatchEvent(new Event("fullscreenchange"));
+        expect(hook("chat").hidden).toBe(true);
+        // The pane can still announce itself meanwhile; the button stays hidden.
+        document.dispatchEvent(new CustomEvent("sk:chat", { detail: { available: true, open: false } }));
+        expect(hook("chat").hidden).toBe(true);
+
+        current = null;
+        document.dispatchEvent(new Event("fullscreenchange"));
+        expect(hook("chat").hidden).toBe(false);
+        expect(hook("chat").getAttribute("aria-pressed")).toBe("false");
+      });
+    });
+
     it("shows picture-in-picture only when supported", async () => {
       await start();
       expect(hook("pip").hidden).toBe(true);
