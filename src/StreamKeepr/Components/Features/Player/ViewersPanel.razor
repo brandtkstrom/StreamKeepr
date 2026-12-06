@@ -2,12 +2,14 @@
 @inject UiPreferences Preferences
 @inject ViewerPanelState ViewerState
 
-@* The Viewers panel (design system: Viewers): the stream's viewer count across the recording,
-   under Chapters, Md and up. It was the Stream section of the old stats panel. The chart is a
-   JS island (ViewerChart) that loads the samples, draws the readout and signal, and tells this
-   panel whether there are any: none, no panel. Tab is the phone Stats tab's copy, under Video
-   and Network, with no header. The disclosure is Blazor's, like ChaptersPanel; the island
-   inside never re-renders. *@
+@* The viewer chart (design system: Viewers): the stream's viewer count across the recording.
+   Md and up it is a drawer in the title block, directly under the byline bar's viewer chip,
+   which is its only control: closed by default, it opens under the chip and pushes the facts
+   and everything after them down. Tab is the phone Stats tab's copy, above Video and Network.
+   The chart is a JS island (ViewerChart) that loads the samples, draws the readout and signal,
+   and tells this panel whether there are any: none, no panel and a disabled chip. The island
+   stays mounted while the drawer is closed, so the chip's count is live before it opens; the
+   island never re-renders. *@
 @if (Tab)
 {
     <div class="sk-viewers-tab" data-viewers-panel hidden="@(HasSamples ? null : "hidden")">
@@ -16,43 +18,30 @@
 }
 else
 {
-    <MudBlazor.MudPaper Outlined="true"
-                        Elevation="0"
-                        Class="sk-disclosure sk-viewers-panel"
-                        data-viewers-panel
-                        data-expanded="@(Preferences.ViewersOpen ? "true" : "false")"
-                        hidden="@(HasSamples ? null : "hidden")">
-        <button type="button"
-                class="sk-disclosure-head"
-                data-collapsible-toggle
-                aria-expanded="@(Preferences.ViewersOpen ? "true" : "false")"
-                aria-controls="@BodyId"
-                @onclick="() => ToggleAsync(!Preferences.ViewersOpen)">
-            <MudBlazor.MudIcon Icon="@MudBlazor.Icons.Material.Rounded.Groups"
-                               Color="MudBlazor.Color.Tertiary"
-                               Size="MudBlazor.Size.Small" />
-            <MudBlazor.MudText Typo="MudBlazor.Typo.h6" HtmlTag="h2">Viewers</MudBlazor.MudText>
-            @* ViewerChart.razor.js writes the peak summary; Blazor renders it empty and never changes it. *@
-            <span class="hint mud-typography mud-typography-caption" data-viewers-hint></span>
-            <MudBlazor.MudIcon Icon="@MudBlazor.Icons.Material.Rounded.ExpandMore" Class="chev" />
-        </button>
+    <div id="@BodyId"
+         class="sk-viewers-drawer"
+         role="region"
+         aria-label="Viewer chart"
+         data-viewers-panel
+         data-expanded="@(Preferences.ViewersOpen ? "true" : "false")"
+         hidden="@(HasSamples ? null : "hidden")">
         <MudBlazor.MudCollapse Expanded="@Preferences.ViewersOpen">
-            <div id="@BodyId" class="sk-disclosure-body" inert="@(!Preferences.ViewersOpen)">
+            <div class="sk-viewers-drawer-body" data-viewers-body inert="@(!Preferences.ViewersOpen)">
                 <ViewerChart Recording="Recording" HasSamplesChanged="OnHasSamplesChanged" />
             </div>
         </MudBlazor.MudCollapse>
-    </MudBlazor.MudPaper>
+    </div>
 }
 
 @code {
-    /// <summary>The desktop disclosure body; the details summary's viewer chip references it.</summary>
+    /// <summary>The desktop drawer; the details summary's viewer chip controls it.</summary>
     public const string BodyId = "sk-viewers-body";
 
     private bool HasSamples => ViewerState.HasSamplesFor(Recording.Id);
 
     [Parameter, EditorRequired] public RecordingView Recording { get; set; } = null!;
 
-    /// <summary>Below <c>Breakpoint.Md</c>: the chart inside the Stats tab, without a header.</summary>
+    /// <summary>Below <c>Breakpoint.Md</c>: the chart inside the Stats tab.</summary>
     [Parameter] public bool Tab { get; set; }
 
     protected override void OnInitialized() => Preferences.Changed += OnPreferencesChanged;
@@ -61,12 +50,6 @@ else
 
     private void OnHasSamplesChanged(bool hasSamples) =>
         ViewerState.Set(Recording.Id, hasSamples);
-
-    private async Task ToggleAsync(bool open)
-    {
-        Preferences.SetViewersOpen(open);
-        await Preferences.PersistAsync();
-    }
 
     public void Dispose() => Preferences.Changed -= OnPreferencesChanged;
 }

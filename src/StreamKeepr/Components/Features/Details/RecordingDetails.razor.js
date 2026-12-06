@@ -18,16 +18,22 @@ export function focusButton(root) {
   root?.querySelector("button")?.focus();
 }
 
-// The viewer chip at the top of the title block opens the Viewers panel further down the page.
-// Bring the panel into view and hand focus to its disclosure header so keyboard users continue
-// in the chart; the header is the panel's own control, not a second dialog. The selectors are the
-// panel's published data-* hooks, and the trigger lives here, so this stays with the chip rather
-// than adding a second JS module for one scroll/focus.
+// The viewer chip in the byline bar opens the viewer-chart drawer directly under it. Focus stays
+// on the chip (the drawer has no control of its own); once the drawer has opened, bring the
+// whole chart into view in case it runs past the bottom of the window. The drawer grows from
+// zero height, so scrolling at once would measure nothing: wait out MudCollapse's open. The
+// selector is the drawer's published data-* hook, and the trigger lives here, so this stays
+// with the chip rather than adding a second JS module for one scroll.
+export const REVEAL_DELAY_MS = 320;
+
 export function revealViewers() {
   const panel = document.querySelector("[data-viewers-panel]");
   if (!panel || panel.hidden) return;
-  panel.scrollIntoView({ block: "nearest" });
-  panel.querySelector("[data-collapsible-toggle]")?.focus({ preventScroll: true });
+  const reduced = globalThis.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches === true;
+  globalThis.setTimeout(() => {
+    if (!panel.isConnected || panel.hidden) return;
+    panel.scrollIntoView({ block: "nearest", behavior: reduced ? "auto" : "smooth" });
+  }, REVEAL_DELAY_MS);
 }
 
 // MudMenu activates the item at its own focused index, which can drift from the element the

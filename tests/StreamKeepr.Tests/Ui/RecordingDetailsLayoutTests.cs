@@ -54,6 +54,14 @@ public sealed class RecordingDetailsLayoutTests
         Assert.Equal("sk-viewers-body", chip.GetAttribute("aria-controls"));
         Assert.Equal("Viewers", cut.Find($"#{RecordingDetailsSummary.LabelId}").TextContent.Trim());
         Assert.Equal("—", chip.QuerySelector("[data-sk='viewer-count-value']")!.TextContent.Trim());
+
+        // The chip's drawer sits directly under the byline bar, before the facts, closed.
+        // One snapshot: compare positions within the same DOM tree.
+        IElement summary = cut.Find("[data-details-summary]");
+        IElement drawer = summary.QuerySelector(":scope > #sk-viewers-body")!;
+        Assert.Equal("false", drawer.GetAttribute("data-expanded"));
+        Assert.True(summary.QuerySelector("[data-viewers-toggle]")!.CompareDocumentPosition(drawer).HasFlag(DocumentPositions.Following));
+        Assert.True(drawer.CompareDocumentPosition(summary.QuerySelector("[data-details-facts]")!).HasFlag(DocumentPositions.Following));
     }
 
     [Fact]
@@ -72,7 +80,13 @@ public sealed class RecordingDetailsLayoutTests
         UiPreferences preferences = context.Services.GetRequiredService<UiPreferences>();
         Assert.True(preferences.ViewersOpen);
         Assert.Equal("true", cut.Find("[data-viewers-toggle]").GetAttribute("aria-expanded"));
+        Assert.Equal("true", cut.Find("#sk-viewers-body").GetAttribute("data-expanded"));
         Assert.Contains(context.JSInterop.Invocations, call => call.Identifier == "skPrefs.writeUi");
+
+        await cut.Find("[data-viewers-toggle]").ClickAsync(new());
+
+        Assert.False(preferences.ViewersOpen);
+        Assert.Equal("false", cut.Find("#sk-viewers-body").GetAttribute("data-expanded"));
     }
 
     [Fact]

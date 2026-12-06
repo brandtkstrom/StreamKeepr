@@ -86,7 +86,7 @@ public sealed class MediaGapsJourneyTests(MockAppFixture app)
         double mediaDuration = await page.Locator("[data-sk='video']").EvaluateAsync<double>("v => v.duration");
         Assert.True(mediaDuration > pieceMediaStart, $"Expected duration > {pieceMediaStart}, got {mediaDuration}");
 
-        // Open the Viewers panel via the title-row chip and confirm both no-media bands and gap rows render.
+        // Open the viewer chart drawer via the byline chip and confirm both no-media bands and gap rows render.
         ILocator chip = page.Locator("[data-viewers-toggle]");
         await Assertions.Expect(chip).ToBeEnabledAsync(new() { Timeout = 10_000 });
         await chip.ClickAsync();

@@ -654,11 +654,12 @@ mark.sk-mark { background: var(--highlight); color: var(--highlight-contrast-tex
 }
 
 /* ---------- watch layout (design system: AppShell, TheaterMode, PhoneLayout; #175, #332) ----------
-   The watch page has no max width. Md and up the watch content is one column, and the open chat
-   is a 400px drawer docked under the app bar and flush to the right edge; the content reserves
-   its width while it is open. Closed, it leaves no width, strip or gap. The player's height cap
-   keeps the title block's first line above the fold; the video letterboxes inside the frame
-   when the cap bites. */
+   The watch page has no max width. Md and up the player leads and the open chat is a 400px
+   drawer docked under the app bar and flush to the right edge; the content reserves its width
+   while it is open. Closed, it leaves no width, strip or gap. Under the player the title block
+   sits beside a side column (Chapters, then Viewers) when the content is at least 880px wide,
+   and above it when narrower. The player's height cap keeps the title block's first line above
+   the fold; the video letterboxes inside the frame when the cap bites. */
 .sk-main-inner:has(.sk-watch) { max-width: none; }
 .sk-watch { display: flex; flex-direction: column; gap: var(--space-3); min-width: 0; }
 .sk-watch-top { display: flex; align-items: stretch; gap: var(--space-3); min-width: 0; }
@@ -668,18 +669,34 @@ mark.sk-mark { background: var(--highlight); color: var(--highlight-contrast-tex
 .sk-watch-chat:has(.sk-chat[data-open="false"]) { display: none; }
 
 @media (min-width: 960px) {
-  /* One content column (design system: AppShell): the player, the title block, Chapters and
-     stats. The top row dissolves so the player is a grid item; the chat is out of flow. */
+  /* The content column (design system: AppShell): the player, then the title block (with the
+     viewer chart drawer inside it) and Chapters. The top row dissolves so the player is a grid
+     item; the chat is out of flow. The side-by-side step follows the content's width, not the
+     viewport's, because the open chat drawer narrows it. */
+  .sk-main-inner:has(.sk-watch) { container: sk-watch / inline-size; }
   .sk-watch {
     display: grid; grid-template-columns: minmax(0, 1fr);
-    grid-template-areas: "player" "info" "stats";
+    grid-template-areas: "player" "info";
     row-gap: var(--space-4); align-items: start;
   }
   .sk-watch-top { display: contents; }
   .sk-watch-player { grid-area: player; min-width: 0; }
   .sk-watch-info { grid-area: info; min-width: 0; display: flex; flex-direction: column; gap: var(--space-4); }
-  .sk-watch-stats { grid-area: stats; min-width: 0; }
-  .sk-watch-stats:empty { display: none; }
+  /* Wide: the title block on the left, Chapters on the right, both from the top of the row.
+     Without Chapters the title block has the row. */
+  @container sk-watch (min-width: 880px) {
+    .sk-watch {
+      grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+      grid-template-areas: "player player" "details chapters";
+      column-gap: var(--space-6);
+    }
+    .sk-watch-info { display: contents; }
+    .sk-watch-info > .sk-details { grid-area: details; }
+    .sk-watch-info > [data-chapters-panel] { grid-area: chapters; }
+    .sk-watch:not(:has([data-chapters-panel])) {
+      grid-template-columns: minmax(0, 1fr); grid-template-areas: "player" "details";
+    }
+  }
   /* The open chat is a full-height drawer from the app bar's bottom to the viewport's bottom,
      flat on the drawer background with one left divider: no card outline, radius, shadow or inset. */
   .sk-watch-chat {
@@ -701,37 +718,73 @@ mark.sk-mark { background: var(--highlight); color: var(--highlight-contrast-tex
   /* Theater mode (desktop only): no gutters, the player spans the view to the drawer's divider,
      and the content below it keeps 16px side padding. The drawer uses the same geometry. */
   .sk-shell[data-theater-mode] .sk-main { background: var(--background-gray); padding: 0; }
-  .sk-shell[data-theater-mode] .sk-watch { padding-bottom: var(--space-4); }
+  .sk-shell[data-theater-mode] .sk-watch { padding: 0 var(--space-4) var(--space-4); }
+  .sk-shell[data-theater-mode] .sk-watch-player { margin-inline: calc(var(--space-4) * -1); }
   .sk-shell[data-theater-mode] .sk-watch-player > .sk-player {
     max-height: calc(100dvh - var(--appbar-height)); border-radius: 0;
   }
-  .sk-shell[data-theater-mode] .sk-watch-info,
-  .sk-shell[data-theater-mode] .sk-watch-stats { padding: 0 var(--space-4); }
 }
 
 @media (max-width: 959.98px) {
-  /* Edge to edge and square below Md. The top row keeps the player; the summary and tabs
-     follow. The top row is the sticky box on phones, so its containing block is the whole
-     watch column and the tabs scroll underneath it. */
+  /* Edge to edge and square below Md: the main column loses its gutters on a watch page, the
+     player sits flush under the app bar, and the Chat/Info/Stats tabs follow. */
+  .sk-shell:has(.sk-watch) .sk-main { padding: 0; }
+  .sk-watch { gap: 0; }
   /* The wide page is the server's default, so a persisted-open chat is in the first paint's
      DOM; it must never paint as a dock here. The Chat tab owns it below Md. */
   .sk-watch-chat { display: none; }
-  .sk-watch-top {
-    display: block; margin-inline: calc(var(--space-4) * -1); background: var(--player-background);
-  }
+  .sk-watch-top { display: block; background: var(--player-background); }
   .sk-watch-player > .sk-player { border-radius: 0; }
-  .sk-watch-tabs { width: 100%; min-width: 0; }
+
+  /* A quiet tab bar: text-only sentence-case tabs on the page ground with a primary slider and
+     one divider, so the bar reads as part of the page, not a second app bar. The bar is static so
+     the chat preferences panel (in the bar's free end) positions against the whole tab box. */
+  .sk-watch-tabs { position: relative; width: 100%; min-width: 0; }
+  .sk-watch-tabs .mud-tabs-tabbar {
+    position: static; background: var(--background); border-bottom: 1px solid var(--divider);
+  }
   .sk-watch-tabs .mud-tabs-tabbar-wrapper { width: 100%; }
-  .sk-watch-tabs .mud-tab { flex: 1 1 0; }
+  /* Each tab sits in a tooltip root; that root is the flex item, so the tabs share the bar. */
+  .sk-watch-tabs .mud-tabs-tabbar-wrapper > .mud-tooltip-root { flex: 1 1 0; min-width: 0; }
+  .sk-watch-tabs .mud-tab {
+    flex: 1 1 0; min-height: 48px; text-transform: none; color: var(--text-secondary);
+    font: var(--text-subtitle2); letter-spacing: var(--text-subtitle2-letter-spacing); font-weight: 600;
+  }
+  .sk-watch-tabs .mud-tab.mud-tab-active { color: var(--text-primary); }
+  .sk-watch-tabs .mud-tab:focus-visible { outline: 2px solid var(--primary); outline-offset: -2px; }
+  .sk-watch-tabs .mud-tabs-header { align-items: center; padding-inline: var(--space-1); }
+  /* The preferences control belongs to the Chat tab. It keeps its place in the bar on the other
+     tabs so the tabs never shift, and its open panel closes with it. */
+  .sk-watch-tabs:not(:has(.mud-tab-panel-active [data-chat-tab])) .sk-chat-prefs { visibility: hidden; }
+
   .sk-watch-tab-panel { min-height: 50dvh; }
-  .sk-watch-tab-panel > .sk-chapters { padding: var(--space-2) var(--space-2) var(--space-4); }
-  /* The tab has no header: Video and Network stack, and their tiles stack too. */
-  .sk-stats-panel[data-chrome="tab"] .sk-stats { grid-template-columns: 1fr; }
-  .sk-stats-panel[data-chrome="tab"] .sk-tiles { grid-template-columns: 1fr; }
   .sk-watch-tabs .sk-chat,
   .sk-watch-tabs .sk-chat[data-open="true"] {
     width: 100%; max-height: none; min-height: 0; height: 60dvh; contain: none;
+    border: 0; border-radius: 0;
   }
+  /* Info: the title block, the export row and the chapters, one gutter all round. */
+  .sk-watch-info-tab {
+    display: flex; flex-direction: column; gap: var(--space-4);
+    padding: var(--space-4) var(--space-4) var(--space-6);
+  }
+  .sk-info-chapters {
+    display: flex; flex-direction: column; gap: var(--space-1);
+    padding-top: var(--space-3); border-top: 1px solid var(--divider);
+  }
+  .sk-info-heading {
+    margin: 0; color: var(--text-primary);
+    font: var(--text-subtitle2); letter-spacing: var(--text-subtitle2-letter-spacing);
+  }
+  .sk-info-chapters .sk-chapters { margin-inline: calc(var(--space-2) * -1); }
+  /* Stats: the viewer chart first, then Video and Network stacked, tiles stacked too. */
+  .sk-watch-stats-tab {
+    display: flex; flex-direction: column; gap: var(--space-4);
+    padding: var(--space-4) var(--space-4) var(--space-6);
+  }
+  .sk-watch-stats-tab .sk-viewers-tab { padding: 0; }
+  .sk-stats-panel[data-chrome="tab"] .sk-stats { grid-template-columns: 1fr; }
+  .sk-stats-panel[data-chrome="tab"] .sk-tiles { grid-template-columns: 1fr; }
   /* The tabs own chat and stats below Md; their player toggles would empty a tab. Theater
      does not exist here: fullscreen replaces it. */
   .sk-watch .sk-player [data-sk="chat"],
@@ -739,25 +792,30 @@ mark.sk-mark { background: var(--highlight); color: var(--highlight-contrast-tex
   .sk-watch .sk-player [data-theater] { display: none; }
 }
 
-@media (max-width: 599.98px) {
-  /* Negative, so the stuck player sits under the bar rather than below the main column's
-     top gutter. */
-  .sk-watch-top { position: sticky; top: calc(-1 * var(--space-4)); z-index: 3; }
+/* Portrait phones and tablets: the watch page is exactly one screen. The player keeps its 16:9
+   box and the tabs take every remaining pixel; each panel scrolls on its own and the chat pane
+   fills the Chat panel. Below an 18rem tab box (a very short window) the page scrolls instead,
+   with the player stuck under the app bar. */
+@media (max-width: 959.98px) and (min-height: 500px) {
+  .sk-main-inner:has(.sk-watch) { height: 100%; }
+  .sk-watch { height: 100%; padding-bottom: env(safe-area-inset-bottom); }
+  .sk-watch-top { flex: none; position: sticky; top: 0; z-index: 3; }
+  .sk-watch-tabs { flex: 1 1 0; min-height: 18rem; }
+  .sk-watch-tabs .mud-tabs-panels { flex: 1 1 0; min-height: 0; display: flex; flex-direction: column; }
+  .sk-watch-tab-panel { flex: 1 1 0; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+  .sk-watch-chat-tab { display: flex; flex-direction: column; overflow: hidden; }
+  .sk-watch-tabs .sk-chat,
+  .sk-watch-tabs .sk-chat[data-open="true"] { flex: 1 1 0; height: auto; }
 }
 
-/* Phone landscape: the top bar steps aside and the player fills the screen. */
+/* Phone landscape: the top bar steps aside and the player fills the screen; the tabs follow
+   below it and the page scrolls. */
 @media (max-width: 959.98px) and (max-height: 499.98px) {
   .sk-shell:has(.sk-watch) .sk-appbar { display: none; }
   .sk-shell:has(.sk-watch) .sk-main-frame.mud-main-content { padding-top: 0; }
-  .sk-shell:has(.sk-watch) .sk-main { padding: 0; }
-  .sk-shell:has(.sk-watch) .sk-watch-top {
-    position: static; height: 100dvh; margin-inline: 0;
-  }
+  .sk-shell:has(.sk-watch) .sk-watch-top { height: 100dvh; }
   .sk-shell:has(.sk-watch) .sk-watch-player,
   .sk-shell:has(.sk-watch) .sk-watch-player > .sk-player { height: 100%; aspect-ratio: auto; }
-  .sk-shell:has(.sk-watch) .sk-watch-summary,
-  .sk-shell:has(.sk-watch) .sk-watch-tabs { margin: var(--space-4) var(--space-4) 0; }
-  .sk-shell:has(.sk-watch) .sk-watch-tabs { width: auto; }
 }
 /* `contain: size` keeps the log's rows out of the row's height, so the stretched pane takes
    the player's height and the log scrolls; without it every new message grows the pane and
@@ -920,9 +978,10 @@ mark.sk-mark { background: var(--highlight); color: var(--highlight-contrast-tex
 .sk-chat-prefs-panel .sk-chat-settings-help { display: none; }
 .sk-chat-prefs-note { margin: 0; color: var(--text-secondary); font: var(--text-caption); letter-spacing: var(--text-caption-letter-spacing); }
 .sk-chat-prefs-note a { color: var(--primary); text-decoration: underline; }
-.sk-chat-prefs[data-placement="tab"] { display: flex; justify-content: flex-end; padding: var(--space-1) var(--space-2) 0; }
-.sk-watch-chat-tab { position: relative; }
-.sk-watch-chat-tab .sk-chat-prefs-panel { top: 49px; max-height: calc(100% - 49px - 96px); border: 1px solid var(--lines-default); border-top: 0; }
+/* The phone form sits in the tab bar's free end; its panel drops from under the bar over the
+   Chat panel (the tab box is its containing block) and stops short of the newest messages. */
+.sk-chat-prefs[data-placement="tab"] { display: flex; align-items: center; }
+.sk-watch-tabs .sk-chat-prefs-panel { top: 49px; max-height: calc(100% - 49px - 96px); }
 
 /* Settings › Chat (design system: ChatSettings). Chat sync is a native range drawn like MudSlider
    Color.Primary; ChatSettings sets --sk-sync-lo and --sk-sync-hi (0–1 along the track) so the
@@ -1139,18 +1198,22 @@ mark.sk-mark { background: var(--highlight); color: var(--highlight-contrast-tex
 .sk-stats-heading.network .swatch { background: var(--secondary); }
 .sk-stats-heading.stream .swatch { background: var(--tertiary); }
 .sk-stats-section.stream { grid-column: 1 / -1; padding-top: var(--space-4); border-top: 1px solid var(--divider); }
-/* Viewers (design system: Viewers; #211): one flat readout over a full-width signal, in its
-   own panel under Chapters, or at the bottom of the phone Stats tab. */
-.sk-viewers-panel[hidden], .sk-viewers-tab[hidden] { display: none !important; }
-.sk-viewers-panel, .sk-viewers-tab { container-type: inline-size; }
-.sk-viewers-panel .sk-disclosure-body { padding: 0 var(--space-4) var(--space-4); }
-/* MudCollapse leaves its wrapper scrollable; this panel has no focusable content and never
+/* Viewers (design system: Viewers; #211): one flat readout over a full-width signal, in the
+   viewer chip's drawer under the byline bar, or at the top of the phone Stats tab. The drawer
+   is a surface card on the page ground; closed it takes no height at all. */
+.sk-viewers-drawer[hidden], .sk-viewers-tab[hidden] { display: none !important; }
+.sk-viewers-drawer, .sk-viewers-tab { container-type: inline-size; }
+.sk-viewers-drawer { grid-area: viewers; min-width: 0; }
+.sk-viewers-drawer-body { padding-top: var(--space-3); }
+.sk-viewers-drawer .sk-viewers {
+  padding: var(--space-3) var(--space-4) var(--space-4);
+  border: 1px solid var(--divider); border-radius: var(--radius-md); background: var(--surface);
+}
+/* MudCollapse leaves its wrapper scrollable; this drawer has no focusable content and never
    scrolls on its own, so a stray pixel of overflow must not become a scroll region. */
-.sk-viewers-panel .mud-collapse-wrapper { overflow-y: hidden; }
+.sk-viewers-drawer .mud-collapse-wrapper { overflow-y: hidden; }
 .sk-viewers-tab { padding: 0 var(--space-4) var(--space-4); }
 .sk-disclosure-head .hint:empty { display: none; }
-/* The hint is the collapsed summary; the readout carries the peak while the panel is open. */
-.sk-viewers-panel .sk-disclosure-head[aria-expanded="true"] .hint { display: none; }
 .sk-viewers { display: block; min-width: 0; }
 .sk-viewer-readout {
   display: flex; align-items: flex-start; flex-wrap: wrap; gap: var(--space-3) var(--space-8);
@@ -1226,8 +1289,11 @@ mark.sk-mark { background: var(--highlight); color: var(--highlight-contrast-tex
   position: absolute; left: -5px; width: 9px; height: 9px; border-radius: var(--radius-full); background: var(--primary);
   box-shadow: 0 0 0 2px var(--chart-ground); transform: translateY(-50%);
 }
+/* The tag slides across its line as the playhead crosses the chart: right of the line at the
+   start, left of it at the end (--at is the playhead's 0–1 position), so it never runs past the
+   chart's edge, where the drawer clips it. */
 .sk-vchart .playhead .tag {
-  position: absolute; top: -2px; left: 6px; padding: 0 6px; border-radius: var(--radius-sm); background: var(--primary);
+  position: absolute; top: -2px; left: 6px; transform: translateX(calc(var(--at, 0) * (-100% - 12px))); padding: 0 6px; border-radius: var(--radius-sm); background: var(--primary);
   color: var(--primary-contrast-text); font: var(--text-caption); font-weight: 500; font-variant-numeric: tabular-nums; white-space: nowrap;
 }
 .sk-vchart .edge {
@@ -1295,14 +1361,16 @@ mark.sk-mark { background: var(--highlight); color: var(--highlight-contrast-tex
 .sk-details { display: flex; flex-direction: column; gap: var(--space-3); min-width: 0; }
 .sk-details-summary {
   display: grid; grid-template-columns: minmax(0, 1fr) auto;
-  grid-template-areas: "head actions" "meta meta";
-  column-gap: var(--space-4); row-gap: var(--space-2); align-items: start; min-width: 0;
+  grid-template-areas: "head head" "byline actions" "viewers viewers" "facts facts";
+  /* No row gap: the viewers row is empty until the chip opens its drawer, and a gap around an
+     empty row would show as stray space. The rows space themselves with top margins instead. */
+  column-gap: var(--space-4); row-gap: 0; align-items: center; min-width: 0;
   /* The viewer chip's two responsive steps follow the details column, not the viewport: opening
      chat narrows this column without changing the window. */
   container-type: inline-size;
 }
 .sk-details-head { grid-area: head; min-width: 0; }
-.sk-details-summary .sk-actions { grid-area: actions; display: flex; align-items: center; gap: var(--space-2); padding-top: var(--space-1); }
+.sk-details-summary .sk-actions { grid-area: actions; display: flex; align-items: center; gap: var(--space-2); }
 .sk-details-summary .sk-actions-group { display: flex; align-items: center; gap: var(--space-1); }
 /* The viewer count in the title row: icon + estimate + playhead time. It is a view control, so
    it sits outside the action group. The count uses tertiary (the stream's colour); the time is
@@ -1380,13 +1448,14 @@ mark.sk-mark { background: var(--highlight); color: var(--highlight-contrast-tex
 }
 /* The channel byline and the fact slate under the title. The avatar and name are one link to
    the channel's Twitch page; the external-link glyph says it leaves StreamKeepr. */
-.sk-details-meta { grid-area: meta; min-width: 0; display: flex; flex-direction: column; gap: var(--space-3); }
-/* The channel link and the live status share the byline row: channel left, status right. The
-   status moved here so the title row can carry the viewer chip without wrapping or squeezing
-   the title. */
-.sk-byline-row { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); min-width: 0; }
-.sk-byline-row .sk-channel-link { align-self: center; min-width: 0; flex: 1 1 auto; }
-.sk-byline-row [data-status] { flex: none; margin-left: auto; }
+/* The title has its row to itself; the byline row below it carries the channel and live status
+   on the left and the viewer chip and More actions on the right, so they read as one bar. The
+   meta wrapper dissolves so the byline and the facts are grid rows of the summary. */
+.sk-details-meta { display: contents; }
+.sk-byline-row, .sk-details-summary .sk-actions { margin-top: var(--space-2); }
+.sk-byline-row { grid-area: byline; display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-2) var(--space-3); min-width: 0; }
+.sk-byline-row .sk-channel-link { align-self: center; min-width: 0; flex: 0 1 auto; }
+.sk-byline-row [data-status] { flex: none; }
 .sk-channel-link {
   align-self: flex-start; display: inline-flex; align-items: center; gap: var(--space-2);
   max-width: 100%; margin-left: -2px; padding: 2px 6px 2px 2px;
@@ -1399,13 +1468,13 @@ mark.sk-mark { background: var(--highlight); color: var(--highlight-contrast-tex
 .sk-channel-link:hover { background: color-mix(in srgb, var(--text-primary) calc(var(--hover-opacity) * 100%), transparent); }
 .sk-channel-link:hover .ext { color: var(--primary); }
 .sk-channel-link:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+/* The facts hug their content: a short slate reads as one line, not four columns of air. */
 .sk-details-facts {
-  display: flex; flex-wrap: wrap; align-items: flex-start;
-  gap: var(--space-2) var(--space-6);
-  margin: 0; padding-top: var(--space-3); border-top: 1px solid var(--divider);
+  grid-area: facts; display: flex; flex-wrap: wrap; align-items: flex-start;
+  gap: var(--space-3) var(--space-8);
+  margin: var(--space-3) 0 0; padding-top: var(--space-3); border-top: 1px solid var(--divider);
 }
-.sk-fact { flex: 1 1 0; min-width: 88px; display: flex; flex-direction: column; gap: 2px; }
-.sk-fact.when { min-width: 180px; }
+.sk-fact { flex: 0 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .sk-fact dt {
   display: inline-flex; align-items: center; gap: var(--space-1); margin: 0;
   color: var(--text-secondary); font: var(--text-caption); letter-spacing: var(--text-caption-letter-spacing);
@@ -1425,10 +1494,8 @@ mark.sk-mark { background: var(--highlight); color: var(--highlight-contrast-tex
 /* A phone in landscape or a small tablet has room for one row of facts, like desktop. */
 @media (min-width: 600px) {
   .sk-details-summary[data-compact="true"] .sk-details-facts {
-    display: flex; flex-wrap: wrap;
+    display: flex; flex-wrap: wrap; gap: var(--space-3) var(--space-8);
   }
-  .sk-details-summary[data-compact="true"] .sk-fact { min-width: 88px; }
-  .sk-details-summary[data-compact="true"] .sk-fact.when { min-width: 180px; }
 }
 /* Buttons card: icon buttons rest in action-default (MudBlazor's button root is currentColor). */
 .sk-details-summary .sk-actions .mud-icon-button:not(:disabled) { color: var(--action-default); }

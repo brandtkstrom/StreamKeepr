@@ -32,7 +32,7 @@ public sealed class HomePlayerTests
 
         Assert.NotNull(cut.Find("[data-slot='player'] [data-sk-player]"));
         Assert.NotNull(cut.Find("[data-slot='details'] [data-recording-details]"));
-        Assert.Equal(["player", "details", "viewers"], cut.FindAll("[data-slot]").Select(s => s.GetAttribute("data-slot")));
+        Assert.Equal(["player", "details"], cut.FindAll("[data-slot]").Select(s => s.GetAttribute("data-slot")));
     }
 
     [Fact]
@@ -90,8 +90,9 @@ public sealed class HomePlayerTests
         Assert.Equal("true", cut.Find("[data-sk-stats]").GetAttribute("data-open"));
         Assert.False(cut.Find("[data-sk-stats]").HasAttribute("hidden"));
         Assert.Equal("true", cut.Find("[data-sk='stats']").GetAttribute("aria-pressed"));
-        // The viewer chart left the stats: it is the Viewers panel under the title block.
-        Assert.Single(cut.FindAll("[data-slot='viewers'] [data-viewers-panel] [data-sk='viewer-chart']"));
+        // The viewer chart left the stats: it is the viewer chip's drawer inside the title block.
+        Assert.Single(cut.FindAll("[data-slot='details'] [data-details-summary] [data-viewers-panel] [data-sk='viewer-chart']"));
+        Assert.Empty(cut.FindAll("[data-slot='viewers']"));
     }
 
     [Fact]
@@ -198,7 +199,7 @@ public sealed class HomePlayerTests
     }
 
     [Fact]
-    public async Task Below_md_the_player_sits_above_the_title_block_and_the_chat_chapters_and_stats_tabs()
+    public async Task Below_md_the_player_sits_above_the_chat_info_and_stats_tabs()
     {
         await using BunitContext context = CreateContext(out _, out TestLibraryView view);
         view.FindById["r1"] = VideoPlayerTests.Recording("r1", "First") with { HasChat = true };
@@ -206,7 +207,9 @@ public sealed class HomePlayerTests
         IRenderedComponent<Home> home = RenderShell(context, compact: true);
 
         Assert.NotNull(home.Find("[data-watch-top] [data-slot='player'] [data-sk-player]"));
-        Assert.NotNull(home.Find("[data-watch-summary] [data-details-summary]"));
+        // The title block lives in the Info tab, so nothing sits between the player and the tabs.
+        Assert.NotNull(home.Find("[role='tabpanel'] [data-watch-summary] [data-details-summary]"));
+        Assert.NotNull(home.Find("[data-watch-top] + [data-watch-tabs]"));
         Assert.Equal(
             "true",
             home.Find("[data-watch-summary] [data-details-summary]").GetAttribute("data-compact"));
@@ -217,33 +220,54 @@ public sealed class HomePlayerTests
         Assert.NotNull(home.Find("[data-watch-summary] [data-details-start]"));
         Assert.NotNull(home.Find("[data-watch-summary] [data-details-duration]"));
         Assert.Equal(
-            ["Chat", "Chapters", "Stats"],
+            ["Chat", "Info", "Stats"],
             home.FindAll("[role='tab']").Select(tab => tab.TextContent.Trim()));
+        Assert.Equal("true", home.Find("[role='tab']").GetAttribute("aria-selected"));
         Assert.Empty(home.FindAll("[data-slot='details']"));
         Assert.Empty(home.FindAll("[data-slot='viewers']"));
-        Assert.NotNull(home.Find("[role='tabpanel'] [data-sk-chat]"));
-        // The export row follows the title block, outside the tabs; the chapters are a tab.
-        Assert.NotNull(home.Find("[data-watch-summary] [data-details-extra]"));
-        Assert.NotNull(home.Find("[role='tabpanel'] [data-chapter-list]"));
+        Assert.NotNull(home.Find("[role='tabpanel'] [data-chat-tab] [data-sk-chat]"));
+        // The chat preferences control sits in the tab bar, not above the pane.
+        Assert.NotNull(home.Find("[data-watch-tabs] [data-chat-prefs][data-placement='tab']"));
+        Assert.Empty(home.FindAll("[role='tabpanel'] [data-chat-prefs]"));
+        // Info: the title block, then the export row, then the chapters.
+        Assert.NotNull(home.Find("[data-info-tab] [data-details-summary] ~ [data-details-extra]"));
+        Assert.NotNull(home.Find("[data-info-tab] [data-details-extra] ~ [data-chapters-tab] [data-chapter-list]"));
         Assert.Equal(
             "tab",
             home.Find("[role='tabpanel'] [data-sk-stats]").GetAttribute("data-chrome"));
-        // The Stats tab ends with the viewer chart, with no Viewers panel header.
-        Assert.NotNull(home.Find("[role='tabpanel'] [data-sk-stats] ~ [data-viewers-panel] [data-sk='viewer-chart']"));
+        // The Stats tab leads with the viewer chart, with no Viewers panel header.
+        Assert.NotNull(home.Find("[role='tabpanel'] [data-viewers-panel] ~ [data-sk-stats]"));
+        Assert.NotNull(home.Find("[role='tabpanel'] [data-viewers-panel] [data-sk='viewer-chart']"));
         Assert.Empty(home.FindAll("[role='tabpanel'] [data-viewers-panel] [data-collapsible-toggle]"));
         // The Chat tab owns its disclosure: the pane has no header toggle of its own.
         Assert.Empty(home.FindAll("[data-sk='chat-toggle']"));
     }
 
     [Fact]
-    public async Task Below_md_a_recording_without_chapters_has_no_chapters_tab()
+    public async Task Below_md_a_recording_without_chapters_has_no_chapters_section_in_info()
     {
         await using BunitContext context = CreateContext(out _, out TestLibraryView view);
         view.FindById["r1"] = VideoPlayerTests.Recording("r1", "First") with { HasChat = true, Chapters = [] };
 
         IRenderedComponent<Home> home = RenderShell(context, compact: true);
 
-        Assert.Equal(["Chat", "Stats"], home.FindAll("[role='tab']").Select(tab => tab.TextContent.Trim()));
+        Assert.Equal(["Chat", "Info", "Stats"], home.FindAll("[role='tab']").Select(tab => tab.TextContent.Trim()));
+        Assert.NotNull(home.Find("[data-info-tab] [data-details-summary]"));
+        Assert.Empty(home.FindAll("[data-chapters-tab]"));
+    }
+
+    [Fact]
+    public async Task Below_md_a_recording_without_chat_opens_on_info_with_no_chat_tab_or_control()
+    {
+        await using BunitContext context = CreateContext(out _, out TestLibraryView view);
+        view.FindById["r1"] = VideoPlayerTests.Recording("r1", "First") with { HasChat = false };
+
+        IRenderedComponent<Home> home = RenderShell(context, compact: true);
+
+        Assert.Equal(["Info", "Stats"], home.FindAll("[role='tab']").Select(tab => tab.TextContent.Trim()));
+        Assert.Equal("true", home.Find("[role='tab']").GetAttribute("aria-selected"));
+        Assert.Empty(home.FindAll("[data-chat-prefs]"));
+        Assert.Empty(home.FindAll("[data-sk-chat]"));
     }
 
     [Fact]

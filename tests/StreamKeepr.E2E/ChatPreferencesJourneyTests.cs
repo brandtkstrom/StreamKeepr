@@ -94,18 +94,22 @@ public sealed class ChatPreferencesJourneyTests(MockAppFixture app)
         IPage page = session.Page;
         await OpenSavedRecordingAsync(session, page);
 
-        ILocator tab = page.Locator("[role='tabpanel']");
-        ILocator trigger = tab.Locator("[data-chat-prefs][data-placement='tab']")
+        // The control sits in the tab bar's free end, beside the Chat, Info, and Stats tabs.
+        ILocator tabs = page.Locator("[data-watch-tabs]");
+        ILocator trigger = tabs.Locator("[data-chat-prefs][data-placement='tab']")
             .GetByRole(AriaRole.Button, new() { Name = "Chat preferences", Exact = true });
-        ILocator panel = tab.Locator("[data-chat-prefs][data-placement='tab'] [data-chat-prefs-panel]");
+        ILocator panel = tabs.Locator("[data-chat-prefs][data-placement='tab'] [data-chat-prefs-panel]");
         await trigger.WaitForAsync();
+        Assert.Equal(0, await page.Locator("[role='tabpanel'] [data-chat-prefs]").CountAsync());
 
         await trigger.ClickAsync();
 
         await Assertions.Expect(panel).ToBeVisibleAsync();
         LocatorBoundingBoxResult panelBox = (await panel.BoundingBoxAsync())!;
-        LocatorBoundingBoxResult log = (await tab.Locator("[data-sk='chat-log']").BoundingBoxAsync())!;
+        LocatorBoundingBoxResult bar = (await page.GetByRole(AriaRole.Tab, new() { Name = "Chat" }).BoundingBoxAsync())!;
+        LocatorBoundingBoxResult log = (await page.Locator("[role='tabpanel'] [data-sk='chat-log']").BoundingBoxAsync())!;
         Assert.True(panelBox.Width <= Phone.Width + 1, "the panel fits the phone");
+        Assert.True(panelBox.Y >= bar.Y + bar.Height - 1, "the panel drops from under the tab bar");
         Assert.True(panelBox.Y + panelBox.Height < log.Y + log.Height - 40, "chat stays visible below the panel");
 
         await page.Keyboard.PressAsync("Escape");

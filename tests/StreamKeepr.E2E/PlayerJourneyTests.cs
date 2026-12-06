@@ -413,15 +413,11 @@ public sealed class PlayerJourneyTests(MockAppFixture app)
             Math.Max(viewers.RootElement.GetProperty("durationSec").GetDouble(), samples[^1].GetProperty("at").GetDouble()),
             1);
 
-        // The Viewers panel under the title block shows once the samples load, closed by default.
-        // The title-row viewer chip carries the current-position estimate and opens the panel.
-        ILocator panel = page.Locator("[data-viewers-panel]");
-        await Assertions.Expect(panel).ToBeVisibleAsync(new() { Timeout = 10_000 });
-        ILocator toggle = panel.Locator("[data-collapsible-toggle]");
-        await Assertions.Expect(toggle).ToHaveAttributeAsync("aria-expanded", "false");
-        ILocator hint = panel.Locator("[data-viewers-hint]");
-        await Assertions.Expect(hint).ToHaveTextAsync(new Regex(@"^peak [\d,]+ at \d+:\d\d$"));
-        await Assertions.Expect(hint).ToBeVisibleAsync();
+        // The viewer chart is a drawer in the title block, closed by default: the byline bar's
+        // viewer chip carries the current-position estimate and is the drawer's only control.
+        ILocator panel = page.GetByRole(AriaRole.Region, new() { Name = "Viewer chart" });
+        await Assertions.Expect(panel).ToHaveAttributeAsync("data-expanded", "false");
+        Assert.Equal(0, await panel.Locator("[data-collapsible-toggle], [data-viewers-hint]").CountAsync());
 
         ILocator chip = page.Locator("[data-viewers-toggle]");
         await Assertions.Expect(chip).ToBeVisibleAsync();
@@ -433,13 +429,45 @@ public sealed class PlayerJourneyTests(MockAppFixture app)
         await Assertions.Expect(chip.Locator("[data-sk='viewer-count-at']"))
             .ToHaveTextAsync(new Regex(@"^\d+:\d\d$"));
 
+        // Offsets from the chip, since opening scrolls the drawer into view.
+        LocatorBoundingBoxResult chipClosed = (await chip.BoundingBoxAsync())!;
+        LocatorBoundingBoxResult factsClosed = (await page.Locator("[data-details-facts]").BoundingBoxAsync())!;
+        double factsClosedOffset = factsClosed.Y - chipClosed.Y;
         await chip.ClickAsync();
-        await Assertions.Expect(toggle).ToHaveAttributeAsync("aria-expanded", "true");
         await Assertions.Expect(chip).ToHaveAttributeAsync("aria-expanded", "true");
-        await Assertions.Expect(hint).ToBeHiddenAsync();
+        await Assertions.Expect(panel).ToHaveAttributeAsync("data-expanded", "true");
 
         ILocator readout = panel.Locator("[data-sk='viewer-readout']");
         await Assertions.Expect(readout).ToBeVisibleAsync();
+        // The open drawer sits directly under the chip and pushes the facts down by its height.
+        // Opening scrolls the drawer into view, so wait for the layout to stop moving and read
+        // every box in the same frame.
+        double[] open = await page.EvaluateAsync<double[]>("""
+            async () => {
+              const read = () => {
+                const chip = document.querySelector('[data-viewers-toggle]').getBoundingClientRect();
+                const drawer = document.querySelector('#sk-viewers-body').getBoundingClientRect();
+                const facts = document.querySelector('[data-details-facts]').getBoundingClientRect();
+                return [chip.top, chip.bottom, drawer.top, drawer.bottom, facts.top];
+              };
+              const frame = () => new Promise(resolve => requestAnimationFrame(resolve));
+              let last = read();
+              for (let still = 0, i = 0; still < 5 && i < 300; i++) {
+                await frame();
+                const next = read();
+                still = next.every((v, k) => Math.abs(v - last[k]) < 0.5) ? still + 1 : 0;
+                last = next;
+              }
+              return last;
+            }
+            """);
+        (double chipTop, double chipBottom, double drawerTop, double drawerBottom, double factsTop) =
+            (open[0], open[1], open[2], open[3], open[4]);
+        Assert.InRange(drawerTop - chipBottom, 0, 24);
+        Assert.True(factsTop >= drawerBottom, $"The facts ({factsTop}) follow the open drawer ({drawerBottom}).");
+        Assert.True(
+            factsTop - chipTop >= factsClosedOffset + (drawerBottom - drawerTop) - 1,
+            "The open drawer pushes the facts down by its height.");
         await Assertions.Expect(readout.Locator("[data-sk='viewer-now']"))
             .ToHaveTextAsync(now.ToString("N0", System.Globalization.CultureInfo.InvariantCulture));
         await Assertions.Expect(readout.Locator("[data-sk='viewer-peak']")).ToHaveTextAsync(new Regex(@"^[\d,]+$"));
@@ -479,6 +507,22 @@ public sealed class PlayerJourneyTests(MockAppFixture app)
         await Assertions.Expect(readout.Locator("[data-sk='viewer-at']"))
             .ToHaveTextAsync($"Viewers at {Timecode(position)}");
 
+        // The playhead's timecode tag stays inside the chart near its end instead of being clipped.
+        await page.Mouse.ClickAsync(box.X + (box.Width * 0.99f), box.Y + (box.Height / 2));
+        ILocator tag = chart.Locator("[data-playhead-tag]");
+        await page.WaitForFunctionAsync(
+            "() => { const s = document.querySelector('[data-playhead]')?.style.getPropertyValue('--at'); return Number(s) > 0.9; }",
+            null, new PageWaitForFunctionOptions { Timeout = 10_000 });
+        LocatorBoundingBoxResult tagBox = (await tag.BoundingBoxAsync())!;
+        Assert.True(tagBox.X + tagBox.Width <= box.X + box.Width + 1,
+            $"The playhead tag ends at {tagBox.X + tagBox.Width}, past the chart's right edge {box.X + box.Width}.");
+        await page.Mouse.ClickAsync(box.X + (box.Width * 0.75f), box.Y + (box.Height / 2));
+        await page.WaitForFunctionAsync(
+            "([t, tol]) => Math.abs(document.querySelector('[data-sk=video]').currentTime - t) <= tol",
+            new object[] { target, 2.0 },
+            new PageWaitForFunctionOptions { Timeout = 10_000 });
+        position = await page.Locator("[data-sk='video']").EvaluateAsync<double>("v => v.currentTime");
+
         // The Statistics overlay's Stream row shows the same count at the playhead.
         await page.Locator("[data-sk='stats']").ClickAsync();
         ILocator stream = page.Locator("[data-sk-player] [data-sk='stats-stream']");
@@ -489,7 +533,7 @@ public sealed class PlayerJourneyTests(MockAppFixture app)
 
         await new LibraryJourneyTests(app).AssertAxeCleanAsync(page, "player-viewers");
 
-        // On a phone the Stats tab ends with the chart; the readout stacks above the full-width chart.
+        // On a phone the Stats tab leads with the chart; the readout stacks above the full-width chart.
         await using Journey phone = await OpenAsync(app, viewport: new() { Width = 375, Height = 812 });
         page = phone.Page;
         await page.GotoAsync(new Uri(new Uri(page.Url), href).ToString(),

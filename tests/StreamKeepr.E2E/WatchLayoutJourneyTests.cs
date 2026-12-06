@@ -38,15 +38,20 @@ public sealed class WatchLayoutJourneyTests(MockAppFixture app)
             "el => getComputedStyle(el).borderTopLeftRadius"));
 
         ILocator chatTab = page.GetByRole(AriaRole.Tab, new() { Name = "Chat" });
-        ILocator chaptersTab = page.GetByRole(AriaRole.Tab, new() { Name = "Chapters" });
+        ILocator infoTab = page.GetByRole(AriaRole.Tab, new() { Name = "Info" });
         ILocator statsTab = page.GetByRole(AriaRole.Tab, new() { Name = "Stats" });
         await chatTab.WaitForAsync();
         Assert.Equal("true", await chatTab.GetAttributeAsync("aria-selected"));
-        // This recording has no chapters, so it has no Chapters tab; the export row and actions
-        // stay with the title block, outside the tabs.
-        Assert.Equal(0, await chaptersTab.CountAsync());
-        Assert.Equal(0, await page.GetByRole(AriaRole.Tab, new() { Name = "Details" }).CountAsync());
-        await Assertions.Expect(statsTab).ToBeVisibleAsync();
+        // Chat, Info, and Stats: the title block, export row, and chapters live in Info, so
+        // nothing sits between the player and the tabs and Chat gets the rest of the screen.
+        Assert.Equal(
+            ["Chat", "Info", "Stats"],
+            (await page.GetByRole(AriaRole.Tab).AllInnerTextsAsync()).Select(text => text.Trim()));
+        Assert.Equal(0, await page.Locator("[data-watch-top] ~ [data-watch-summary]").CountAsync());
+        // The chat preferences control rides in the tab bar while Chat is selected.
+        await Assertions.Expect(
+            page.Locator("[data-watch-tabs] [data-chat-prefs][data-placement='tab'] button").First)
+            .ToBeVisibleAsync();
         Assert.True(await page.Locator("[role='tabpanel'] [data-sk-chat]").IsVisibleAsync());
         // The tab form has no header and no Close control; the tab owns the disclosure (#333).
         Assert.Equal(0,
@@ -63,32 +68,47 @@ public sealed class WatchLayoutJourneyTests(MockAppFixture app)
         Assert.Equal("true", await stats.GetAttributeAsync("data-open"));
         Assert.False(await page.Locator("[role='tabpanel'] [data-sk-chat]").IsVisibleAsync());
 
-        await ScrollTopAsync(page);
+        // The chat preferences control only shows while Chat is the selected tab.
+        await Assertions.Expect(
+            page.Locator("[data-watch-tabs] [data-chat-prefs][data-placement='tab'] button").First)
+            .ToBeHiddenAsync();
+
+        // Info holds the title block, then the export row.
+        await infoTab.ClickAsync();
+        await Assertions.Expect(infoTab).ToHaveAttributeAsync("aria-selected", "true");
+        await Assertions.Expect(
+            page.Locator("[role='tabpanel'] [data-info-tab] [data-details-summary]")).ToBeVisibleAsync();
+        Assert.Equal(0, await page.Locator("[data-chapters-tab]").CountAsync());
+
         await chatTab.ClickAsync();
         await Assertions.Expect(page.Locator("[role='tabpanel'] [data-sk-chat]")).ToBeVisibleAsync();
 
-        // Scroll the main column to its end; the sticky player keeps its place under the bar.
-        await page.Locator("main").EvaluateAsync("el => { el.scrollTop = el.scrollHeight; }");
-        await page.WaitForFunctionAsync("() => document.querySelector('main').scrollTop > 100");
-        LocatorBoundingBoxResult stuck = (await player.BoundingBoxAsync())!;
+        // In portrait the watch view fills the screen: the main column does not scroll, the
+        // player stays under the bar, and the tab panels reach the bottom of the viewport.
         double appBar = await page.EvaluateAsync<double>(
             "() => parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--appbar-height-dense'))");
+        LocatorBoundingBoxResult stuck = (await player.BoundingBoxAsync())!;
         Assert.InRange((double)stuck.Y, appBar - 1, appBar + 1);
-        Assert.True(stuck.Y + stuck.Height <= Phone.Height,
-            $"the player leaves the viewport: {stuck.Y} + {stuck.Height}");
+        Assert.True(await page.Locator("main").EvaluateAsync<bool>(
+            "el => el.scrollHeight <= el.clientHeight + 1"), "the main column scrolls");
+        LocatorBoundingBoxResult tabs = (await page.Locator("[data-watch-tabs]").BoundingBoxAsync())!;
+        Assert.InRange((double)(tabs.Y + tabs.Height), Phone.Height - 2, Phone.Height + 1);
 
         await AssertNoSidewaysScrollAsync(page, "watch-phone");
         await page.ScreenshotAsync(new() { Path = Path.Combine(app.ArtifactsDirectory, "watch-phone.png") });
         await new LibraryJourneyTests(app).AssertAxeCleanAsync(page, "watch-phone");
 
-        // A recording with chapters adds the Chapters tab before Stats, holding the list.
+        // A recording with chapters lists them in Info, under the title block. This one has
+        // no chat, so it has no Chat tab and opens on Info.
         await session.GotoAsync(app.BaseUrl);
         await OpenRecordingAsync(page, "Chat picks the route");
         await SettleAsync(page, compact: true);
-        ILocator chapters = page.GetByRole(AriaRole.Tab, new() { Name = "Chapters" });
-        await chapters.ClickAsync();
-        await Assertions.Expect(chapters).ToHaveAttributeAsync("aria-selected", "true");
-        await Assertions.Expect(page.Locator("[role='tabpanel'] [data-chapter-list]")).ToBeVisibleAsync();
+        ILocator info = page.GetByRole(AriaRole.Tab, new() { Name = "Info" });
+        await Assertions.Expect(info).ToHaveAttributeAsync("aria-selected", "true");
+        Assert.Equal(0, await page.GetByRole(AriaRole.Tab, new() { Name = "Chat" }).CountAsync());
+        await Assertions.Expect(
+            page.Locator("[role='tabpanel'] [data-info-tab] [data-chapters-tab] [data-chapter-list]"))
+            .ToBeVisibleAsync();
     }
 
     [Fact]
@@ -174,13 +194,20 @@ public sealed class WatchLayoutJourneyTests(MockAppFixture app)
         Assert.True(Math.Abs(atDivider.X + atDivider.Width - drawerBox.X) <= 1,
             $"the player ends at {atDivider.X + atDivider.Width}px, the divider at {drawerBox.X}px");
 
-        // The content below keeps its 16px side padding instead of reaching the divider.
-        ILocator details = page.Locator("[data-slot='details']");
-        ILocator stats = page.Locator("[data-slot='viewers']");
-        Assert.Equal("16px", await details.EvaluateAsync<string>("el => getComputedStyle(el).paddingRight"));
-        Assert.Equal("16px", await stats.EvaluateAsync<string>("el => getComputedStyle(el).paddingRight"));
+        // The content below keeps a 16px gutter on both sides instead of reaching the edges.
+        // The details slot dissolves into the watch grid on a wide view, so measure the boxes
+        // that paint: the title block and Chapters.
+        double[] edges = await page.EvaluateAsync<double[]>("""
+            () => {
+              const boxes = [...document.querySelectorAll("[data-slot='details'] > *")]
+                .map(el => el.getBoundingClientRect()).filter(b => b.width > 0);
+              return [Math.min(...boxes.map(b => b.left)), Math.max(...boxes.map(b => b.right))];
+            }
+            """);
+        Assert.InRange(edges[0], 15, 17);
+        Assert.InRange(drawerBox.X - edges[1], 15, 17);
         LocatorBoundingBoxResult playerBox = (await player.BoundingBoxAsync())!;
-        LocatorBoundingBoxResult detailsBox = (await details.BoundingBoxAsync())!;
+        LocatorBoundingBoxResult detailsBox = (await page.Locator("[data-details-summary]").BoundingBoxAsync())!;
         Assert.True(detailsBox.Y >= playerBox.Y + playerBox.Height - 1, "details sit below the player");
 
         // The open drawer is the page under test: no sideways scroll, and axe clean.
@@ -355,8 +382,11 @@ public sealed class WatchLayoutJourneyTests(MockAppFixture app)
         // The component measures on first render. No seeded recording has a title long enough
         // to exercise both steps, so this test calls the same module with changing text; the
         // component's invocation is covered by RecordingDetailsTests.
+        // This recording has no chapters, so the title block has the whole row under the player
+        // and the medium title is sized for that full width.
         const string mediumDesktop =
-            "A medium-length recording title that fills more than one line at the desktop width, wraps onto a second line, and still stops well before the third line";
+            "A medium-length recording title that wraps onto a second line at the desktop width " +
+            "when the title block has the whole row to itself and nothing beside it";
         Assert.Equal("1", await SetTitleAsync(page, mediumDesktop));
         Assert.Equal("20px", await TitleFontSizeAsync(page));
 
@@ -369,8 +399,12 @@ public sealed class WatchLayoutJourneyTests(MockAppFixture app)
         Assert.Equal("24px", await TitleFontSizeAsync(page));
 
         // Compact repeats the two steps at their smaller sizes: 18px and 16px over a 20px base.
+        // On a phone the title block lives in the Info tab, which must be showing to measure.
         await page.SetViewportSizeAsync(Phone.Width, Phone.Height);
         await SettleAsync(page, compact: true);
+        await page.GetByRole(AriaRole.Tab, new() { Name = "Info" }).ClickAsync();
+        await Assertions.Expect(page.Locator("[role='tabpanel'] [data-info-tab] [data-details-summary]"))
+            .ToBeVisibleAsync();
 
         const string mediumCompact = "A medium-length title that wraps once";
         Assert.Equal("1", await SetTitleAsync(page, mediumCompact));
