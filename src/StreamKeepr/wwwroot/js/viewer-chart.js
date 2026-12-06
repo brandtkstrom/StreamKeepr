@@ -572,7 +572,10 @@ export function placeViewerPlayhead(chart, geometry, seconds, count) {
   const playhead = chart?.querySelector("[data-playhead]");
   if (!playhead || !geometry) return;
 
+  const at = Math.min(1, Math.max(0, seconds / geometry.domain));
   playhead.style.left = percent(seconds / geometry.domain);
+  // The tag reads --at to slide from the line's right (start) to its left (end), staying inside.
+  playhead.style.setProperty("--at", String(Number.isFinite(at) ? at : 0));
   const knob = playhead.querySelector("[data-playhead-knob]");
   if (knob) {
     knob.hidden = !Number.isFinite(count);

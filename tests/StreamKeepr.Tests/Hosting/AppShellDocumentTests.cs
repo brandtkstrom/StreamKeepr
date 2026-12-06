@@ -251,14 +251,12 @@ public sealed class AppShellDocumentTests
         Assert.Contains("Back to library", html);
         Assert.Contains("data-shell", html);
         Assert.Contains("data-slot=\"player\"", html);
-        Assert.Contains("data-slot=\"viewers\"", html);
         Assert.Contains("data-slot=\"details\"", html);
+        // The viewer chart is the title block's drawer now, not a slot of its own.
+        Assert.DoesNotContain("data-slot=\"viewers\"", html);
         Assert.True(
             html.IndexOf("data-slot=\"player\"", StringComparison.Ordinal) <
             html.IndexOf("data-slot=\"details\"", StringComparison.Ordinal));
-        Assert.True(
-            html.IndexOf("data-slot=\"details\"", StringComparison.Ordinal) <
-            html.IndexOf("data-slot=\"viewers\"", StringComparison.Ordinal));
     }
 
     [Fact]
