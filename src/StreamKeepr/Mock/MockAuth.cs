@@ -44,7 +44,7 @@ public static class MockAuth
         services.AddOptions<MockAuthOptions>()
             .BindConfiguration(MockAuthOptions.SectionName)
             .Validate(
-                options => AuthOptions.IsValidLogin(TwitchLogin.Normalize(options.Login)),
+                options => TwitchLogin.IsValid(TwitchLogin.Normalize(options.Login)),
                 $"{MockAuthOptions.SectionName}:{nameof(MockAuthOptions.Login)} must be a valid Twitch login.")
             .ValidateOnStart();
 
