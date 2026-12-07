@@ -154,6 +154,24 @@ describe("watch-data.js", () => {
       expect(fetch.count("timeline")).toBe(1);
     });
 
+    it("lets a later subscriber retry a resource whose first load failed", async () => {
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+      let respond = () => 500;
+      const fetch = fakeFetch({ timeline: (id) => respond(id) });
+      store = createWatchDataStore({ fetch });
+      store.acquire("r1", { resources: ["timeline"], live: false });
+      await flush();
+      expect(warn).toHaveBeenCalledOnce();
+
+      respond = (id) => timelineBody(id);
+      const onTimeline = vi.fn();
+      store.acquire("r1", { resources: ["timeline"], live: false, onTimeline });
+      await flush();
+
+      expect(fetch.count("timeline")).toBe(2);
+      expect(onTimeline).toHaveBeenCalledOnce();
+    });
+
     it("keeps polling while any subscriber is live, and stops when none is", async () => {
       const fetch = fakeFetch();
       store = createWatchDataStore({ fetch, refreshMs: 1_000 });
@@ -357,6 +375,28 @@ describe("watch-data.js", () => {
       expect(fetch.count("viewers")).toBe(2);
 
       chart.setLive(true); // reopened
+      await flush();
+      chart.finish();
+      await flush();
+      expect(fetch.count("viewers")).toBe(3);
+    });
+
+    it("lets the next finish trigger retry a final /viewers fetch that failed", async () => {
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+      let respond = (id) => viewersBody(id);
+      const fetch = fakeFetch({ viewers: (id) => respond(id) });
+      store = createWatchDataStore({ fetch });
+      const chart = store.acquire("r1", { resources: ["viewers"], live: true });
+      const other = store.acquire("r1", { resources: ["viewers"], live: true });
+      await flush();
+
+      respond = () => 500;
+      chart.finish();
+      await flush();
+      expect(warn).toHaveBeenCalledOnce();
+
+      respond = (id) => viewersBody(id);
+      other.finish();
       await flush();
       chart.finish();
       await flush();

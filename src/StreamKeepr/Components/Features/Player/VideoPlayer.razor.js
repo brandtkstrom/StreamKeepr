@@ -22,7 +22,7 @@ import { iconMarkup, setIcon } from "/js/island-icons.js";
 import { isLiveState } from "/js/recording-state.js";
 import { createMediaSession } from "/js/media-session.js";
 import { EMPTY_TIMELINE, formatMediaGapTooltip } from "/js/recording-timeline.js";
-import { createWatchDataStore, watchData as pageWatchData } from "/js/watch-data.js";
+import { resolveWatchData } from "/js/watch-data.js";
 import {
   adjacentMediaGapTime,
   findSeekCutNear,
@@ -89,12 +89,13 @@ export function createPlayer(
     MediaMetadata = globalThis.MediaMetadata,
   } = {},
 ) {
+  // Progress saves use the page's fetch unless one is given; the timeline goes through the store.
   const fetch = customFetch ?? globalThis.fetch;
-  const ownWatchData = !watchData && (customFetch !== undefined || timelineRefreshMs !== undefined);
-  const timelineStore = watchData
-    ?? (ownWatchData
-      ? createWatchDataStore({ fetch: customFetch, refreshMs: timelineRefreshMs })
-      : pageWatchData);
+  const { store: timelineStore, owned: ownWatchData } = resolveWatchData({
+    watchData,
+    fetch: customFetch,
+    refreshMs: timelineRefreshMs,
+  });
   const doc = root.ownerDocument;
   const el = Object.fromEntries(HOOKS.map((name) => [name, root.querySelector(`[data-sk="${name}"]`)]));
   const video = el.video;

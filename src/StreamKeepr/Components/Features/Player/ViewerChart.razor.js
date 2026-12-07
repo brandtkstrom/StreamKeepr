@@ -16,7 +16,7 @@ import {
   viewerSummary,
 } from "/js/viewer-chart.js";
 import { isLiveState } from "/js/recording-state.js";
-import { createWatchDataStore, EMPTY_VIEWERS, watchData as pageWatchData } from "/js/watch-data.js";
+import { EMPTY_VIEWERS, resolveWatchData } from "/js/watch-data.js";
 
 // The Viewers panel's chart island (design system: Viewers; the chart itself is #211, wall clock
 // and media gaps are ADR-0019). It holds an active watch-data subscription to the samples and
@@ -42,15 +42,14 @@ export function formatViewersPeak(samples) {
  * @param {Element} root
  * @param {{
  *   dotNet?: object | null,
- *   watchData?: ReturnType<typeof createWatchDataStore>,
+ *   watchData?: ReturnType<typeof import("/js/watch-data.js").createWatchDataStore>,
  *   fetch?: typeof globalThis.fetch,
  *   refreshMs?: number,
  * }} [deps] Without `watchData`, the page's store; a custom `fetch` or `refreshMs` without it
  *   gets a store of its own, so a test never shares the page's.
  */
 export function createViewerChart(root, { dotNet = null, watchData, fetch, refreshMs } = {}) {
-  const ownStore = !watchData && (fetch !== undefined || refreshMs !== undefined);
-  const store = watchData ?? (ownStore ? createWatchDataStore({ fetch, refreshMs }) : pageWatchData);
+  const { store, owned: ownStore } = resolveWatchData({ watchData, fetch, refreshMs });
   const el = Object.fromEntries(HOOKS.map((name) => [name, root.querySelector(`[data-sk="${name}"]`)]));
   const hint = () => root.closest("[data-viewers-panel]")?.querySelector("[data-viewers-hint]") ?? null;
   const listeners = new AbortController();

@@ -12,6 +12,9 @@
 
 import { fetchTimeline, TIMELINE_REFRESH_MS } from "/js/recording-timeline.js";
 
+/** The live refresh cadence for both resources. */
+export const WATCH_DATA_REFRESH_MS = TIMELINE_REFRESH_MS;
+
 export const EMPTY_VIEWERS = Object.freeze({
   recordingId: null,
   durationSec: 0,
@@ -64,9 +67,23 @@ export async function fetchViewers(recordingId, { fetch = globalThis.fetch?.bind
   return parseViewers(body, recordingId);
 }
 
+// Per resource: its fetch, its name in a warning, its subscriber callback, and whether a response
+// loaded after a capture finish is final, so later finish triggers have nothing left to fetch.
+// /timeline says so itself (`state: "complete"`); /viewers has no state to tell a final answer
+// from an early one, so any successful load after the finish is final (one fetch per finish).
 const RESOURCES = Object.freeze({
-  timeline: { load: fetchTimeline, what: "recording timeline", callback: "onTimeline" },
-  viewers: { load: fetchViewers, what: "viewer samples", callback: "onViewers" },
+  timeline: {
+    load: fetchTimeline,
+    label: "recording timeline",
+    callback: "onTimeline",
+    isFinal: (data) => data.state === "complete",
+  },
+  viewers: {
+    load: fetchViewers,
+    label: "viewer samples",
+    callback: "onViewers",
+    isFinal: () => true,
+  },
 });
 
 /**
@@ -86,7 +103,7 @@ const RESOURCES = Object.freeze({
  */
 export function createWatchDataStore({
   fetch = (...args) => globalThis.fetch(...args),
-  refreshMs = TIMELINE_REFRESH_MS,
+  refreshMs = WATCH_DATA_REFRESH_MS,
 } = {}) {
   /** @type {Map<string, Map<WatchResource, ReturnType<typeof createSlot>>>} */
   const entries = new Map();
@@ -137,19 +154,18 @@ export function createWatchDataStore({
     if (slot.request || typeof fetch !== "function") return;
     const controller = new AbortController();
     slot.request = controller;
-    const { load: fetchResource, what } = RESOURCES[slot.resource];
+    const { load: fetchResource, label, isFinal } = RESOURCES[slot.resource];
 
     void (async () => {
       try {
         const data = await fetchResource(slot.recordingId, { fetch, signal: controller.signal });
         if (controller.signal.aborted || !data) return;
-        if (slot.resource === "timeline" && slot.finishing && data.state === "complete")
-          slot.settled = true;
+        if (slot.finishing && isFinal(data)) slot.settled = true;
         publish(slot, data);
       } catch (error) {
         if (controller.signal.aborted) return;
         // Keep what is shown; the next refresh or trigger tries again.
-        console.warn(`Stream Keepr: ${what} could not be loaded.`, error);
+        console.warn(`Stream Keepr: ${label} could not be loaded.`, error);
       } finally {
         if (slot.request === controller) slot.request = null;
       }
@@ -173,8 +189,6 @@ export function createWatchDataStore({
   function finishSlot(slot) {
     if (slot.settled) return;
     slot.finishing = true;
-    // /viewers has no state to tell a final answer from an early one: one fetch per transition.
-    if (slot.resource === "viewers") slot.settled = true;
     load(slot);
   }
 
@@ -211,12 +225,13 @@ export function createWatchDataStore({
     let disposed = false;
 
     for (const slot of slots) {
-      const first = slot.subscribers.size === 0;
       slot.subscribers.add(subscriber);
       if (subscriber.live) reopen(slot);
       syncTimer(slot);
-      if (first && !slot.snapshot) load(slot);
-      else if (slot.snapshot) subscriber.handlers[RESOURCES[slot.resource].callback]?.(slot.snapshot);
+      // Nothing cached yet: load it, joining the first subscriber's request when one is in
+      // flight, or retrying when that one failed.
+      if (!slot.snapshot) load(slot);
+      else subscriber.handlers[RESOURCES[slot.resource].callback]?.(slot.snapshot);
     }
 
     return {
@@ -269,12 +284,12 @@ export function createWatchDataStore({
       viewers: snapshot(recordingId, "viewers"),
       onChange,
     };
-    let set = observers.get(recordingId);
-    if (!set) {
-      set = new Set();
-      observers.set(recordingId, set);
+    let forRecording = observers.get(recordingId);
+    if (!forRecording) {
+      forRecording = new Set();
+      observers.set(recordingId, forRecording);
     }
-    set.add(observer);
+    forRecording.add(observer);
 
     return {
       get timeline() {
@@ -310,3 +325,15 @@ export function createWatchDataStore({
 
 /** The page's store: every island on the watch page shares it unless a test injects another. */
 export const watchData = createWatchDataStore();
+
+/**
+ * The store an island uses: the one it was given; else, when it was given its own `fetch` or
+ * `refreshMs` (a test), an isolated store it owns and must `reset()` on dispose; else the page's.
+ * @param {{ watchData?: ReturnType<typeof createWatchDataStore>, fetch?: typeof globalThis.fetch, refreshMs?: number }} deps
+ */
+export function resolveWatchData({ watchData: given, fetch, refreshMs }) {
+  if (given) return { store: given, owned: false };
+  if (fetch !== undefined || refreshMs !== undefined)
+    return { store: createWatchDataStore({ fetch, refreshMs }), owned: true };
+  return { store: watchData, owned: false };
+}
