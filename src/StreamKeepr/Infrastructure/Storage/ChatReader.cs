@@ -1,5 +1,3 @@
-using Microsoft.Extensions.Options;
-using StreamKeepr.Configuration;
 using StreamKeepr.Infrastructure.Records;
 
 namespace StreamKeepr.Infrastructure.Storage;
@@ -7,13 +5,12 @@ namespace StreamKeepr.Infrastructure.Storage;
 /// <summary>
 /// Reads bounded media-time windows and newest-N tails of a session's chat from the record
 /// store and applies tombstones, deduplication, and the per-recording sync offset. A media
-/// window becomes a wall-clock <c>At</c> range through the cached part timeline, so each read
-/// is one indexed range query by session.
+/// window becomes a wall-clock <c>At</c> range through the cached recording timeline, so each
+/// read is one indexed range query by session.
 /// </summary>
 public sealed class ChatReader(
     ChatLogStore store,
-    ChatTimelineCache timelines,
-    IOptions<ChatOptions> options)
+    RecordingTimelineCache timelines)
 {
     /// <summary>The largest per-recording sync nudge, in either direction.</summary>
     public const double MaxSyncOffsetSeconds = 30;
@@ -68,33 +65,25 @@ public sealed class ChatReader(
         double emptyFrom = tail ? playhead : fromSec;
         double emptyTo = tail ? playhead : toSec;
 
-        string directory;
-        try
-        {
-            directory = store.SessionDirectory(summary);
-        }
-        catch (ArgumentException)
+        RecordingTimelineResult lookup = await timelines.GetAsync(summary, ct);
+        RecordingTimeline timeline = lookup.Timeline;
+        int leadIn = (int)timeline.LeadInSeconds;
+        if (!lookup.IsPathValid)
         {
             return Empty(
                 summary, emptyFrom, emptyTo, syncOffsetSec,
-                ChatStates.Unavailable, false, ChatSources.None);
+                ChatStates.Unavailable, false, ChatSources.None, leadIn);
         }
 
         ChatSessionRow? chat = await store.FindChatAsync(summary.Id, ct);
         bool hasChat = chat is not null;
         string source = chat?.Source ?? ChatSources.None;
-        int leadIn = chat?.LeadInSeconds ?? options.Value.LeadInSeconds;
 
-        IReadOnlyList<TimelinePart> parts = await timelines.GetPartsAsync(
-            summary.Id, directory, summary.IsRecording, ct);
-        IReadOnlyList<AdBreak> adBreaks = await store.ReadAdBreaksAsync(summary.Id, ct);
-        ChatTimeline timeline = ChatTimeline.From(
-            RecordingTimeline.Create(summary.StartedAt, leadIn, parts, adBreaks));
         if (!timeline.HasParts)
         {
             string state = summary.IsRecording ? ChatStates.Starting : ChatStates.Unavailable;
             return Empty(
-                summary, emptyFrom, emptyTo, syncOffsetSec, state, hasChat, source);
+                summary, emptyFrom, emptyTo, syncOffsetSec, state, hasChat, source, leadIn);
         }
 
         double from = tail
@@ -150,7 +139,7 @@ public sealed class ChatReader(
     /// before it; otherwise the mapped time lies in [from - offset, to - offset]. Null when the
     /// window covers no recorded part.
     /// </summary>
-    private static WallWindow? WallBounds(ChatTimeline timeline, double from, double to, double offset)
+    private static WallWindow? WallBounds(RecordingTimeline timeline, double from, double to, double offset)
     {
         bool openStart = from <= 0;
         double rawFrom = openStart ? double.NegativeInfinity : from - offset - BoundarySlackSeconds;
@@ -300,7 +289,7 @@ public sealed class ChatReader(
 
     private static IReadOnlyList<ChatQueryGap> BuildGaps(
         IReadOnlyList<ChatEventRow> events,
-        ChatTimeline timeline,
+        RecordingTimeline timeline,
         double from,
         double to,
         double offset)
@@ -312,20 +301,22 @@ public sealed class ChatReader(
             {
                 ChatEventKinds.Gap or ChatEventKinds.Dropped when gap.FromAt is { } start &&
                                                                   gap.ToAt is { } end =>
-                    (Shifted(timeline.MapGapEndToMedia(start)), Shifted(timeline.MapGapEndToMedia(end)),
+                    (Shifted(timeline.SnapToMedia(DateTimeOffset.FromUnixTimeMilliseconds(start))),
+                        Shifted(timeline.SnapToMedia(DateTimeOffset.FromUnixTimeMilliseconds(end))),
                         (end - start) / 1000d),
 
                 // A truncated log is open-ended: nothing after the cap was captured.
                 ChatEventKinds.Truncated =>
-                    (Shifted(timeline.MapGapEndToMedia(gap.FromAt ?? gap.At)), to, double.NaN),
+                    (Shifted(timeline.SnapToMedia(DateTimeOffset.FromUnixTimeMilliseconds(gap.FromAt ?? gap.At))),
+                        to, double.NaN),
 
                 _ => (null, null, 0),
             };
             AddGap(gapFrom, gapTo, seconds);
         }
 
-        foreach ((double mediaAt, double seconds) in timeline.PartGaps())
-            AddGap(Shifted(mediaAt), Shifted(mediaAt), seconds);
+        foreach (MediaGap gap in timeline.MediaGaps)
+            AddGap(Shifted(gap.MediaAt), Shifted(gap.MediaAt), gap.Seconds);
 
         // Gaps sit on the same shifted timeline as messages, so the two never drift apart.
         double? Shifted(double? mapped) => mapped is { } value ? ShownAt(value, offset) : null;
@@ -349,20 +340,21 @@ public sealed class ChatReader(
         return gaps;
     }
 
-    private ChatQueryResult Empty(
+    private static ChatQueryResult Empty(
         RecordingSummary summary,
         double fromSec,
         double toSec,
         double syncOffsetSec,
         string state,
         bool hasChat,
-        string source) =>
+        string source,
+        int leadInSec) =>
         new(
             summary.Id,
             state,
             hasChat,
             source,
-            options.Value.LeadInSeconds,
+            leadInSec,
             fromSec,
             toSec,
             Math.Clamp(syncOffsetSec, -MaxSyncOffsetSeconds, MaxSyncOffsetSeconds),
@@ -378,7 +370,7 @@ public sealed class ChatReader(
     /// One query's view of a session's log: which rows it shows, where, and how. It remembers the
     /// ids it has admitted (to drop duplicates) and removed (to redact replies that quote them).
     /// </summary>
-    private sealed class LogView(string sessionId, ChatTimeline timeline, ChatTombstones tombstones, double offset)
+    private sealed class LogView(string sessionId, RecordingTimeline timeline, ChatTombstones tombstones, double offset)
     {
         private readonly HashSet<string> _seen = new(StringComparer.Ordinal);
         private readonly HashSet<string> _removed = new(StringComparer.Ordinal);
@@ -408,11 +400,14 @@ public sealed class ChatReader(
 
         /// <summary>Like <see cref="Admit"/> and <see cref="Media"/>, without remembering anything.</summary>
         public bool IsShown(ChatMessageRow row) =>
-            row.Text is not null && !tombstones.Removes(row) && timeline.MapToMedia(row.At) is not null;
+            row.Text is not null && !tombstones.Removes(row) &&
+            timeline.MapToMedia(DateTimeOffset.FromUnixTimeMilliseconds(row.At)) is not null;
 
         /// <summary>Where the row shows on the media timeline after the offset; null outside every part.</summary>
         public double? Media(ChatMessageRow row) =>
-            timeline.MapToMedia(row.At) is { } mapped ? ShownAt(mapped, offset) : null;
+            timeline.MapToMedia(DateTimeOffset.FromUnixTimeMilliseconds(row.At)) is { } mapped
+                ? ShownAt(mapped, offset)
+                : null;
 
         public ChatQueryMessage ToQueryMessage(ChatMessageRow row, double media) =>
             ChatQueryProjection.From(row, media, tombstones.RedactsReply(row, _removed));

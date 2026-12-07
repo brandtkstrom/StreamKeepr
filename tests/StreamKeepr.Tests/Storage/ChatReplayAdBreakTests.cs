@@ -10,7 +10,7 @@ namespace StreamKeepr.Tests.Storage;
 /// after it shift by the announced length to stay synchronized with post-ad media, and the ad
 /// break surfaces as a zero-width media-point gap divider.
 /// </summary>
-public sealed class ChatTimelineAdBreakTests : IDisposable
+public sealed class ChatReplayAdBreakTests : IDisposable
 {
     private static readonly DateTimeOffset StartedAt =
         new(2026, 12, 1, 18, 0, 0, TimeSpan.Zero);
@@ -18,7 +18,7 @@ public sealed class ChatTimelineAdBreakTests : IDisposable
     private readonly string _root = Path.Combine(
         Path.GetTempPath(), "streamkeepr-tests", Guid.NewGuid().ToString("N"));
 
-    public ChatTimelineAdBreakTests() => Directory.CreateDirectory(_root);
+    public ChatReplayAdBreakTests() => Directory.CreateDirectory(_root);
 
     public void Dispose()
     {
@@ -27,22 +27,24 @@ public sealed class ChatTimelineAdBreakTests : IDisposable
     }
 
     [Fact]
-    public void Chat_timeline_omits_messages_during_an_ad_break_and_keeps_post_ad_messages_in_sync()
+    public void Recording_timeline_omits_messages_during_an_ad_break_and_keeps_post_ad_messages_in_sync()
     {
         DateTimeOffset pdt = StartedAt.AddSeconds(12);
-        ChatTimeline timeline = ChatTimeline.Create(
-            [new TimelinePart(1, pdt, 100)],
+        RecordingTimeline timeline = RecordingTimeline.Create(
+            StartedAt,
             leadInSeconds: 12,
+            [new TimelinePart(1, pdt, 100)],
             [new AdBreak(1, pdt.AddSeconds(30), 60)]);
 
         // Before ad break: wall 10s -> media 10s.
-        Assert.Equal(10, timeline.MapToMedia(StartedAt.AddSeconds(10).ToUnixTimeMilliseconds()));
+        Assert.Equal(10, timeline.MapToMedia(StartedAt.AddSeconds(10)));
         // Inside ad break (wall 30..90s): omitted.
-        Assert.Null(timeline.MapToMedia(StartedAt.AddSeconds(50).ToUnixTimeMilliseconds()));
+        Assert.Null(timeline.MapToMedia(StartedAt.AddSeconds(50)));
         // After ad break: wall 100s -> media 40s (30s pre-ad + 10s post-ad).
-        Assert.Equal(40, timeline.MapToMedia(StartedAt.AddSeconds(100).ToUnixTimeMilliseconds()));
+        Assert.Equal(40, timeline.MapToMedia(StartedAt.AddSeconds(100)));
         // Reported as a zero-width media-point gap at 30s of length 60s.
-        Assert.Equal([(30d, 60d)], timeline.PartGaps());
+        MediaGap gap = Assert.Single(timeline.MediaGaps);
+        Assert.Equal(new MediaGap(MediaGapKind.AdBreak, 30, 30, 60), gap);
     }
 
     [Fact]
@@ -52,7 +54,7 @@ public sealed class ChatTimelineAdBreakTests : IDisposable
         var records = new ChatTestRecords(_root);
         var options = new ChatOptions { LeadInSeconds = 12 };
         ChatLogStore store = records.CreateStore(options, clock);
-        ChatReader reader = ChatTestRecords.CreateReader(store, options);
+        ChatReader reader = records.CreateReader(store, options);
 
         var summary = new RecordingSummary(
             "20261201T180000Z_1",

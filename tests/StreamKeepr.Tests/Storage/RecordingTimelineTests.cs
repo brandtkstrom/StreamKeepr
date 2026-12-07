@@ -258,4 +258,75 @@ public sealed class RecordingTimelineTests
             ],
             timeline.MediaGaps);
     }
+
+    [Fact]
+    public void MapToMedia_maps_interiors_boundaries_omits_gaps_and_prefers_earliest_overlap()
+    {
+        DateTimeOffset pdt1 = StartedAt.AddSeconds(10);
+        RecordingTimeline timeline = RecordingTimeline.Create(
+            StartedAt,
+            leadInSeconds: 10,
+            [
+                new TimelinePart(1, pdt1, 30),
+                // Overlaps part 1 on wall 20..30s -> part 1 (MediaStart 0) wins over part 2 (MediaStart 30).
+                new TimelinePart(2, pdt1.AddSeconds(20), 30),
+                // Starts at wall 80s -> unrecorded gap on wall 50..80s.
+                new TimelinePart(3, pdt1.AddSeconds(80), 20),
+            ]);
+
+        Assert.Null(timeline.MapToMedia(StartedAt.AddSeconds(-1)));
+        Assert.Equal(0, timeline.MapToMedia(StartedAt));
+        Assert.Equal(25, timeline.MapToMedia(StartedAt.AddSeconds(25)));
+        Assert.Equal(25, timeline.MapToMedia(StartedAt.AddSeconds(25).ToOffset(TimeSpan.FromHours(2))));
+        Assert.Equal(45, timeline.MapToMedia(StartedAt.AddSeconds(35)));
+        Assert.Null(timeline.MapToMedia(StartedAt.AddSeconds(65)));
+        Assert.Equal(60, timeline.MapToMedia(StartedAt.AddSeconds(80)));
+        Assert.Equal(80, timeline.MapToMedia(StartedAt.AddSeconds(100)));
+        Assert.Null(timeline.MapToMedia(StartedAt.AddSeconds(101)));
+    }
+
+    [Fact]
+    public void SnapToMedia_snaps_outside_and_in_gap_times_and_returns_null_when_empty()
+    {
+        RecordingTimeline empty = RecordingTimeline.Empty(StartedAt, leadInSeconds: 5);
+        Assert.Null(empty.SnapToMedia(StartedAt));
+
+        DateTimeOffset pdt1 = StartedAt.AddSeconds(5);
+        RecordingTimeline timeline = RecordingTimeline.Create(
+            StartedAt,
+            leadInSeconds: 5,
+            [
+                new TimelinePart(1, pdt1, 20),
+                new TimelinePart(2, pdt1.AddSeconds(50), 30),
+            ]);
+
+        Assert.Equal(0, timeline.SnapToMedia(StartedAt.AddSeconds(-10)));
+        Assert.Equal(12, timeline.SnapToMedia(StartedAt.AddSeconds(12)));
+        Assert.Equal(20, timeline.SnapToMedia(StartedAt.AddSeconds(35)));
+        Assert.Equal(50, timeline.SnapToMedia(StartedAt.AddSeconds(200)));
+    }
+
+    [Fact]
+    public void WallRanges_returns_one_range_per_intersecting_piece()
+    {
+        DateTimeOffset pdt1 = StartedAt.AddSeconds(12);
+        RecordingTimeline timeline = RecordingTimeline.Create(
+            StartedAt,
+            leadInSeconds: 12,
+            [
+                new TimelinePart(1, pdt1, 30),
+                new TimelinePart(2, pdt1.AddSeconds(90), 40),
+            ]);
+
+        IReadOnlyList<(DateTimeOffset From, DateTimeOffset To)> ranges = timeline.WallRanges(10, 45);
+
+        Assert.Equal(
+            [
+                (StartedAt.AddSeconds(10), StartedAt.AddSeconds(30)),
+                (StartedAt.AddSeconds(90), StartedAt.AddSeconds(105)),
+            ],
+            ranges);
+        Assert.Empty(timeline.WallRanges(70, 90));
+        Assert.Empty(timeline.WallRanges(15, 15));
+    }
 }

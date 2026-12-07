@@ -60,14 +60,27 @@ internal sealed class ChatTestRecords
             clock,
             logger ?? NullLogger<ChatLogStore>.Instance);
 
-    public static ChatReader CreateReader(ChatLogStore store, ChatOptions options) =>
+    public RecordingTimelineCache CreateTimelineCache(
+        ChatOptions options,
+        IPartPlaylistSource? source = null,
+        RecordingLibrary? library = null,
+        IDbContextFactory<RecordStoreDbContext>? contexts = null,
+        ILogger<RecordingTimelineCache>? logger = null,
+        int maxEntries = RecordingTimelineCache.DefaultMaxEntries) =>
         new(
-            store,
-            new ChatTimelineCache(
-                FilePartPlaylistSource.Instance,
-                new RecordingLibrary(TimeProvider.System, NullLogger<RecordingLibrary>.Instance),
-                NullLogger<ChatTimelineCache>.Instance),
-            Options.Create(options));
+            source ?? FilePartPlaylistSource.Instance,
+            library ?? new RecordingLibrary(TimeProvider.System, NullLogger<RecordingLibrary>.Instance),
+            contexts ?? Contexts,
+            Options.Create(new StorageOptions { RecordingsRoot = RecordingsRoot }),
+            Options.Create(options),
+            logger ?? NullLogger<RecordingTimelineCache>.Instance,
+            maxEntries);
+
+    public ChatReader CreateReader(
+        ChatLogStore store,
+        ChatOptions options,
+        IDbContextFactory<RecordStoreDbContext>? contexts = null) =>
+        new(store, CreateTimelineCache(options, contexts: contexts));
 
     public ChatSessionRow? ChatSession(string sessionId)
     {

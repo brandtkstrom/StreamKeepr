@@ -29,19 +29,24 @@ public sealed class ChatLogStore(
     private readonly Dictionary<string, ChatSessionWriter> _bySession = new(StringComparer.Ordinal);
     private readonly Dictionary<string, ChatSessionWriter> _byChannel = new(StringComparer.Ordinal);
 
-    /// <summary>The validated session directory for a summary; chat replay reads its part playlists.</summary>
-    public string SessionDirectory(RecordingSummary summary)
+    /// <summary>The validated session directory for a summary.</summary>
+    public string SessionDirectory(RecordingSummary summary) =>
+        TrySessionDirectory(storage.Value.RecordingsRoot, summary)
+        ?? throw new ArgumentException("The recording has an invalid channel or session id.");
+
+    private static bool HasValidSessionPath(RecordingSummary summary)
     {
         ArgumentNullException.ThrowIfNull(summary);
-        if (!TwitchLogin.IsValid(summary.Channel) || !Session.IsValidId(summary.Id))
-            throw new ArgumentException("The recording has an invalid channel or session id.");
-
-        return Path.Combine(storage.Value.RecordingsRoot, summary.Channel, summary.Id);
+        return !string.IsNullOrEmpty(summary.Channel) &&
+               !string.IsNullOrEmpty(summary.Id) &&
+               TwitchLogin.IsValid(summary.Channel) &&
+               Session.IsValidId(summary.Id);
     }
 
-    /// <summary>The session's captured ad breaks, ordered by part then detection time.</summary>
-    public Task<IReadOnlyList<AdBreak>> ReadAdBreaksAsync(string sessionId, CancellationToken ct) =>
-        AdBreaks.ReadAsync(contexts, sessionId, ct);
+    internal static string? TrySessionDirectory(string recordingsRoot, RecordingSummary summary) =>
+        HasValidSessionPath(summary)
+            ? Path.Combine(recordingsRoot, summary.Channel, summary.Id)
+            : null;
 
     public void OpenSession(RecordingSummary summary, string source)
     {

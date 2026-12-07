@@ -31,7 +31,7 @@ public sealed class ChatTailEndpointTests : IDisposable
         Directory.CreateDirectory(_root);
         var records = new ChatTestRecords(_root);
         _store = records.CreateStore(new ChatOptions(), _clock);
-        _reader = ChatTestRecords.CreateReader(_store, new ChatOptions());
+        _reader = records.CreateReader(_store, new ChatOptions());
         _summary = new RecordingSummary(
             "20261110T163000Z_1",
             "chan",

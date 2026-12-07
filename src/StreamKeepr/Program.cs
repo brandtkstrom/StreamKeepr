@@ -235,10 +235,10 @@ try
     builder.Services.AddSingleton<LiveIndexRefresher>();
     builder.Services.AddSingleton<ChannelStore>();
     builder.Services.AddSingleton<ProgressStore>();
+    builder.Services.AddSingleton<RecordingTimelineCache>();
 
     // Chat capture is a best-effort read-only tap; it never participates in recording decisions.
     builder.Services.AddSingleton<ChatLogStore>();
-    builder.Services.AddSingleton<ChatTimelineCache>();
     builder.Services.AddSingleton<ChatReader>();
     builder.Services.AddSingleton<TwitchChatParser>();
     builder.Services.AddSingleton<TwitchUserIdResolver>();

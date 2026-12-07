@@ -181,6 +181,23 @@ public sealed class TimelineEndpointTests
         Assert.Equal(60, gaps[1].GetProperty("seconds").GetDouble());
     }
 
+    [Fact]
+    public async Task Unsafe_channel_returns_empty_timeline_instead_of_failing()
+    {
+        using StreamKeeprAppFactory factory = CreateFactory();
+        RecordingSummary summary = Upsert(factory, Finished(durationSeconds: 0, endedAt: StartedAt) with
+        {
+            Channel = "../evil",
+        });
+        using HttpClient client = factory.CreateClient();
+
+        using JsonDocument json = await GetJsonAsync(client, summary.Id);
+
+        Assert.Equal(0, json.RootElement.GetProperty("mediaDurationSec").GetDouble());
+        Assert.Equal(0, json.RootElement.GetProperty("pieces").GetArrayLength());
+        Assert.Equal(0, json.RootElement.GetProperty("mediaGaps").GetArrayLength());
+    }
+
     private static StreamKeeprAppFactory CreateFactory(
         IReadOnlyDictionary<string, string?>? overrides = null,
         TimeProvider? clock = null) =>
