@@ -273,10 +273,7 @@ public sealed class ExportService : BackgroundService, IExportService
         try
         {
             if (_library.Find(job.RecordingId) is not { } summary
-                || !RecordingsPath.TryResolve(
-                    _storage.Value.RecordingsRoot,
-                    [summary.Channel, summary.Id, SessionStore.IndexFileName],
-                    out string index)
+                || !TryResolveIndex(summary, out string index)
                 || !File.Exists(index))
             {
                 return true;
@@ -372,11 +369,7 @@ public sealed class ExportService : BackgroundService, IExportService
         {
             RecordingSummary summary = _library.Find(job.RecordingId)
                 ?? throw new FileNotFoundException("The recording was deleted before its export ran.");
-            if (!RecordingsPath.TryResolve(
-                    _storage.Value.RecordingsRoot,
-                    [summary.Channel, summary.Id, SessionStore.IndexFileName],
-                    out string index)
-                || !File.Exists(index))
+            if (!TryResolveIndex(summary, out string index) || !File.Exists(index))
             {
                 throw new FileNotFoundException("The recording's playlist is missing.");
             }
@@ -510,6 +503,20 @@ public sealed class ExportService : BackgroundService, IExportService
         return slug.Length > 0
             ? $"{summary.Channel}_{stamp}_{slug}.mp4"
             : $"{summary.Channel}_{stamp}.mp4";
+    }
+
+    /// <summary>The session index of a recording, refusing a channel or id that is not a safe folder.</summary>
+    private bool TryResolveIndex(RecordingSummary summary, out string index)
+    {
+        if (!RecordingsPath.TryResolveSession(
+                _storage.Value.RecordingsRoot, summary.Channel, summary.Id, out string directory))
+        {
+            index = "";
+            return false;
+        }
+
+        index = Path.Combine(directory, SessionStore.IndexFileName);
+        return true;
     }
 
     private string FinalPath(string id) => Path.Combine(ExportsDirectory, $"{id}.mp4");

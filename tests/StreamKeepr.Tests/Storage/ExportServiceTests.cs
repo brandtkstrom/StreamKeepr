@@ -20,6 +20,11 @@ namespace StreamKeepr.Tests.Storage;
 
 public sealed class ExportServiceTests : IAsyncLifetime
 {
+    // Session ids must be valid (Session.IsValidId) for the export to resolve the session folder.
+    private const string R1 = "20261110T180000Z_1";
+    private const string R2 = "20261110T180000Z_2";
+    private const string Gone = "20261110T180000Z_404";
+
     private static readonly DateTimeOffset StartedAt = new(2026, 11, 10, 18, 0, 0, TimeSpan.Zero);
     private static readonly ClaimsPrincipal Admin =
         new(new ClaimsIdentity([new Claim(ClaimTypes.Name, "mock_admin")], "test"));
@@ -90,19 +95,19 @@ public sealed class ExportServiceTests : IAsyncLifetime
     [Fact]
     public async Task Exports_a_finished_recording_to_one_faststart_mp4_holding_a_lease()
     {
-        RecordingSummary summary = await SeedAsync("r1", "Night: chef special!");
+        RecordingSummary summary = await SeedAsync(R1, "Night: chef special!");
         var progress = new List<double>();
-        _service.Changed += () => progress.Add(_service.FindByRecording("r1")?.Progress ?? -1);
+        _service.Changed += () => progress.Add(_service.FindByRecording(R1)?.Progress ?? -1);
 
-        ExportJob queued = _service.Start("r1", Admin, CancellationToken.None);
+        ExportJob queued = _service.Start(R1, Admin, CancellationToken.None);
         Assert.Equal(ExportState.Queued, queued.State);
-        Assert.True(_leases.IsLeased("r1"));
+        Assert.True(_leases.IsLeased(R1));
 
         ExportJob done = await WaitForAsync(queued.Id, ExportState.Succeeded);
 
         Assert.Equal(1, done.Progress);
         Assert.Equal("mock_nova_20261110-1800_Night-chef-special.mp4", done.FileName);
-        Assert.False(_leases.IsLeased("r1"));
+        Assert.False(_leases.IsLeased(R1));
         string path = _service.FilePath(done.Id)!;
         Assert.Equal(Path.Combine(AppDataPaths.ExportsDirectory(_root), $"{done.Id}.mp4"), path);
         Assert.Empty(Directory.GetFiles(AppDataPaths.ExportsDirectory(_root), "*.tmp"));
@@ -122,9 +127,9 @@ public sealed class ExportServiceTests : IAsyncLifetime
     {
         using var jobs = new MetricCollector<long>(
             _meterFactory, StreamKeeprTelemetry.MeterName, "streamkeepr.export.jobs");
-        await SeedAsync("r1", "Title");
+        await SeedAsync(R1, "Title");
 
-        ExportJob queued = _service.Start("r1", Admin, CancellationToken.None);
+        ExportJob queued = _service.Start(R1, Admin, CancellationToken.None);
         await WaitForAsync(queued.Id, ExportState.Succeeded);
 
         Assert.Contains(
@@ -146,12 +151,12 @@ public sealed class ExportServiceTests : IAsyncLifetime
     [Fact]
     public async Task Jobs_run_one_at_a_time_in_order_and_a_second_start_returns_the_active_job()
     {
-        await SeedAsync("r1", "First");
-        await SeedAsync("r2", "Second");
+        await SeedAsync(R1, "First");
+        await SeedAsync(R2, "Second");
 
-        ExportJob first = _service.Start("r1", Admin, CancellationToken.None);
-        ExportJob again = _service.Start("r1", Admin, CancellationToken.None);
-        ExportJob second = _service.Start("r2", Admin, CancellationToken.None);
+        ExportJob first = _service.Start(R1, Admin, CancellationToken.None);
+        ExportJob again = _service.Start(R1, Admin, CancellationToken.None);
+        ExportJob second = _service.Start(R2, Admin, CancellationToken.None);
         Assert.Equal(first.Id, again.Id);
 
         bool overlapped = false;
@@ -200,12 +205,12 @@ public sealed class ExportServiceTests : IAsyncLifetime
     [Fact]
     public async Task A_cleaned_up_file_is_no_longer_found_by_recording()
     {
-        await SeedAsync("r1", "Title");
-        ExportJob job = await WaitForAsync(_service.Start("r1", Admin, CancellationToken.None).Id, ExportState.Succeeded);
+        await SeedAsync(R1, "Title");
+        ExportJob job = await WaitForAsync(_service.Start(R1, Admin, CancellationToken.None).Id, ExportState.Succeeded);
 
         File.Delete(_service.FilePath(job.Id)!);
 
-        Assert.Null(_service.FindByRecording("r1"));
+        Assert.Null(_service.FindByRecording(R1));
         Assert.Null(_service.FilePath(job.Id));
         Assert.NotNull(_service.Find(job.Id));
     }
@@ -213,12 +218,12 @@ public sealed class ExportServiceTests : IAsyncLifetime
     [Fact]
     public async Task A_missing_playlist_fails_the_job_with_a_safe_message_and_releases_the_lease()
     {
-        _library.Upsert(Summary("gone"));
+        _library.Upsert(Summary(Gone));
 
-        ExportJob job = await WaitForAsync(_service.Start("gone", Admin, CancellationToken.None).Id, ExportState.Failed);
+        ExportJob job = await WaitForAsync(_service.Start(Gone, Admin, CancellationToken.None).Id, ExportState.Failed);
 
         Assert.Equal("The export could not be completed.", job.Error);
-        Assert.False(_leases.IsLeased("gone"));
+        Assert.False(_leases.IsLeased(Gone));
     }
 
     [Fact]
@@ -226,10 +231,10 @@ public sealed class ExportServiceTests : IAsyncLifetime
     {
         // A channel that resolves outside the recordings root fails before FFmpeg runs.
         _library.Upsert(Summary("..") with { Channel = ".." });
-        await SeedAsync("r2", "Next");
+        await SeedAsync(R2, "Next");
 
         ExportJob broken = _service.Start("..", Admin, CancellationToken.None);
-        ExportJob next = _service.Start("r2", Admin, CancellationToken.None);
+        ExportJob next = _service.Start(R2, Admin, CancellationToken.None);
 
         await WaitForAsync(broken.Id, ExportState.Failed);
         await WaitForAsync(next.Id, ExportState.Succeeded);
@@ -240,22 +245,25 @@ public sealed class ExportServiceTests : IAsyncLifetime
     {
         // Changed runs synchronously inside the state change, so a listener that sees a finished
         // job must never still see the recording leased (delete would refuse it).
-        await SeedAsync("ok", "Done");
-        await SeedPartsAsync("mixed", ("160x90", "libx264"), ("320x180", "libx264"));
-        await SeedAsync("queued", "Waits");
+        const string Ok = "20261110T180000Z_11";
+        const string Mixed = "20261110T180000Z_12";
+        const string Queued = "20261110T180000Z_13";
+        await SeedAsync(Ok, "Done");
+        await SeedPartsAsync(Mixed, ("160x90", "libx264"), ("320x180", "libx264"));
+        await SeedAsync(Queued, "Waits");
         var leasedWhenFinished = new List<string>();
         _service.Changed += () =>
         {
-            foreach (string recording in new[] { "ok", "mixed", "queued" })
+            foreach (string recording in new[] { Ok, Mixed, Queued })
             {
                 if (_service.FindByRecording(recording) is { IsActive: false } && _leases.IsLeased(recording))
                     leasedWhenFinished.Add(recording);
             }
         };
 
-        ExportJob ok = _service.Start("ok", Admin, CancellationToken.None);
-        ExportJob mixed = _service.Start("mixed", Admin, CancellationToken.None);
-        ExportJob queued = _service.Start("queued", Admin, CancellationToken.None);
+        ExportJob ok = _service.Start(Ok, Admin, CancellationToken.None);
+        ExportJob mixed = _service.Start(Mixed, Admin, CancellationToken.None);
+        ExportJob queued = _service.Start(Queued, Admin, CancellationToken.None);
         _service.Cancel(queued.Id, Admin);
         await WaitForAsync(ok.Id, ExportState.Succeeded);
         await WaitForAsync(mixed.Id, ExportState.Failed);
@@ -268,9 +276,9 @@ public sealed class ExportServiceTests : IAsyncLifetime
     {
         using var jobs = new MetricCollector<long>(
             _meterFactory, StreamKeeprTelemetry.MeterName, "streamkeepr.export.jobs");
-        await SeedPartsAsync("r1", ("160x90", "libx264"), ("320x180", "libx264"));
+        await SeedPartsAsync(R1, ("160x90", "libx264"), ("320x180", "libx264"));
 
-        ExportJob job = await WaitForAsync(_service.Start("r1", Admin, CancellationToken.None).Id, ExportState.Failed);
+        ExportJob job = await WaitForAsync(_service.Start(R1, Admin, CancellationToken.None).Id, ExportState.Failed);
         await jobs.WaitForMeasurementsAsync(1, TimeSpan.FromSeconds(5));
 
         Assert.Contains(
@@ -278,17 +286,17 @@ public sealed class ExportServiceTests : IAsyncLifetime
             measurement => (string)measurement.Tags["export.outcome"]! == "failed");
 
         Assert.Equal(ExportService.IncompatibleParts, job.Error);
-        Assert.False(_leases.IsLeased("r1"));
+        Assert.False(_leases.IsLeased(R1));
         Assert.False(Directory.Exists(ExportsDirectory) && Directory.EnumerateFiles(ExportsDirectory).Any());
-        Assert.Same(_service.Find(job.Id), _service.FindByRecording("r1"));
+        Assert.Same(_service.Find(job.Id), _service.FindByRecording(R1));
     }
 
     [Fact]
     public async Task Compatible_parts_export_to_one_mp4()
     {
-        await SeedPartsAsync("r1", ("160x90", "libx264"), ("160x90", "libx264"));
+        await SeedPartsAsync(R1, ("160x90", "libx264"), ("160x90", "libx264"));
 
-        ExportJob job = await WaitForAsync(_service.Start("r1", Admin, CancellationToken.None).Id, ExportState.Succeeded);
+        ExportJob job = await WaitForAsync(_service.Start(R1, Admin, CancellationToken.None).Id, ExportState.Succeeded);
 
         Assert.NotNull(_service.FilePath(job.Id));
     }
@@ -296,9 +304,9 @@ public sealed class ExportServiceTests : IAsyncLifetime
     [Fact]
     public async Task An_hevc_export_is_tagged_hvc1()
     {
-        await SeedPartsAsync("r1", ("160x90", "libx265"));
+        await SeedPartsAsync(R1, ("160x90", "libx265"));
 
-        ExportJob job = await WaitForAsync(_service.Start("r1", Admin, CancellationToken.None).Id, ExportState.Succeeded);
+        ExportJob job = await WaitForAsync(_service.Start(R1, Admin, CancellationToken.None).Id, ExportState.Succeeded);
 
         byte[] head = new byte[64 * 1024];
         await using (FileStream file = File.OpenRead(_service.FilePath(job.Id)!))
@@ -313,15 +321,15 @@ public sealed class ExportServiceTests : IAsyncLifetime
     {
         using var jobs = new MetricCollector<long>(
             _meterFactory, StreamKeeprTelemetry.MeterName, "streamkeepr.export.jobs");
-        await SeedAsync("r1", "First");
-        await SeedAsync("r2", "Second");
-        ExportJob first = _service.Start("r1", Admin, CancellationToken.None);
-        ExportJob second = _service.Start("r2", Admin, CancellationToken.None);
+        await SeedAsync(R1, "First");
+        await SeedAsync(R2, "Second");
+        ExportJob first = _service.Start(R1, Admin, CancellationToken.None);
+        ExportJob second = _service.Start(R2, Admin, CancellationToken.None);
 
         _service.Cancel(second.Id, Admin);
 
         Assert.Equal(ExportState.Cancelled, _service.Find(second.Id)?.State);
-        Assert.False(_leases.IsLeased("r2"));
+        Assert.False(_leases.IsLeased(R2));
         await WaitForAsync(first.Id, ExportState.Succeeded);
         Assert.Contains(
             jobs.GetMeasurementSnapshot(),
@@ -337,8 +345,8 @@ public sealed class ExportServiceTests : IAsyncLifetime
         using var jobs = new MetricCollector<long>(
             _meterFactory, StreamKeeprTelemetry.MeterName, "streamkeepr.export.jobs");
         ExportService service = await StartServiceAsync(ffmpeg: TestPaths.FixturePath("fake-hanging-export-ffmpeg"));
-        await SeedAsync("r1", "Title");
-        ExportJob job = service.Start("r1", Admin, CancellationToken.None);
+        await SeedAsync(R1, "Title");
+        ExportJob job = service.Start(R1, Admin, CancellationToken.None);
         string partial = Path.Combine(ExportsDirectory, $"{job.Id}.mp4.tmp");
         await WaitUntilAsync(() => service.Find(job.Id)?.State == ExportState.Running && File.Exists(partial));
 
@@ -350,12 +358,12 @@ public sealed class ExportServiceTests : IAsyncLifetime
             jobs.GetMeasurementSnapshot(),
             measurement => (string)measurement.Tags["export.outcome"]! == "cancelled");
         Assert.False(File.Exists(partial));
-        Assert.False(_leases.IsLeased("r1"));
+        Assert.False(_leases.IsLeased(R1));
         Assert.Null(service.Find(job.Id)?.Error);
 
-        ExportJob retry = service.Start("r1", Admin, CancellationToken.None);
+        ExportJob retry = service.Start(R1, Admin, CancellationToken.None);
         Assert.NotEqual(job.Id, retry.Id);
-        Assert.Same(service.Find(retry.Id), service.FindByRecording("r1"));
+        Assert.Same(service.Find(retry.Id), service.FindByRecording(R1));
     }
 
     [Fact]
@@ -364,8 +372,8 @@ public sealed class ExportServiceTests : IAsyncLifetime
         using var jobs = new MetricCollector<long>(
             _meterFactory, StreamKeeprTelemetry.MeterName, "streamkeepr.export.jobs");
         ExportService service = await StartServiceAsync(ffmpeg: TestPaths.FixturePath("fake-hanging-export-ffmpeg"));
-        await SeedAsync("r1", "Title");
-        ExportJob job = service.Start("r1", Admin, CancellationToken.None);
+        await SeedAsync(R1, "Title");
+        ExportJob job = service.Start(R1, Admin, CancellationToken.None);
         string partial = Path.Combine(ExportsDirectory, $"{job.Id}.mp4.tmp");
         await WaitUntilAsync(() => service.Find(job.Id)?.State == ExportState.Running && File.Exists(partial));
 
@@ -379,8 +387,8 @@ public sealed class ExportServiceTests : IAsyncLifetime
     [Fact]
     public async Task Cancel_requires_an_admin_a_known_job_and_an_active_one()
     {
-        await SeedAsync("r1", "Title");
-        ExportJob job = await WaitForAsync(_service.Start("r1", Admin, CancellationToken.None).Id, ExportState.Succeeded);
+        await SeedAsync(R1, "Title");
+        ExportJob job = await WaitForAsync(_service.Start(R1, Admin, CancellationToken.None).Id, ExportState.Succeeded);
 
         Assert.Throws<UnauthorizedAccessException>(() =>
             _service.Cancel(job.Id, new ClaimsPrincipal(new ClaimsIdentity())));
@@ -419,21 +427,21 @@ public sealed class ExportServiceTests : IAsyncLifetime
     {
         var logs = new ListLoggerProvider();
         _service = await StartServiceAsync(logger: CaptureLogs(logs));
-        await SeedAsync("r1", "Title");
+        await SeedAsync(R1, "Title");
 
-        ExportJob job = await WaitForAsync(_service.Start("r1", Admin, CancellationToken.None).Id, ExportState.Succeeded);
+        ExportJob job = await WaitForAsync(_service.Start(R1, Admin, CancellationToken.None).Id, ExportState.Succeeded);
 
         CapturedLogEntry start = Assert.Single(
             logs.Entries, entry => entry.Template == "Starting export {ExportId} of {RecordingId}.");
         Assert.Equal(LogLevel.Information, start.Level);
         Assert.Equal(job.Id, start.Properties["ExportId"]);
-        Assert.Equal("r1", start.Properties["RecordingId"]);
+        Assert.Equal(R1, start.Properties["RecordingId"]);
 
         CapturedLogEntry finish = Assert.Single(
             logs.Entries, entry => entry.Template == "Export {ExportId} of {RecordingId} finished in {ElapsedMs:0} ms ({Bytes} bytes).");
         Assert.Equal(LogLevel.Information, finish.Level);
         Assert.Equal(job.Id, finish.Properties["ExportId"]);
-        Assert.Equal("r1", finish.Properties["RecordingId"]);
+        Assert.Equal(R1, finish.Properties["RecordingId"]);
         Assert.True(finish.Properties["ElapsedMs"] is double elapsed && elapsed > 0);
         Assert.Equal(new FileInfo(_service.FilePath(job.Id)!).Length, finish.Properties["Bytes"]);
     }
@@ -443,9 +451,9 @@ public sealed class ExportServiceTests : IAsyncLifetime
     {
         var logs = new ListLoggerProvider();
         _service = await StartServiceAsync(logger: CaptureLogs(logs));
-        _library.Upsert(Summary("gone"));
+        _library.Upsert(Summary(Gone));
 
-        ExportJob job = await WaitForAsync(_service.Start("gone", Admin, CancellationToken.None).Id, ExportState.Failed);
+        ExportJob job = await WaitForAsync(_service.Start(Gone, Admin, CancellationToken.None).Id, ExportState.Failed);
 
         // The template names only ExportId: RecordingId can only come from the job's log scope.
         CapturedLogEntry failed = Assert.Single(
@@ -453,7 +461,7 @@ public sealed class ExportServiceTests : IAsyncLifetime
         Assert.Equal(LogLevel.Warning, failed.Level);
         Assert.IsType<FileNotFoundException>(failed.Exception);
         Assert.Equal(job.Id, failed.Properties["ExportId"]);
-        Assert.Equal("gone", failed.Properties["RecordingId"]);
+        Assert.Equal(Gone, failed.Properties["RecordingId"]);
     }
 
     [Fact]
@@ -462,16 +470,16 @@ public sealed class ExportServiceTests : IAsyncLifetime
         var logs = new ListLoggerProvider();
         _service = await StartServiceAsync(
             logger: CaptureLogs(logs), ffprobe: Path.Combine(_root, "missing-ffprobe"));
-        await SeedAsync("r1", "Title");
+        await SeedAsync(R1, "Title");
 
-        ExportJob job = await WaitForAsync(_service.Start("r1", Admin, CancellationToken.None).Id, ExportState.Succeeded);
+        ExportJob job = await WaitForAsync(_service.Start(R1, Admin, CancellationToken.None).Id, ExportState.Succeeded);
 
         // The template names only ExportId; the probe failure leaves the decision to FFmpeg.
         CapturedLogEntry warning = Assert.Single(
             logs.Entries, entry => entry.Template == "Could not probe the parts for export {ExportId}; FFmpeg will decide.");
         Assert.Equal(LogLevel.Warning, warning.Level);
         Assert.Equal(job.Id, warning.Properties["ExportId"]);
-        Assert.Equal("r1", warning.Properties["RecordingId"]);
+        Assert.Equal(R1, warning.Properties["RecordingId"]);
     }
 
     /// <summary>

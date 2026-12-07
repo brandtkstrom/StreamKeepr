@@ -92,24 +92,20 @@ public sealed class MockChatSource(
         if (summary is null)
             return;
 
-        string directory = Path.Combine(storage.Value.RecordingsRoot, summary.Channel, summary.Id);
-        if (!Directory.Exists(directory))
+        if (!RecordingsPath.TryResolveSession(
+                storage.Value.RecordingsRoot, summary.Channel, summary.Id, out string directory))
+        {
             return;
+        }
 
         try
         {
             // The newest part holds the live edge; a reconnect starts a new part.
-            int newest = Directory.EnumerateFiles(directory, PartFiles.PlaylistGlob)
-                .Select(path => PartFiles.TryParsePlaylist(Path.GetFileName(path), out int part) &&
-                                PartFiles.IsValidPart(part)
-                    ? part
-                    : 0)
-                .DefaultIfEmpty(0)
-                .Max();
-            if (!PartFiles.IsValidPart(newest))
+            IReadOnlyList<PartFileObservation> parts = PartPlaylistScan.Observe(directory);
+            if (parts.Count == 0)
                 return;
 
-            string playlist = File.ReadAllText(Path.Combine(directory, PartFiles.Playlist(newest)));
+            string playlist = File.ReadAllText(parts[^1].Path);
             PlaylistTimeline timeline = PlaylistTimeline.Parse(playlist);
             DateTimeOffset? pdt = timeline.FirstProgramDateTime;
             if (pdt is null)

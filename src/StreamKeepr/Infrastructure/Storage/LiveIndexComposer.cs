@@ -2,13 +2,6 @@ using System.Collections.Immutable;
 
 namespace StreamKeepr.Infrastructure.Storage;
 
-/// <summary>Fresh metadata for one part file, cheap enough to collect on every refresh.</summary>
-internal readonly record struct PartFileObservation(
-    int PartNumber,
-    string Path,
-    long Length,
-    long LastWriteTicks);
-
 /// <summary>
 /// Builds a live index from fresh part-file metadata. Only a part that may still be growing
 /// (the active last part, or the previous last part after a new part appears) is read; every

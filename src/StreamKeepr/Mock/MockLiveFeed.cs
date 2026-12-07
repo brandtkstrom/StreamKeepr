@@ -145,14 +145,16 @@ public sealed class MockLiveFeed(
 
     private async Task RefreshActiveSummariesAsync(CancellationToken ct)
     {
-        string root = Path.GetFullPath(storageOptions.Value.RecordingsRoot);
+        string root = storageOptions.Value.RecordingsRoot;
 
         foreach (RecordingSummary summary in library.All)
         {
-            if (!summary.IsRecording)
+            if (!summary.IsRecording
+                || !RecordingsPath.TryResolveSession(root, summary.Channel, summary.Id, out string directory))
+            {
                 continue;
+            }
 
-            string directory = Path.Combine(root, summary.Channel, summary.Id);
             try
             {
                 if (await sessions.SummarizeAsync(directory, ct) is { } updated)

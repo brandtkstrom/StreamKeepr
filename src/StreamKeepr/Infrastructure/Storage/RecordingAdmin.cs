@@ -2,7 +2,6 @@ using System.Security.Claims;
 using Microsoft.Extensions.Options;
 using StreamKeepr.Configuration;
 using StreamKeepr.Domain;
-using StreamKeepr.Hosting;
 using StreamKeepr.Infrastructure.Records;
 
 namespace StreamKeepr.Infrastructure.Storage;
@@ -182,11 +181,8 @@ public sealed class RecordingAdmin(
         RecordingSummary summary = library.Find(recordingId)
             ?? throw new KeyNotFoundException("That recording is not in the library.");
 
-        if (!Session.IsValidId(summary.Id) ||
-            !RecordingsPath.TryResolve(
-                storageOptions.Value.RecordingsRoot,
-                [summary.Channel, summary.Id],
-                out string directory))
+        if (!RecordingsPath.TryResolveSession(
+                storageOptions.Value.RecordingsRoot, summary.Channel, summary.Id, out string directory))
         {
             throw new InvalidOperationException(
                 $"That recording cannot be {(verb == "keep" ? "kept" : "deleted")}.");

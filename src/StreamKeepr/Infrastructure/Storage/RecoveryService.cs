@@ -344,7 +344,7 @@ public sealed class RecoveryService(
     {
         var parts = new List<ScannedPart>();
 
-        foreach ((int part, string path) in store.PartPlaylistFiles(directory))
+        foreach ((int part, string path, _, _) in PartPlaylistScan.Observe(directory, logger))
         {
             try
             {
@@ -419,8 +419,8 @@ public sealed class RecoveryService(
     }
 
     private int LastPart(string directory) =>
-        store.PartPlaylistFiles(directory)
-            .Select(part => part.Part)
+        PartPlaylistScan.Observe(directory, logger)
+            .Select(part => part.PartNumber)
             .DefaultIfEmpty(0)
             .Max();
 
