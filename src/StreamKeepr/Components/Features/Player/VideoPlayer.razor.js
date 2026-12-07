@@ -534,11 +534,15 @@ export function createPlayer(
   async function toggleFullscreen() {
     try {
       const target = fullscreenRoot();
+      // Focus also follows our own toggle once it settles, not only fullscreenchange: Chrome can
+      // deliver a quick exit's event after the re-enter, so renderFullscreen never sees a change.
       if (fullscreenElement()) {
         await (doc.exitFullscreen?.() ?? doc.webkitExitFullscreen?.());
+        if (!fullscreenElement() && !disposed) el.fullscreen?.focus();
       } else if (typeof target.requestFullscreen === "function") {
         // A container keeps the custom controls.
         await target.requestFullscreen();
+        if (containerFullscreen() && !disposed) root.focus();
       } else if (typeof video.requestFullscreen === "function") {
         await video.requestFullscreen();
       } else {
