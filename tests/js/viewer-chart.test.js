@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   drawViewerChart,
+  estimateViewersAtMedia,
   formatCompactCount,
   formatGapDuration,
   formatMediaGapTableValue,
@@ -65,6 +66,29 @@ describe("viewerCountEstimateAt", () => {
   it("is empty without samples or a finite playhead", () => {
     expect(viewerCountEstimateAt([], 9)).toEqual({ count: null, estimated: false });
     expect(viewerCountEstimateAt(SAMPLES, Number.NaN)).toEqual({ count: null, estimated: false });
+  });
+});
+
+describe("estimateViewersAtMedia", () => {
+  const PIECES = [
+    { wallStart: 0, mediaStart: 0, seconds: 600 },
+    { wallStart: 1200, mediaStart: 600, seconds: 2520 },
+  ];
+
+  it("maps the media playhead to wall time through the timeline, then estimates there", () => {
+    // Media 900 is wall 1500 (after a 600 s unrecorded span): between 900 at 600 and 1,658 at 2280.
+    expect(estimateViewersAtMedia({ samples: SAMPLES }, { pieces: PIECES }, 900)).toEqual({
+      wallAt: 1500, count: 1306, estimated: true,
+    });
+  });
+
+  it("falls back to media time without a timeline, and has no count without samples", () => {
+    expect(estimateViewersAtMedia({ samples: SAMPLES }, null, 600)).toEqual({
+      wallAt: 600, count: 900, estimated: false,
+    });
+    expect(estimateViewersAtMedia(null, { pieces: PIECES }, 900)).toEqual({
+      wallAt: 1500, count: null, estimated: false,
+    });
   });
 });
 
