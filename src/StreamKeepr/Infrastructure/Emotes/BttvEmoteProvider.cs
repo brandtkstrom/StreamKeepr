@@ -1,6 +1,4 @@
-using System.Net;
 using System.Text.Json;
-using StreamKeepr.Infrastructure.Http;
 using StreamKeepr.Infrastructure.Twitch;
 
 namespace StreamKeepr.Infrastructure.Emotes;
@@ -39,61 +37,19 @@ internal sealed class BttvEmoteProvider(IHttpClientFactory httpFactory) : IEmote
     private static async Task<IReadOnlyList<EmoteCatalogEntry>> FetchGlobalAsync(
         HttpClient http, CancellationToken ct)
     {
-        using HttpResponseMessage response = await http.GetAsync(
-            GlobalPath, HttpCompletionOption.ResponseHeadersRead, ct);
-        if (!response.IsSuccessStatusCode)
-            throw EmoteProviderException.HttpFailure(ProviderId, DisplayName, response, "global");
-
-        byte[] body = await ResponseBodyReader.ReadAsync(
-            response,
-            EmoteCatalogRules.MaxResponseBytes,
-            () => EmoteProviderException.ResponseTooLarge(ProviderId, DisplayName),
-            ct);
-        BttvEmote[]? emotes;
-        try
-        {
-            emotes = JsonSerializer.Deserialize<BttvEmote[]>(body, BttvJson.Options);
-        }
-        catch (JsonException)
-        {
-            throw EmoteProviderException.InvalidPayload(ProviderId, DisplayName, "global");
-        }
-
-        return emotes is null
-            ? throw EmoteProviderException.InvalidPayload(ProviderId, DisplayName, "global")
-            : Normalize(emotes);
+        BttvEmote[] emotes = await EmoteJsonReader.GetRequiredAsync<BttvEmote[]>(
+            http, GlobalPath, ProviderId, DisplayName, "global", ct);
+        return Normalize(emotes);
     }
 
     private static async Task<IReadOnlyList<EmoteCatalogEntry>> FetchChannelAsync(
         HttpClient http, string channelId, CancellationToken ct)
     {
-        using HttpResponseMessage response = await http.GetAsync(
-            $"{ChannelPath}/{channelId}", HttpCompletionOption.ResponseHeadersRead, ct);
-
         // A numeric ID with no BetterTTV profile is an available channel without emotes.
-        if (response.StatusCode == HttpStatusCode.NotFound)
-            return [];
-
-        if (!response.IsSuccessStatusCode)
-            throw EmoteProviderException.HttpFailure(ProviderId, DisplayName, response, "channel");
-
-        byte[] body = await ResponseBodyReader.ReadAsync(
-            response,
-            EmoteCatalogRules.MaxResponseBytes,
-            () => EmoteProviderException.ResponseTooLarge(ProviderId, DisplayName),
-            ct);
-        BttvChannel? payload;
-        try
-        {
-            payload = JsonSerializer.Deserialize<BttvChannel>(body, BttvJson.Options);
-        }
-        catch (JsonException)
-        {
-            throw EmoteProviderException.InvalidPayload(ProviderId, DisplayName, "channel");
-        }
-
+        BttvChannel? payload = await EmoteJsonReader.GetOptionalAsync<BttvChannel>(
+            http, $"{ChannelPath}/{channelId}", ProviderId, DisplayName, "channel", ct);
         if (payload is null)
-            throw EmoteProviderException.InvalidPayload(ProviderId, DisplayName, "channel");
+            return [];
 
         // Shared entries precede channel entries so shared codes win the first-entry-wins dedupe.
         return [.. Normalize(payload.SharedEmotes), .. Normalize(payload.ChannelEmotes)];
@@ -156,8 +112,3 @@ internal sealed record BttvEmote(
 internal sealed record BttvChannel(
     BttvEmote[]? ChannelEmotes = null,
     BttvEmote[]? SharedEmotes = null);
-
-internal static class BttvJson
-{
-    public static readonly JsonSerializerOptions Options = new(JsonSerializerDefaults.Web);
-}

@@ -1,7 +1,4 @@
-using System.Net;
 using System.Text.Json.Serialization;
-using System.Text.Json;
-using StreamKeepr.Infrastructure.Http;
 using StreamKeepr.Infrastructure.Twitch;
 
 namespace StreamKeepr.Infrastructure.Emotes;
@@ -30,7 +27,11 @@ internal sealed class SevenTvEmoteProvider(IHttpClientFactory httpFactory) : IEm
     public async Task<IReadOnlyList<EmoteCatalogEntry>> GetGlobalAsync(CancellationToken ct)
     {
         using HttpClient http = httpFactory.CreateClient(EmoteHttpClients.SevenTv);
-        return await FetchEmoteSetAsync(http, GlobalPath, "global", notFoundIsEmpty: false, ct);
+
+        // The global set is never absent, so a 404 there stays a failure.
+        SevenTvEmoteSet set = await EmoteJsonReader.GetRequiredAsync<SevenTvEmoteSet>(
+            http, GlobalPath, ProviderId, DisplayName, "global", ct);
+        return Normalize(set.Emotes);
     }
 
     public async Task<IReadOnlyList<EmoteCatalogEntry>> GetChannelAsync(
@@ -39,34 +40,14 @@ internal sealed class SevenTvEmoteProvider(IHttpClientFactory httpFactory) : IEm
         if (!TwitchUserId.IsValid(channelId))
             throw new ArgumentException("A numeric Twitch user ID is required.", nameof(channelId));
 
+        // One client serves the profile lookup and the optional follow-up set request.
         using HttpClient http = httpFactory.CreateClient(EmoteHttpClients.SevenTv);
-        using HttpResponseMessage response = await http.GetAsync(
-            $"{UserPath}/{channelId}", HttpCompletionOption.ResponseHeadersRead, ct);
 
         // A numeric ID with no 7TV profile is an available channel without emotes.
-        if (response.StatusCode == HttpStatusCode.NotFound)
-            return [];
-
-        if (!response.IsSuccessStatusCode)
-            throw EmoteProviderException.HttpFailure(ProviderId, DisplayName, response, "channel");
-
-        byte[] body = await ResponseBodyReader.ReadAsync(
-            response,
-            EmoteCatalogRules.MaxResponseBytes,
-            () => EmoteProviderException.ResponseTooLarge(ProviderId, DisplayName),
-            ct);
-        SevenTvUser? user;
-        try
-        {
-            user = JsonSerializer.Deserialize<SevenTvUser>(body, SevenTvJson.Options);
-        }
-        catch (JsonException)
-        {
-            throw EmoteProviderException.InvalidPayload(ProviderId, DisplayName, "channel");
-        }
-
+        SevenTvUser? user = await EmoteJsonReader.GetOptionalAsync<SevenTvUser>(
+            http, $"{UserPath}/{channelId}", ProviderId, DisplayName, "channel", ct);
         if (user is null)
-            throw EmoteProviderException.InvalidPayload(ProviderId, DisplayName, "channel");
+            return [];
 
         if (user.EmoteSet is not null)
             return Normalize(user.EmoteSet.Emotes);
@@ -79,41 +60,10 @@ internal sealed class SevenTvEmoteProvider(IHttpClientFactory httpFactory) : IEm
         if (!EmoteCatalogRules.IsValidSevenTvId(setId))
             throw EmoteProviderException.InvalidPayload(ProviderId, DisplayName, "channel");
 
-        return await FetchEmoteSetAsync(http, $"{EmoteSetPath}/{setId}", "channel", notFoundIsEmpty: true, ct);
-    }
-
-    private static async Task<IReadOnlyList<EmoteCatalogEntry>> FetchEmoteSetAsync(
-        HttpClient http, string path, string scope, bool notFoundIsEmpty, CancellationToken ct)
-    {
-        using HttpResponseMessage response = await http.GetAsync(
-            path, HttpCompletionOption.ResponseHeadersRead, ct);
-
-        // A channel whose set was removed is an available channel without emotes. The global set
-        // is never absent, so a 404 there stays a failure.
-        if (response.StatusCode == HttpStatusCode.NotFound && notFoundIsEmpty)
-            return [];
-
-        if (!response.IsSuccessStatusCode)
-            throw EmoteProviderException.HttpFailure(ProviderId, DisplayName, response, scope);
-
-        byte[] body = await ResponseBodyReader.ReadAsync(
-            response,
-            EmoteCatalogRules.MaxResponseBytes,
-            () => EmoteProviderException.ResponseTooLarge(ProviderId, DisplayName),
-            ct);
-        SevenTvEmoteSet? set;
-        try
-        {
-            set = JsonSerializer.Deserialize<SevenTvEmoteSet>(body, SevenTvJson.Options);
-        }
-        catch (JsonException)
-        {
-            throw EmoteProviderException.InvalidPayload(ProviderId, DisplayName, scope);
-        }
-
-        return set is null
-            ? throw EmoteProviderException.InvalidPayload(ProviderId, DisplayName, scope)
-            : Normalize(set.Emotes);
+        // A channel whose set was removed is an available channel without emotes.
+        SevenTvEmoteSet? set = await EmoteJsonReader.GetOptionalAsync<SevenTvEmoteSet>(
+            http, $"{EmoteSetPath}/{setId}", ProviderId, DisplayName, "channel", ct);
+        return set is null ? [] : Normalize(set.Emotes);
     }
 
     private static EmoteCatalogEntry[] Normalize(IEnumerable<SevenTvSetEmote?>? emotes)
@@ -166,8 +116,3 @@ internal sealed record SevenTvSetEmote(
 
 internal sealed record SevenTvEmoteData(
     [property: JsonPropertyName("animated")] bool Animated = false);
-
-internal static class SevenTvJson
-{
-    public static readonly JsonSerializerOptions Options = new(JsonSerializerDefaults.Web);
-}

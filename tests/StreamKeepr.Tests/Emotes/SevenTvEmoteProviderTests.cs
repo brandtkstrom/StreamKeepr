@@ -306,6 +306,22 @@ public sealed class SevenTvEmoteProviderTests
     }
 
     [Fact]
+    public async Task Global_catalog_treats_a_404_as_a_provider_failure()
+    {
+        var handler = new StubHttpMessageHandler((_, _) =>
+            Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound)));
+        SevenTvEmoteProvider provider = CreateProvider(handler);
+
+        EmoteProviderException error = await Assert.ThrowsAsync<EmoteProviderException>(() =>
+            provider.GetGlobalAsync(CancellationToken.None));
+
+        Assert.Equal("7tv", error.ProviderId);
+        Assert.Equal(404, error.HttpStatus);
+        Assert.Equal(CatalogFailureKind.HttpStatus, error.Kind);
+        Assert.Equal("7TV global catalog request failed with HTTP 404.", error.Message);
+    }
+
+    [Fact]
     public async Task Global_catalog_treats_malformed_json_as_a_provider_failure()
     {
         var handler = new StubHttpMessageHandler(
