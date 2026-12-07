@@ -196,9 +196,9 @@ public sealed class RecordingTimelineCache : IDisposable
         var parsed = new List<CachedPart>(observed.Count);
         var placed = new List<TimelinePart>(observed.Count);
         bool hasFailures = false;
-        foreach (PartFileObservation stat in observed)
+        foreach (PartFileObservation observation in observed)
         {
-            if (previous?.Reusable(stat) is { } reused)
+            if (previous?.Reusable(observation) is { } reused)
             {
                 parsed.Add(reused);
                 if (reused.Parsed is { } reusedPart)
@@ -206,14 +206,14 @@ public sealed class RecordingTimelineCache : IDisposable
                 continue;
             }
 
-            ParseOutcome outcome = await TryParseAsync(stat, ct).ConfigureAwait(false);
+            ParseOutcome outcome = await TryParseAsync(observation, ct).ConfigureAwait(false);
             if (outcome.Unreadable)
             {
                 hasFailures = true;
             }
             else
             {
-                parsed.Add(new CachedPart(stat, outcome.Part));
+                parsed.Add(new CachedPart(observation, outcome.Part));
                 if (outcome.Part is { } part)
                     placed.Add(part);
             }
@@ -222,16 +222,16 @@ public sealed class RecordingTimelineCache : IDisposable
         return new PartSnapshot(directory, observed, parsed, [.. placed], hasFailures);
     }
 
-    private async Task<ParseOutcome> TryParseAsync(PartFileObservation stat, CancellationToken ct)
+    private async Task<ParseOutcome> TryParseAsync(PartFileObservation observation, CancellationToken ct)
     {
         string text;
         try
         {
-            text = await _source.ReadAsync(stat.Path, ct).ConfigureAwait(false);
+            text = await _source.ReadAsync(observation.Path, ct).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            _logger.LogWarning(ex, "Part playlist {Path} could not be read; omitted from timeline.", stat.Path);
+            _logger.LogWarning(ex, "Part playlist {Path} could not be read; omitted from timeline.", observation.Path);
             return ParseOutcome.Retry;
         }
 
@@ -239,11 +239,11 @@ public sealed class RecordingTimelineCache : IDisposable
         {
             PlaylistTimeline timeline = PlaylistTimeline.Parse(text);
             return new ParseOutcome(
-                false, new TimelinePart(stat.PartNumber, timeline.FirstProgramDateTime, timeline.Duration));
+                false, new TimelinePart(observation.PartNumber, timeline.FirstProgramDateTime, timeline.Duration));
         }
         catch (FormatException ex)
         {
-            _logger.LogWarning(ex, "Part playlist {Path} is malformed; omitted from timeline.", stat.Path);
+            _logger.LogWarning(ex, "Part playlist {Path} is malformed; omitted from timeline.", observation.Path);
             return new ParseOutcome(false, null);
         }
     }
@@ -275,8 +275,8 @@ public sealed class RecordingTimelineCache : IDisposable
         public static ParseOutcome Retry { get; } = new(true, null);
     }
 
-    /// <summary>A part seen at <see cref="Stat"/>; <see cref="Parsed"/> is null when it was malformed.</summary>
-    private sealed record CachedPart(PartFileObservation Stat, TimelinePart? Parsed);
+    /// <summary>A part seen at <see cref="Observation"/>; <see cref="Parsed"/> is null when it was malformed.</summary>
+    private sealed record CachedPart(PartFileObservation Observation, TimelinePart? Parsed);
 
     /// <summary>Immutable parsed part timings plus the file observations they were built from.</summary>
     private sealed record PartSnapshot(
@@ -305,8 +305,8 @@ public sealed class RecordingTimelineCache : IDisposable
             return true;
         }
 
-        public CachedPart? Reusable(PartFileObservation stat) =>
-            Parts.FirstOrDefault(part => SameFile(part.Stat, stat));
+        public CachedPart? Reusable(PartFileObservation observation) =>
+            Parts.FirstOrDefault(part => SameFile(part.Observation, observation));
 
         /// <summary>Same part with the same length and last write; the folder is compared once.</summary>
         private static bool SameFile(PartFileObservation left, PartFileObservation right) =>
