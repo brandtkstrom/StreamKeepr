@@ -3,10 +3,10 @@
 @inject PlayerBridge Bridge
 @inject ILogger<ViewerChart> Logger
 
-@* Rendered once. ViewerChart.razor.js fetches the viewer samples, draws the readout band, the
-   full-width signal, its labels, chapter ticks, peak ring, playhead and tooltip, fills the
-   screen-reader table, writes the panel header's peak summary, and shares the samples with the
-   Statistics overlay (viewer-store.js). *@
+@* Rendered once. ViewerChart.razor.js loads the viewer samples through the page's watch-data
+   store (which shares them with the title-row chip and the Statistics overlay), draws the
+   readout band, the full-width signal, its labels, chapter ticks, peak ring, playhead and
+   tooltip, fills the screen-reader table, and writes the panel header's peak summary. *@
 <div class="sk-viewers" data-sk-viewers @ref="_root">
     <div class="sk-viewer-readout" data-sk="viewer-readout">
         <div class="sk-viewer-now">

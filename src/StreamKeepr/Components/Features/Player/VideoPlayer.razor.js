@@ -21,13 +21,8 @@ import { formatTimecode } from "/js/timecode.js";
 import { iconMarkup, setIcon } from "/js/island-icons.js";
 import { isLiveState } from "/js/recording-state.js";
 import { createMediaSession } from "/js/media-session.js";
-import {
-  EMPTY_TIMELINE,
-  TIMELINE_REFRESH_MS,
-  fetchTimeline,
-  formatMediaGapTooltip,
-  publishTimeline,
-} from "/js/recording-timeline.js";
+import { EMPTY_TIMELINE, formatMediaGapTooltip } from "/js/recording-timeline.js";
+import { createWatchDataStore, watchData as pageWatchData } from "/js/watch-data.js";
 import {
   adjacentMediaGapTime,
   findSeekCutNear,
@@ -84,13 +79,22 @@ export function createPlayer(
     loadHls = defaultLoadHls,
     createEngine = createPlayerEngine,
     dotNet = null,
-    fetch = globalThis.fetch,
+    fetch: customFetch,
     storage,
-    timelineRefreshMs = TIMELINE_REFRESH_MS,
+    // The recording timeline's store. Without one, the page's; a custom fetch or refresh
+    // interval without one gets a store of its own, so a test never shares the page's.
+    watchData,
+    timelineRefreshMs,
     mediaSession: osSession = globalThis.navigator?.mediaSession,
     MediaMetadata = globalThis.MediaMetadata,
   } = {},
 ) {
+  const fetch = customFetch ?? globalThis.fetch;
+  const ownWatchData = !watchData && (customFetch !== undefined || timelineRefreshMs !== undefined);
+  const timelineStore = watchData
+    ?? (ownWatchData
+      ? createWatchDataStore({ fetch: customFetch, refreshMs: timelineRefreshMs })
+      : pageWatchData);
   const doc = root.ownerDocument;
   const el = Object.fromEntries(HOOKS.map((name) => [name, root.querySelector(`[data-sk="${name}"]`)]));
   const video = el.video;
@@ -130,9 +134,7 @@ export function createPlayer(
   let chapters = [];
   let timeline = EMPTY_TIMELINE;
   let seekCuts = [];
-  let timelineRequest = null;
-  let timelineSeq = 0;
-  let timelineTimer = 0;
+  let timelineSubscription = null;
   let lastHoverRatio = null;
   let chipState = null; // the state currently drawn in the chip
   let chapterShown = null; // the chapter title currently drawn in the title strip
@@ -303,43 +305,25 @@ export function createPlayer(
     if (lastHoverRatio !== null) hoverAt(lastHoverRatio);
   }
 
-  async function loadTimeline() {
-    const recordingId = view?.recordingId;
-    if (disposed || !recordingId || typeof fetch !== "function") return;
-
-    timelineRequest?.abort();
-    const current = new AbortController();
-    timelineRequest = current;
-    const mine = ++timelineSeq;
-    const latest = () =>
-      !disposed && !current.signal.aborted && mine === timelineSeq && recordingId === view?.recordingId;
-
-    try {
-      const result = await fetchTimeline(recordingId, { fetch, signal: current.signal });
-      if (!latest() || !result) return;
-      timeline = result;
-      publishTimeline(result);
-      renderCuts();
-    } catch (error) {
-      if (current.signal.aborted) return;
-      console.warn("Stream Keepr: recording timeline could not be loaded.", error);
-    } finally {
-      if (timelineRequest === current) timelineRequest = null;
-    }
-  }
-
   function stopTimeline() {
-    clearInterval(timelineTimer);
-    timelineTimer = 0;
-    timelineRequest?.abort();
-    timelineRequest = null;
+    timelineSubscription?.dispose();
+    timelineSubscription = null;
   }
 
+  /** Holds the timeline for the current recording: loaded now, refreshed while live. */
   function startTimeline(live) {
     stopTimeline();
-    if (disposed || !view?.recordingId) return;
-    void loadTimeline();
-    if (live) timelineTimer = setInterval(() => void loadTimeline(), timelineRefreshMs);
+    const recordingId = view?.recordingId;
+    if (disposed || !recordingId) return;
+    timelineSubscription = timelineStore.acquire(recordingId, {
+      resources: ["timeline"],
+      live,
+      onTimeline: (data) => {
+        if (disposed || data.recordingId !== view?.recordingId) return;
+        timeline = data;
+        renderCuts();
+      },
+    });
   }
 
   function renderPosition(time = state.time) {
@@ -453,10 +437,8 @@ export function createPlayer(
     renderVolume();
     renderSpeed();
     mediaSession.setPlayback(state);
-    if (wasLive && !state.live && timelineTimer) {
-      stopTimeline();
-      void loadTimeline();
-    }
+    // The engine sees a finish (ENDLIST) even while the circuit is down: fetch the final timeline.
+    if (wasLive && !state.live && isLiveState(view?.state)) timelineSubscription?.finish();
     if (wasPaused && !state.paused && !state.ended) wake();
     else if (state.paused) setIdle(false); // never idle while paused
   }
@@ -1030,12 +1012,11 @@ export function createPlayer(
       mediaSession.setPosition(state);
       engine.setLive(nowLive);
       if (prevState === "reconnecting" && next.state === "recording") {
-        void loadTimeline();
+        timelineSubscription?.refresh();
       } else if (wasLive && !nowLive) {
-        stopTimeline();
-        void loadTimeline();
+        timelineSubscription?.finish();
       } else if (!wasLive && nowLive) {
-        startTimeline(true);
+        timelineSubscription?.setLive(true);
       }
     },
 
@@ -1071,6 +1052,7 @@ export function createPlayer(
       progress.flush();
       progress.dispose();
       stopTimeline();
+      if (ownWatchData) timelineStore.reset();
       seekResizeObserver?.disconnect();
       clearTimeout(idleTimer);
       disposed = true;

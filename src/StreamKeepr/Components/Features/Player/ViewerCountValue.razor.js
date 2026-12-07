@@ -1,28 +1,26 @@
 import { formatCount } from "/js/stats.js";
 import { formatTimecode } from "/js/timecode.js";
-import { mediaToWall, subscribeTimeline, timelineFor } from "/js/recording-timeline.js";
-import { viewerCountEstimateAt } from "/js/viewer-chart.js";
-import { subscribeViewers, viewersFor } from "/js/viewer-store.js";
+import { estimateViewersAtMedia } from "/js/viewer-chart.js";
+import { watchData as pageWatchData } from "/js/watch-data.js";
 
-// The title-row viewer chip's readout. The Viewers chart remains the only fetch owner; this
-// module reads the samples and timeline it publishes and follows the player's playhead (mapped
-// media→wall via pieces). It never calls .NET on a playhead move, so the details block does not
-// re-render while the video plays.
+// The title-row viewer chip's readout. It observes the watch-data store passively: the Viewers
+// chart's subscription fetches the samples and timeline, and this module only reads them and
+// follows the player's playhead (mapped media→wall via pieces). It never fetches, and never calls
+// .NET on a playhead move, so the details block does not re-render while the video plays.
 
 // Mirrors the data-sk hooks ViewerCountValue.razor renders (its bUnit test guards the markup).
 const HOOKS = [
   "viewer-count-value", "viewer-count-at", "viewer-estimate-mark", "viewer-estimate-text",
 ];
 
-export function createViewerCount(root) {
+export function createViewerCount(root, { watchData = pageWatchData } = {}) {
   const el = Object.fromEntries(HOOKS.map((name) => [name, root.querySelector(`[data-sk="${name}"]`)]));
   const listeners = new AbortController();
   const on = (target, type, handler) =>
     target?.addEventListener(type, handler, { signal: listeners.signal });
 
   let options = {};
-  let samples = [];
-  let pieces = [];
+  let observer = null;
   let playheadAt = 0;
   let disposed = false;
 
@@ -32,40 +30,23 @@ export function createViewerCount(root) {
 
   function render() {
     if (disposed) return;
-    const has = samples.length > 0;
-    const wallAt = mediaToWall(pieces, playheadAt);
-    const estimate = has ? viewerCountEstimateAt(samples, wallAt) : null;
-    const estimated = Boolean(estimate?.estimated);
+    const estimate = estimateViewersAtMedia(observer?.viewers, observer?.timeline, playheadAt);
+    const has = estimate.count !== null;
+    const estimated = has && estimate.estimated;
 
     setText(el["viewer-estimate-mark"], estimated ? "~" : "");
-    setText(el["viewer-count-value"], formatCount(estimate?.count ?? null));
-    setText(el["viewer-count-at"], estimate ? formatTimecode(wallAt) : "");
+    setText(el["viewer-count-value"], formatCount(estimate.count));
+    setText(el["viewer-count-at"], has ? formatTimecode(estimate.wallAt) : "");
     setText(el["viewer-estimate-text"], estimated ? "estimated" : "");
     root.setAttribute("data-estimated", estimated ? "true" : "false");
   }
 
-  function apply(data) {
-    if (disposed || !data || data.recordingId !== options.recordingId) return;
-    samples = Array.isArray(data.samples) ? data.samples : [];
+  function observe(recordingId) {
+    observer?.dispose();
+    observer = recordingId ? watchData.observe(recordingId, render) : null;
+    playheadAt = 0;
     render();
   }
-
-  function applyTimeline(data) {
-    if (disposed || !data || data.recordingId !== options.recordingId) return;
-    pieces = Array.isArray(data.pieces) ? data.pieces : [];
-    render();
-  }
-
-  function loadPublished() {
-    const publishedTimeline = timelineFor(options.recordingId);
-    pieces = Array.isArray(publishedTimeline?.pieces) ? publishedTimeline.pieces : [];
-    const published = viewersFor(options.recordingId);
-    if (published) apply(published);
-    else render();
-  }
-
-  const unsubscribe = subscribeViewers(apply);
-  const unsubscribeTimeline = subscribeTimeline(applyTimeline);
 
   on(document, "sk:playhead", (event) => {
     const detail = event instanceof CustomEvent ? event.detail : null;
@@ -76,29 +57,21 @@ export function createViewerCount(root) {
 
   function init(next) {
     options = next ?? {};
-    samples = [];
-    pieces = [];
-    playheadAt = 0;
-    loadPublished();
+    observe(options.recordingId);
   }
 
   function update(next) {
     if (disposed) return;
     const previous = options;
     options = { ...options, ...next };
-    if (previous.recordingId !== options.recordingId) {
-      samples = [];
-      pieces = [];
-      playheadAt = 0;
-      loadPublished();
-    }
+    if (previous.recordingId !== options.recordingId) observe(options.recordingId);
   }
 
   function dispose() {
     if (disposed) return;
     disposed = true;
-    unsubscribe();
-    unsubscribeTimeline();
+    observer?.dispose();
+    observer = null;
     listeners.abort();
   }
 
