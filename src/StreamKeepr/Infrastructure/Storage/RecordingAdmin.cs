@@ -14,6 +14,12 @@ public interface IRecordingAdmin
     Task DeleteAsync(string recordingId, ClaimsPrincipal user, CancellationToken ct);
 
     /// <summary>
+    /// Permanently deletes a complete recording and its folder when no export or delete lease holds
+    /// it. Returns false, deleting nothing, while held; a later attempt can succeed.
+    /// </summary>
+    Task<bool> TryDeleteAsync(string recordingId, ClaimsPrincipal user, CancellationToken ct);
+
+    /// <summary>
     /// Marks a session Kept (it never expires) or gives its expiry back. Any session can be
     /// kept, open or complete. Keeping never blocks <see cref="DeleteAsync"/>.
     /// </summary>
@@ -68,13 +74,21 @@ public sealed class RecordingAdmin(
         await sessions.SetKeptAsync(directory, kept, ct).ConfigureAwait(false);
     }
 
-    public async Task DeleteAsync(
+    public Task<bool> TryDeleteAsync(
         string recordingId,
         ClaimsPrincipal user,
         CancellationToken ct)
     {
         Authorize(recordingId, user, "delete");
-        if (!await TryDeleteAsync(recordingId, ct).ConfigureAwait(false))
+        return TryDeleteAsync(recordingId, ct);
+    }
+
+    public async Task DeleteAsync(
+        string recordingId,
+        ClaimsPrincipal user,
+        CancellationToken ct)
+    {
+        if (!await TryDeleteAsync(recordingId, user, ct).ConfigureAwait(false))
             throw new InvalidOperationException("That recording is being deleted or exported.");
     }
 

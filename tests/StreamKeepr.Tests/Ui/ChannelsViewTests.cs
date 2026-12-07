@@ -1,6 +1,5 @@
 using System.Security.Claims;
 using Microsoft.AspNetCore.Components.Authorization;
-using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Time.Testing;
 using StreamKeepr.Domain;
@@ -8,8 +7,8 @@ using StreamKeepr.Infrastructure.Retention;
 using StreamKeepr.Infrastructure.Runtime;
 using StreamKeepr.Infrastructure.Storage;
 using StreamKeepr.Infrastructure.Twitch;
-using StreamKeepr.Ui;
 using StreamKeepr.Tests.Records;
+using StreamKeepr.Ui;
 
 namespace StreamKeepr.Tests.Ui;
 
@@ -22,24 +21,12 @@ public sealed class ChannelsViewTests : IDisposable
     private readonly FakeTimeProvider _clock = new(Now);
     private readonly DvrStatus _status = new();
     private readonly RecordingLibrary _library = new(new FakeTimeProvider(), NullLogger<RecordingLibrary>.Instance);
-    private readonly List<string> _events = [];
-    private readonly FakeControl _control;
-    private readonly FakeDeleter _deleter;
-    private readonly FakeExports _exports;
-    private readonly FakeAdmin _admin;
+    private readonly FakeControl _control = new();
+    private readonly FakeChannelAdmin _channelAdmin = new();
     private readonly FakeRetention _retention = new();
-    private readonly CapturingLogger _logger = new();
     private readonly SwitchableAuth _auth = new();
     private readonly PollSchedule _schedule = new(new FakeTimeProvider(Now));
     private ChannelStore _channels = null!;
-
-    public ChannelsViewTests()
-    {
-        _control = new FakeControl(_events);
-        _deleter = new FakeDeleter(_events);
-        _exports = new FakeExports(_events);
-        _admin = new FakeAdmin(_events);
-    }
 
     [Fact]
     public async Task Every_member_throws_without_a_signed_in_admin()
@@ -49,12 +36,14 @@ public sealed class ChannelsViewTests : IDisposable
         Assert.Throws<UnauthorizedAccessException>(() => view.All);
         await Assert.ThrowsAsync<UnauthorizedAccessException>(() => view.AddAsync("ann", default));
         await Assert.ThrowsAsync<UnauthorizedAccessException>(() => view.RemoveAsync("ann", default));
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => view.RemoveAsync("ann", deleteRecordings: true, default));
         await Assert.ThrowsAsync<UnauthorizedAccessException>(() => view.StopAsync("ann", default));
         await Assert.ThrowsAsync<UnauthorizedAccessException>(() => view.ResumeAsync("ann", default));
         await Assert.ThrowsAsync<UnauthorizedAccessException>(() => view.SetKeptAsync("ann", true, default));
+        Assert.Throws<UnauthorizedAccessException>(() => view.GetRecordingStats("ann"));
         Assert.Throws<UnauthorizedAccessException>(() => view.CountExpiredIfUnkept("ann"));
         Assert.Empty(_control.Calls);
-        Assert.Empty(_admin.Kept);
+        Assert.Empty(_channelAdmin.Calls);
     }
 
     [Fact]
@@ -97,16 +86,22 @@ public sealed class ChannelsViewTests : IDisposable
     }
 
     [Fact]
-    public async Task Add_remove_stop_and_resume_go_through_channel_control()
+    public async Task Add_stop_and_resume_go_through_channel_control_and_remove_goes_through_channel_admin()
     {
         using ChannelsView view = await CreateAsync(signedIn: true);
+        _channelAdmin.NextResult = new ChannelRemovalResult(2, 1);
 
         await view.AddAsync("ann", default);
         await view.RemoveAsync("ann", default);
+        ChannelRemovalResult deleted = await view.RemoveAsync("ann", deleteRecordings: true, default);
         await view.StopAsync("ann", default);
         await view.ResumeAsync("ann", default);
 
-        Assert.Equal(["add:ann", "remove:ann", "stop:ann", "resume:ann"], _control.Calls);
+        Assert.Equal(["add:ann", "stop:ann", "resume:ann"], _control.Calls);
+        Assert.Equal(new ChannelRemovalResult(2, 1), deleted);
+        Assert.Equal(2, _channelAdmin.Calls.Count);
+        Assert.Equal(("ann", false, "mock_admin"), _channelAdmin.Calls[0]);
+        Assert.Equal(("ann", true, "mock_admin"), _channelAdmin.Calls[1]);
     }
 
     [Fact]
@@ -201,114 +196,6 @@ public sealed class ChannelsViewTests : IDisposable
     }
 
     [Fact]
-    public async Task Removing_with_deletion_removes_the_channel_first_then_deletes_only_its_recordings()
-    {
-        using ChannelsView view = await CreateAsync(signedIn: true);
-        _library.MarkLoaded();
-        _library.Upsert(Complete("a1", "ann", sizeBytes: 1, kept: true));
-        _library.Upsert(Complete("a2", "ann", sizeBytes: 1));
-        _library.Upsert(Complete("b1", "bob", sizeBytes: 1));
-        _exports.Active["a2"] = new ExportJob("e1", "a2", ExportState.Running, 0.5, null, null);
-
-        ChannelRemovalResult result = await view.RemoveAsync("ann", deleteRecordings: true, default);
-
-        Assert.Equal(new ChannelRemovalResult(2, 0), result);
-        Assert.Equal(["remove:ann", "delete:a1", "cancel:e1", "delete:a2"], _events);
-        Assert.Contains(_logger.Messages, m => m.Contains("DeleteRecordings") && m.Contains("ann")
-            && m.Contains("2 deleted") && m.Contains("0 failed"));
-    }
-
-    [Fact]
-    public async Task Removing_without_deletion_leaves_every_recording()
-    {
-        using ChannelsView view = await CreateAsync(signedIn: true);
-        _library.MarkLoaded();
-        _library.Upsert(Complete("a1", "ann", sizeBytes: 1));
-
-        ChannelRemovalResult result = await view.RemoveAsync("ann", deleteRecordings: false, default);
-
-        Assert.Equal(new ChannelRemovalResult(0, 0), result);
-        Assert.Equal(["remove:ann"], _events);
-    }
-
-    [Fact]
-    public async Task A_recording_that_cannot_be_deleted_is_counted_and_the_rest_still_go()
-    {
-        using ChannelsView view = await CreateAsync(signedIn: true);
-        _library.MarkLoaded();
-        _library.Upsert(Complete("a1", "ann", sizeBytes: 1));
-        _library.Upsert(Complete("a2", "ann", sizeBytes: 1));
-        _deleter.Failures["a1"] = new IOException("locked");
-
-        ChannelRemovalResult result = await view.RemoveAsync("ann", deleteRecordings: true, default);
-
-        Assert.Equal(new ChannelRemovalResult(1, 1), result);
-        Assert.Contains("delete:a2", _events);
-    }
-
-    [Fact]
-    public async Task A_failed_removal_deletes_nothing()
-    {
-        using ChannelsView view = await CreateAsync(signedIn: true);
-        _library.MarkLoaded();
-        _library.Upsert(Complete("a1", "ann", sizeBytes: 1));
-        _control.RemoveFailure = new InvalidOperationException("stuck");
-
-        await Assert.ThrowsAsync<InvalidOperationException>(
-            () => view.RemoveAsync("ann", deleteRecordings: true, default));
-
-        Assert.DoesNotContain(_events, e => e.StartsWith("delete:", StringComparison.Ordinal));
-        Assert.DoesNotContain(_logger.Messages, m => m.Contains("DeleteRecordings"));
-    }
-
-    [Fact]
-    public async Task A_delete_held_by_a_cancelling_export_is_retried_until_it_lands()
-    {
-        using ChannelsView view = await CreateAsync(signedIn: true);
-        _library.MarkLoaded();
-        _library.Upsert(Complete("a1", "ann", sizeBytes: 1));
-        _deleter.HeldAttempts["a1"] = 3;
-
-        Task<ChannelRemovalResult> removal = view.RemoveAsync("ann", deleteRecordings: true, default);
-        while (!removal.IsCompleted)
-        {
-            _clock.Advance(TimeSpan.FromMilliseconds(200));
-            await Task.Yield();
-        }
-
-        Assert.Equal(new ChannelRemovalResult(1, 0), await removal);
-    }
-
-    [Fact]
-    public async Task A_delete_that_stays_held_is_reported_as_failed()
-    {
-        using ChannelsView view = await CreateAsync(signedIn: true);
-        _library.MarkLoaded();
-        _library.Upsert(Complete("a1", "ann", sizeBytes: 1));
-        _deleter.HeldAttempts["a1"] = int.MaxValue;
-
-        Task<ChannelRemovalResult> removal = view.RemoveAsync("ann", deleteRecordings: true, default);
-        while (!removal.IsCompleted)
-        {
-            _clock.Advance(TimeSpan.FromMilliseconds(200));
-            await Task.Yield();
-        }
-
-        Assert.Equal(new ChannelRemovalResult(0, 1), await removal);
-    }
-
-    [Fact]
-    public async Task Deleting_members_throw_without_a_signed_in_admin()
-    {
-        using ChannelsView view = await CreateAsync(signedIn: false);
-
-        Assert.Throws<UnauthorizedAccessException>(() => view.GetRecordingStats("ann"));
-        await Assert.ThrowsAsync<UnauthorizedAccessException>(
-            () => view.RemoveAsync("ann", deleteRecordings: true, default));
-        Assert.Empty(_events);
-    }
-
-    [Fact]
     public async Task Keeping_a_channel_is_stored_and_shown_on_its_view()
     {
         using ChannelsView view = await CreateAsync(signedIn: true);
@@ -334,85 +221,6 @@ public sealed class ChannelsViewTests : IDisposable
     }
 
     [Fact]
-    public async Task Removing_a_kept_channel_keeps_each_of_its_sessions_first_and_only_those()
-    {
-        using ChannelsView view = await CreateAsync(signedIn: true);
-        await _channels.AddAsync("ann", default);
-        await _channels.SetKeptAsync("ann", kept: true, default);
-        _library.MarkLoaded();
-        _library.Upsert(Complete("a1", "ann", sizeBytes: 1));
-        _library.Upsert(Complete("a2", "ann", sizeBytes: 1, kept: true));
-        _library.Upsert(OpenSession("ann"));
-        _library.Upsert(Complete("b1", "bob", sizeBytes: 1));
-
-        ChannelRemovalResult result = await view.RemoveAsync("ann", deleteRecordings: false, default);
-
-        Assert.Equal(new ChannelRemovalResult(0, 0), result);
-        // Every session is kept before the channel goes; the order among sessions is not defined.
-        Assert.Equal(["keep:a1", "keep:s-ann"], _events.Take(2).Order(StringComparer.Ordinal));
-        Assert.Equal("remove:ann", _events[2]);
-        Assert.Equal(3, _events.Count);
-    }
-
-    [Fact]
-    public async Task The_plain_remove_also_keeps_the_sessions_of_a_kept_channel_first()
-    {
-        using ChannelsView view = await CreateAsync(signedIn: true);
-        await _channels.AddAsync("ann", default);
-        await _channels.SetKeptAsync("ann", kept: true, default);
-        _library.MarkLoaded();
-        _library.Upsert(Complete("a1", "ann", sizeBytes: 1));
-
-        await view.RemoveAsync("ann", default);
-
-        Assert.Equal(["keep:a1", "remove:ann"], _events);
-    }
-
-    [Fact]
-    public async Task Removing_an_unkept_channel_marks_nothing()
-    {
-        using ChannelsView view = await CreateAsync(signedIn: true);
-        await _channels.AddAsync("ann", default);
-        _library.MarkLoaded();
-        _library.Upsert(Complete("a1", "ann", sizeBytes: 1));
-
-        await view.RemoveAsync("ann", deleteRecordings: false, default);
-        await view.RemoveAsync("ann", default);
-
-        Assert.Equal(["remove:ann", "remove:ann"], _events);
-    }
-
-    [Fact]
-    public async Task Removing_a_kept_channel_with_its_recordings_deleted_marks_nothing()
-    {
-        using ChannelsView view = await CreateAsync(signedIn: true);
-        await _channels.AddAsync("ann", default);
-        await _channels.SetKeptAsync("ann", kept: true, default);
-        _library.MarkLoaded();
-        _library.Upsert(Complete("a1", "ann", sizeBytes: 1));
-
-        await view.RemoveAsync("ann", deleteRecordings: true, default);
-
-        Assert.Equal(["remove:ann", "delete:a1"], _events);
-    }
-
-    [Fact]
-    public async Task If_a_session_cannot_be_kept_the_kept_channel_is_not_removed()
-    {
-        using ChannelsView view = await CreateAsync(signedIn: true);
-        await _channels.AddAsync("ann", default);
-        await _channels.SetKeptAsync("ann", kept: true, default);
-        _library.MarkLoaded();
-        _library.Upsert(Complete("a1", "ann", sizeBytes: 1));
-        _admin.KeepFailure = new IOException("locked");
-
-        await Assert.ThrowsAsync<IOException>(
-            () => view.RemoveAsync("ann", deleteRecordings: false, default));
-
-        Assert.DoesNotContain("remove:ann", _events);
-    }
-
-    [Fact]
     public async Task Recording_stats_count_every_session_of_a_kept_channel_as_kept()
     {
         using ChannelsView view = await CreateAsync(signedIn: true);
@@ -425,22 +233,50 @@ public sealed class ChannelsViewTests : IDisposable
         Assert.Equal(new ChannelRecordingStats(2, 150, 2, false, false), view.GetRecordingStats("ann"));
     }
 
-    private sealed class FakeAdmin(List<string> events) : IRecordingAdmin
+    public void Dispose()
     {
-        public List<string> Kept { get; } = [];
+        if (Directory.Exists(_root))
+            Directory.Delete(_root, recursive: true);
+    }
 
-        public Exception? KeepFailure { get; set; }
+    private async Task<ChannelsView> CreateAsync(bool signedIn)
+    {
+        _channels = await TestRecordStore.LoadChannelStoreInAsync(_root);
+        _auth.Set(signedIn);
+        return new ChannelsView(
+            _channels, _status, _library, _control, _channelAdmin, _schedule, _auth, _retention, _clock);
+    }
 
-        public Task DeleteAsync(string recordingId, ClaimsPrincipal user, CancellationToken ct) =>
-            throw new NotSupportedException();
+    private void MarkRecording(string login)
+    {
+        var live = new LiveStream("1", "Title", "Game", Now, ThumbnailUrl: null);
+        var session = new Session($"20261111T110000Z_{login}1", login, "1", Now, _root);
+        _status.Applied(
+            login, null,
+            new DvrState.Recording(session, new JobId(session.Id, 1), live, 0, true, 0), Now);
+    }
 
-        public Task SetKeptAsync(string recordingId, bool kept, ClaimsPrincipal user, CancellationToken ct)
+    private static RecordingSummary Complete(string id, string login, long? sizeBytes, bool kept = false) =>
+        new(id, login, "Title", "Game", Now.AddHours(-3), Now.AddHours(-2), IsRecording: false,
+            DurationSeconds: 60, SizeBytes: sizeBytes, PartCount: 1, SegmentCount: 1,
+            HasThumbnail: false, Chapters: [], IsKept: kept);
+
+    private static RecordingSummary OpenSession(string login) =>
+        new($"s-{login}", login, "Title", "Game", Now.AddHours(-1), null, IsRecording: true,
+            DurationSeconds: null, SizeBytes: null, PartCount: 1, SegmentCount: 1,
+            HasThumbnail: false, Chapters: []);
+
+    private sealed class FakeChannelAdmin : IChannelAdmin
+    {
+        public List<(string Login, bool DeleteRecordings, string? UserName)> Calls { get; } = [];
+
+        public ChannelRemovalResult NextResult { get; set; } = new(0, 0);
+
+        public Task<ChannelRemovalResult> RemoveAsync(
+            string login, bool deleteRecordings, ClaimsPrincipal user, CancellationToken ct)
         {
-            if (KeepFailure is not null)
-                return Task.FromException(KeepFailure);
-            Kept.Add(recordingId);
-            events.Add($"keep:{recordingId}");
-            return Task.CompletedTask;
+            Calls.Add((login, deleteRecordings, user.Identity?.Name));
+            return Task.FromResult(NextResult);
         }
     }
 
@@ -465,112 +301,9 @@ public sealed class ChannelsViewTests : IDisposable
         public Task SetDaysAsync(int? days, CancellationToken ct) => throw new NotSupportedException();
     }
 
-    private static RecordingSummary Complete(string id, string login, long? sizeBytes, bool kept = false) =>
-        new(id, login, "Title", "Game", Now.AddHours(-3), Now.AddHours(-2), IsRecording: false,
-            DurationSeconds: 60, SizeBytes: sizeBytes, PartCount: 1, SegmentCount: 1,
-            HasThumbnail: false, Chapters: [], IsKept: kept);
-
-    private sealed class FakeDeleter(List<string> events) : IRecordingDeleter
-    {
-        public Dictionary<string, Exception> Failures { get; } = [];
-
-        public Dictionary<string, int> HeldAttempts { get; } = [];
-
-        public Task<bool> TryDeleteAsync(
-            string recordingId, CancellationToken ct, Func<RecordingSummary, bool>? stillEligible = null)
-        {
-            if (Failures.TryGetValue(recordingId, out Exception? failure))
-                return Task.FromException<bool>(failure);
-            if (HeldAttempts.TryGetValue(recordingId, out int held) && held > 0)
-            {
-                HeldAttempts[recordingId] = held == int.MaxValue ? held : held - 1;
-                return Task.FromResult(false);
-            }
-
-            events.Add($"delete:{recordingId}");
-            return Task.FromResult(true);
-        }
-    }
-
-    private sealed class FakeExports(List<string> events) : IExportService
-    {
-        public Dictionary<string, ExportJob> Active { get; } = [];
-
-        public event Action? Changed { add { } remove { } }
-
-        public ExportJob Start(string recordingId, ClaimsPrincipal user, CancellationToken ct) =>
-            throw new NotSupportedException();
-
-        public ExportJob? Find(string exportId) => null;
-
-        public ExportJob? FindByRecording(string recordingId) => Active.GetValueOrDefault(recordingId);
-
-        public string? FilePath(string exportId) => null;
-
-        public void Cancel(string exportId, ClaimsPrincipal user) => events.Add($"cancel:{exportId}");
-    }
-
-    private sealed class CapturingLogger : ILogger<ChannelsView>
-    {
-        private readonly List<string> _messages = [];
-
-        public IReadOnlyList<string> Messages
-        {
-            get
-            {
-                lock (_messages)
-                    return _messages.ToArray();
-            }
-        }
-
-        public IDisposable? BeginScope<TState>(TState state)
-            where TState : notnull => null;
-
-        public bool IsEnabled(LogLevel logLevel) => true;
-
-        public void Log<TState>(
-            LogLevel logLevel, EventId eventId, TState state, Exception? exception,
-            Func<TState, Exception?, string> formatter)
-        {
-            lock (_messages)
-                _messages.Add(formatter(state, exception));
-        }
-    }
-
-    public void Dispose()
-    {
-        if (Directory.Exists(_root))
-            Directory.Delete(_root, recursive: true);
-    }
-
-    private async Task<ChannelsView> CreateAsync(bool signedIn)
-    {
-        _channels = await TestRecordStore.LoadChannelStoreInAsync(_root);
-        _auth.Set(signedIn);
-        return new ChannelsView(
-            _channels, _status, _library, _control, _schedule, _auth, _deleter, _admin, _retention, _exports,
-            _clock, _logger);
-    }
-
-    private void MarkRecording(string login)
-    {
-        var live = new LiveStream("1", "Title", "Game", Now, ThumbnailUrl: null);
-        var session = new Session($"20261111T110000Z_{login}1", login, "1", Now, _root);
-        _status.Applied(
-            login, null,
-            new DvrState.Recording(session, new JobId(session.Id, 1), live, 0, true, 0), Now);
-    }
-
-    private static RecordingSummary OpenSession(string login) =>
-        new($"s-{login}", login, "Title", "Game", Now.AddHours(-1), null, IsRecording: true,
-            DurationSeconds: null, SizeBytes: null, PartCount: 1, SegmentCount: 1,
-            HasThumbnail: false, Chapters: []);
-
-    private sealed class FakeControl(List<string> events) : IChannelControl
+    private sealed class FakeControl : IChannelControl
     {
         public List<string> Calls { get; } = [];
-
-        public Exception? RemoveFailure { get; set; }
 
         public Task AddChannelAsync(string login, CancellationToken ct)
         {
@@ -581,8 +314,7 @@ public sealed class ChannelsViewTests : IDisposable
         public Task RemoveChannelAsync(string login, CancellationToken ct)
         {
             Calls.Add($"remove:{login}");
-            events.Add($"remove:{login}");
-            return RemoveFailure is null ? Task.CompletedTask : Task.FromException(RemoveFailure);
+            return Task.CompletedTask;
         }
 
         public Task StopRecordingAsync(string login, CancellationToken ct)

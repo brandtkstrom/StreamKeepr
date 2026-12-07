@@ -403,7 +403,7 @@ public sealed class DvrSupervisorTests
             NullLoggerFactory.Instance);
         var records = new TestRecordStore(storageOptions.Value.RecordingsRoot);
         ChannelStore channelStore = records.CreateChannelStore(
-            records.StartAsync().GetAwaiter().GetResult(), [.. channels]);
+            records.StartAsync().GetAwaiter().GetResult(), library, [.. channels]);
         var recovery = new RecoveryService(
             store, library, storageOptions, clock, NullLogger<RecoveryService>.Instance);
 

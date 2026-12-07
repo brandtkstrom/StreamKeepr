@@ -90,10 +90,16 @@ internal sealed class TestRecordStore : IDisposable
 
     /// <summary>A store over this database for the given start, as the host would build it.</summary>
     public ChannelStore CreateChannelStore(RecordStoreState state, params string[] seeds) =>
+        CreateChannelStore(state, library: null, seeds);
+
+    /// <summary>A store over this database wired to a caller-supplied <see cref="RecordingLibrary"/>.</summary>
+    public ChannelStore CreateChannelStore(
+        RecordStoreState state, RecordingLibrary? library, params string[] seeds) =>
         new(
             Options.Create(new TwitchOptions { Channels = [.. seeds] }),
             Contexts,
             state,
+            library ?? new RecordingLibrary(TimeProvider.System, NullLogger<RecordingLibrary>.Instance),
             NullLogger<ChannelStore>.Instance);
 
     /// <summary>A settings store over this database for the given start and providers, as the host builds it.</summary>
@@ -132,20 +138,26 @@ internal sealed class TestRecordStore : IDisposable
         ChannelStore? channels = null)
     {
         TimeProvider time = clock ?? TimeProvider.System;
+        RecordingLibrary resolvedLibrary =
+            library ?? new RecordingLibrary(time, NullLogger<RecordingLibrary>.Instance);
         return new RetentionStore(
             Contexts,
             state,
-            library ?? new RecordingLibrary(time, NullLogger<RecordingLibrary>.Instance),
-            channels ?? CreateChannelStore(state),
+            resolvedLibrary,
+            channels ?? CreateChannelStore(state, resolvedLibrary),
             Options.Create(new RetentionOptions { Days = seed }),
             time,
             NullLogger<RetentionStore>.Instance);
     }
 
     /// <summary>Starts the store once and returns a loaded channel store over it.</summary>
-    public async Task<ChannelStore> LoadChannelStoreAsync(params string[] seeds)
+    public Task<ChannelStore> LoadChannelStoreAsync(params string[] seeds) =>
+        LoadChannelStoreAsync(library: null, seeds);
+
+    /// <summary>Starts the store once and returns a loaded channel store wired to <paramref name="library"/>.</summary>
+    public async Task<ChannelStore> LoadChannelStoreAsync(RecordingLibrary? library, params string[] seeds)
     {
-        ChannelStore store = CreateChannelStore(await StartAsync(), seeds);
+        ChannelStore store = CreateChannelStore(await StartAsync(), library, seeds);
         await store.LoadAsync(CancellationToken.None);
         return store;
     }

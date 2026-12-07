@@ -325,6 +325,7 @@ try
 
     builder.Services.AddSingleton<DvrSupervisor>();
     builder.Services.AddSingleton<IChannelControl>(services => services.GetRequiredService<DvrSupervisor>());
+    builder.Services.AddSingleton<IChannelAdmin, ChannelAdmin>();
 
     // Hosted services start in registration order, so preflight runs before Data
     // Protection, the supervisor, and any channel or recording service.

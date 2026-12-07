@@ -1,3 +1,4 @@
+using StreamKeepr.Infrastructure.Runtime;
 using StreamKeepr.Ui;
 
 namespace StreamKeepr.Tests.Ui;

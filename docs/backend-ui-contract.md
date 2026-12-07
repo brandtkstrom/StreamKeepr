@@ -234,6 +234,7 @@ public interface IExportService
 public interface IRecordingAdmin
 {
     Task DeleteAsync(string recordingId, ClaimsPrincipal user, CancellationToken ct);
+    Task<bool> TryDeleteAsync(string recordingId, ClaimsPrincipal user, CancellationToken ct);
     Task SetKeptAsync(string recordingId, bool kept, ClaimsPrincipal user, CancellationToken ct);
 }
 
@@ -268,7 +269,8 @@ public interface IStorageMonitor
 | `IChannelsView` | Signed-in for read and mutation |
 | `IExportService.Start/Cancel` | Signed-in; `ClaimsPrincipal` parameter |
 | `IExportService.Find/FindByRecording` | Public read of job metadata; the download itself stays signed-in |
-| `IRecordingAdmin.DeleteAsync` / `SetKeptAsync` | Signed-in; `ClaimsPrincipal` parameter |
+| `IChannelAdmin.RemoveAsync` | Signed-in; `ClaimsPrincipal` parameter |
+| `IRecordingAdmin.DeleteAsync` / `TryDeleteAsync` / `SetKeptAsync` | Signed-in; `ClaimsPrincipal` parameter |
 | `IRecordingDeleter.TryDeleteAsync` | No user: internal, injected only by the retention sweep |
 | Export download endpoint | Signed-in |
 | Media/health/static assets | Public |

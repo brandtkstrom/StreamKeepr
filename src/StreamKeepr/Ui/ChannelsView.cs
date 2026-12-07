@@ -16,9 +16,6 @@ namespace StreamKeepr.Ui;
 public sealed record ChannelRecordingStats(
     int Count, long KnownBytes, int KeptCount, bool HasOpenCapture, bool HasUnknownSize);
 
-/// <summary>How many of a removed channel's recordings were deleted, and how many could not be.</summary>
-public sealed record ChannelRemovalResult(int Deleted, int Failed);
-
 public enum ChannelRuntimeState { Recording, Reconnecting, Watching, Paused, CoolingDown }
 
 /// <summary>One watched channel as the Settings page shows it.</summary>
@@ -94,14 +91,10 @@ public sealed class ChannelsView : IChannelsView
     private readonly DvrStatus _status;
     private readonly RecordingLibrary _library;
     private readonly IChannelControl _control;
+    private readonly IChannelAdmin _channelAdmin;
     private readonly PollSchedule _schedule;
     private readonly AuthenticationStateProvider _auth;
-    private readonly IRecordingDeleter _deleter;
-    private readonly IRecordingAdmin _admin;
     private readonly IRetention _retention;
-    private readonly IExportService _exports;
-    private readonly TimeProvider _clock;
-    private readonly ILogger<ChannelsView> _logger;
     private readonly ThrottledSignal _throttle;
 
     private volatile Task<AuthenticationState> _authState;
@@ -112,21 +105,14 @@ public sealed class ChannelsView : IChannelsView
         DvrStatus status,
         RecordingLibrary library,
         IChannelControl control,
+        IChannelAdmin channelAdmin,
         PollSchedule schedule,
         AuthenticationStateProvider auth,
-        IRecordingDeleter deleter,
-        IRecordingAdmin admin,
         IRetention retention,
-        IExportService exports,
-        TimeProvider clock,
-        ILogger<ChannelsView> logger)
+        TimeProvider clock)
     {
-        _deleter = deleter;
-        _admin = admin;
+        _channelAdmin = channelAdmin;
         _retention = retention;
-        _exports = exports;
-        _clock = clock;
-        _logger = logger;
         _channels = channels;
         _status = status;
         _library = library;
@@ -175,9 +161,8 @@ public sealed class ChannelsView : IChannelsView
 
     public async Task RemoveAsync(string login, CancellationToken ct)
     {
-        RequireAdmin();
-        await KeepSessionsOfKeptChannelAsync(login, ct).ConfigureAwait(false);
-        await _control.RemoveChannelAsync(login, ct).ConfigureAwait(false);
+        ClaimsPrincipal user = RequireAdminUser();
+        await _channelAdmin.RemoveAsync(login, deleteRecordings: false, user, ct).ConfigureAwait(false);
     }
 
     public Task SetKeptAsync(string login, bool kept, CancellationToken ct)
@@ -192,22 +177,6 @@ public sealed class ChannelsView : IChannelsView
         return _retention.CountExpiredIfUnkept(login);
     }
 
-    /// <summary>
-    /// Removing a Kept channel drops the flag that was keeping its sessions, so each session
-    /// takes it over first (ADR-0018). A failure propagates before the channel is touched.
-    /// </summary>
-    private async Task KeepSessionsOfKeptChannelAsync(string login, CancellationToken ct)
-    {
-        if (!_channels.IsKept(login))
-            return;
-
-        ClaimsPrincipal user = _authState.IsCompletedSuccessfully
-            ? _authState.Result.User
-            : new ClaimsPrincipal();
-        foreach (RecordingSummary recording in OwnedBy(login).Where(recording => !recording.IsKept))
-            await _admin.SetKeptAsync(recording.Id, kept: true, user, ct).ConfigureAwait(false);
-    }
-
     public ChannelRecordingStats? GetRecordingStats(string login)
     {
         RequireAdmin();
@@ -215,13 +184,15 @@ public sealed class ChannelsView : IChannelsView
             return null;
 
         int count = 0, kept = 0;
-        bool channelKept = _channels.IsKept(login);
         long bytes = 0;
         bool open = false, unknown = false;
-        foreach (RecordingSummary recording in OwnedBy(login))
+        foreach (RecordingSummary recording in _library.All)
         {
+            if (!string.Equals(recording.Channel, login, StringComparison.OrdinalIgnoreCase))
+                continue;
+
             count++;
-            if (recording.IsKept || channelKept)
+            if (_channels.IsKept(recording))
                 kept++;
             if (recording.IsRecording)
                 open = true;
@@ -234,80 +205,11 @@ public sealed class ChannelsView : IChannelsView
         return new ChannelRecordingStats(count, bytes, kept, open, unknown);
     }
 
-    public async Task<ChannelRemovalResult> RemoveAsync(
+    public Task<ChannelRemovalResult> RemoveAsync(
         string login, bool deleteRecordings, CancellationToken ct)
     {
-        RequireAdmin();
-        if (!deleteRecordings)
-        {
-            await RemoveAsync(login, ct).ConfigureAwait(false);
-            return new ChannelRemovalResult(0, 0);
-        }
-
-        await _control.RemoveChannelAsync(login, ct).ConfigureAwait(false);
-
-        // Read after the removal: the capture it finalized is a complete recording by now, and
-        // the channel can no longer start another.
-        ClaimsPrincipal user = _authState.IsCompletedSuccessfully
-            ? _authState.Result.User
-            : new ClaimsPrincipal();
-        int deleted = 0, failed = 0;
-        foreach (RecordingSummary recording in OwnedBy(login))
-        {
-            if (await TryDeleteAsync(recording.Id, user, ct).ConfigureAwait(false))
-                deleted++;
-            else
-                failed++;
-        }
-
-        _logger.LogInformation(
-            "Channel control {Action} applied to {Channel}: {Deleted} deleted, {Failed} failed.",
-            "DeleteRecordings", login, deleted, failed);
-        return new ChannelRemovalResult(deleted, failed);
-    }
-
-    private RecordingSummary[] OwnedBy(string login) => _library.All
-        .Where(recording => string.Equals(recording.Channel, login, StringComparison.OrdinalIgnoreCase))
-        .ToArray();
-
-    private const int DeleteAttempts = 10;
-    private static readonly TimeSpan DeleteRetryDelay = TimeSpan.FromMilliseconds(200);
-
-    /// <summary>
-    /// Cancels the recording's export, then deletes it. A cancelled running export releases its
-    /// lease asynchronously, so a delete that reports "held" is retried briefly.
-    /// </summary>
-    private async Task<bool> TryDeleteAsync(string recordingId, ClaimsPrincipal user, CancellationToken ct)
-    {
-        try
-        {
-            if (_exports.FindByRecording(recordingId) is { IsActive: true } export)
-                _exports.Cancel(export.Id, user);
-        }
-        catch (Exception ex) when (ex is KeyNotFoundException or InvalidOperationException)
-        {
-            // The export finished or vanished on its own: nothing left to cancel.
-        }
-
-        for (int attempt = 1; attempt <= DeleteAttempts; attempt++)
-        {
-            try
-            {
-                if (await _deleter.TryDeleteAsync(recordingId, ct).ConfigureAwait(false))
-                    return true;
-            }
-            catch (Exception ex) when (ex is not OperationCanceledException)
-            {
-                _logger.LogWarning(ex, "Could not delete recording {RecordingId}.", recordingId);
-                return false;
-            }
-
-            if (attempt < DeleteAttempts)
-                await Task.Delay(DeleteRetryDelay, _clock, ct).ConfigureAwait(false);
-        }
-
-        _logger.LogWarning("Recording {RecordingId} stayed held by an export or delete.", recordingId);
-        return false;
+        ClaimsPrincipal user = RequireAdminUser();
+        return _channelAdmin.RemoveAsync(login, deleteRecordings, user, ct);
     }
 
     public Task StopAsync(string login, CancellationToken ct)
@@ -364,6 +266,12 @@ public sealed class ChannelsView : IChannelsView
     {
         ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
         AdminGuard.Require(_authState);
+    }
+
+    private ClaimsPrincipal RequireAdminUser()
+    {
+        RequireAdmin();
+        return _authState.Result.User;
     }
 
     private void OnAuthenticationStateChanged(Task<AuthenticationState> state)
