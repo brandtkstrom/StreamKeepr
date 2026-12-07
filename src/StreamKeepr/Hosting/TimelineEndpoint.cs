@@ -1,7 +1,3 @@
-using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.Options;
-using StreamKeepr.Configuration;
-using StreamKeepr.Infrastructure.Records;
 using StreamKeepr.Infrastructure.Storage;
 
 namespace StreamKeepr.Hosting;
@@ -20,10 +16,7 @@ public static class TimelineEndpoint
         string id,
         HttpContext context,
         RecordingLibrary library,
-        ChatLogStore chatStore,
-        ChatTimelineCache partCache,
-        IDbContextFactory<RecordStoreDbContext> records,
-        IOptions<ChatOptions> chatOptions,
+        RecordingTimelineCache timelines,
         TimeProvider clock,
         CancellationToken ct)
     {
@@ -32,22 +25,7 @@ public static class TimelineEndpoint
         if (library.Find(id) is not { } summary)
             return Results.NotFound();
 
-        ChatSessionRow? chat = await chatStore.FindChatAsync(summary.Id, ct);
-        double leadIn = chat?.LeadInSeconds ?? chatOptions.Value.LeadInSeconds;
-
-        IReadOnlyList<TimelinePart> parts = [];
-        try
-        {
-            string directory = chatStore.SessionDirectory(summary);
-            parts = await partCache.GetPartsAsync(summary.Id, directory, summary.IsRecording, ct);
-        }
-        catch (ArgumentException)
-        {
-            // Unsafe channel/id: treat as having no media rather than failing.
-        }
-
-        IReadOnlyList<AdBreak> adBreaks = await AdBreaks.ReadAsync(records, summary.Id, ct);
-        RecordingTimeline timeline = RecordingTimeline.Create(summary.StartedAt, leadIn, parts, adBreaks);
+        RecordingTimeline timeline = await timelines.GetAsync(summary, ct);
 
         string state = summary.IsRecording ? "recording" : "complete";
         long wallDuration = (long)Math.Round(

@@ -149,7 +149,7 @@ public sealed class ChatLogStoreTests : IDisposable
 
         ChatTestRecords restarted = _records.Restart();
         ChatLogStore after = restarted.CreateStore(new ChatOptions(), _clock);
-        ChatReader reader = ChatTestRecords.CreateReader(after, new ChatOptions());
+        ChatReader reader = restarted.CreateReader(after, new ChatOptions());
 
         ChatQueryResult result = await QueryAsync(reader, 0, 20);
 
@@ -859,7 +859,7 @@ public sealed class ChatLogStoreTests : IDisposable
         var options = new ChatOptions();
         var contexts = new FailableRecordContexts(_records.Contexts, _records.DatabasePath) { Failing = true };
         ChatLogStore store = _records.CreateStore(options, _clock, contexts: contexts);
-        ChatReader reader = ChatTestRecords.CreateReader(store, options);
+        ChatReader reader = _records.CreateReader(store, options, contexts: contexts);
         WritePlaylist(store.SessionDirectory(_summary));
 
         store.OpenSession(_summary, ChatSources.Anonymous);
@@ -939,7 +939,7 @@ public sealed class ChatLogStoreTests : IDisposable
     private (ChatLogStore, ChatReader) Create(ChatOptions options, ILogger<ChatLogStore>? logger = null)
     {
         ChatLogStore store = _records.CreateStore(options, _clock, logger);
-        return (store, ChatTestRecords.CreateReader(store, options));
+        return (store, _records.CreateReader(store, options));
     }
 
     [Fact]
@@ -969,13 +969,44 @@ public sealed class ChatLogStoreTests : IDisposable
             FirstMessage: true)));
         store.CloseSession(_summary.Id, finalize: true);
 
-        ChatReader reader = ChatTestRecords.CreateReader(store, options);
+        ChatReader reader = _records.CreateReader(store, options);
         ChatQueryResult result = await QueryAsync(reader, 0, 60);
 
         ChatQueryMessage saved = Assert.Single(result.Messages);
         Assert.True(saved.Highlighted);
         Assert.True(saved.FirstMessage);
         Assert.Equal(100, saved.Bits);
+    }
+
+    [Theory]
+    [InlineData("../evil", "20261201T180000Z_1")]
+    [InlineData("chan", "not-a-session-id")]
+    public async Task Query_reports_unavailable_for_unsafe_channel_or_session_id_even_when_recording(
+        string channel, string sessionId)
+    {
+        var options = new ChatOptions { LeadInSeconds = 9 };
+        (ChatLogStore _, ChatReader reader) = Create(options);
+        RecordingSummary unsafeSummary = _summary with
+        {
+            Id = sessionId,
+            Channel = channel,
+            EndedAt = null,
+            IsRecording = true,
+            DurationSeconds = null,
+            SizeBytes = 0,
+            PartCount = 0,
+            SegmentCount = 0,
+            HasChat = false,
+        };
+
+        ChatQueryResult result = await QueryAsync(reader, 0, 60, summary: unsafeSummary);
+
+        Assert.Equal(ChatStates.Unavailable, result.State);
+        Assert.False(result.HasChat);
+        Assert.Equal(ChatSources.None, result.Source);
+        Assert.Equal(9, result.LeadInSec);
+        Assert.Empty(result.Messages);
+        Assert.Empty(result.Gaps);
     }
 
     /// <summary>

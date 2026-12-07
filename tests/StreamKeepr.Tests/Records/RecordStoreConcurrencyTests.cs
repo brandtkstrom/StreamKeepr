@@ -43,13 +43,14 @@ public sealed class RecordStoreConcurrencyTests
             context.RecordStore.Contexts,
             context.Clock,
             loggers.CreateLogger<ChatLogStore>());
-        var reader = new ChatReader(
-            chat,
-            new ChatTimelineCache(
-                FilePartPlaylistSource.Instance,
-                new RecordingLibrary(TimeProvider.System, loggers.CreateLogger<RecordingLibrary>()),
-                loggers.CreateLogger<ChatTimelineCache>()),
-            Options.Create(chatOptions));
+        using var timelines = new RecordingTimelineCache(
+            FilePartPlaylistSource.Instance,
+            new RecordingLibrary(TimeProvider.System, loggers.CreateLogger<RecordingLibrary>()),
+            context.RecordStore.Contexts,
+            Options.Create(new StorageOptions { RecordingsRoot = context.Root }),
+            Options.Create(chatOptions),
+            loggers.CreateLogger<RecordingTimelineCache>());
+        var reader = new ChatReader(chat, timelines);
 
         var latencies = new ConcurrentBag<TimeSpan>();
         var sessions = new List<Session>();

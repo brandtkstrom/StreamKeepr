@@ -71,12 +71,18 @@ public static class AdBreaks
         ArgumentException.ThrowIfNullOrWhiteSpace(sessionId);
 
         await using RecordStoreDbContext db = await contexts.CreateDbContextAsync(ct);
-        return await db.AdBreaks.AsNoTracking()
+        return await ReadAsync(db, sessionId, ct);
+    }
+
+    internal static Task<List<AdBreak>> ReadAsync(
+        RecordStoreDbContext db,
+        string sessionId,
+        CancellationToken ct) =>
+        db.AdBreaks.AsNoTracking()
             .Where(row => row.SessionId == sessionId)
             .OrderBy(row => row.Part)
             .ThenBy(row => row.DetectedAt)
             .ThenBy(row => row.Id)
             .Select(row => new AdBreak(row.Part, row.DetectedAt, row.AnnouncedSeconds))
             .ToListAsync(ct);
-    }
 }

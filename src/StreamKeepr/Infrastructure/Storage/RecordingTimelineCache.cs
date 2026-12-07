@@ -1,46 +1,64 @@
 using System.Collections.Concurrent;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
+using StreamKeepr.Configuration;
 using StreamKeepr.Infrastructure.Media;
+using StreamKeepr.Infrastructure.Records;
 
 namespace StreamKeepr.Infrastructure.Storage;
 
 /// <summary>
-/// Per-session cache of the parsed <see cref="ChatTimeline"/>, so a live chat pane polling every
-/// half second does not re-read and re-parse every part playlist on each query.
+/// Assembles a session's <see cref="RecordingTimeline"/> behind one seam, caching parsed part
+/// playlists per session so live timeline and chat-replay polling never re-reads unchanged files.
 /// </summary>
 /// <remarks>
 /// Every query stats the part files (cheap) and compares each part's length and last-write time
-/// with what the cached snapshot was built from. An unchanged session returns the cached
-/// timeline with no playlist read; a changed, new, or replaced part is read again while the
-/// others keep their parsed result; a removed part just drops out. A malformed part is left out
-/// of the timeline and remembered (it stays malformed until its file changes); a part that cannot
-/// be read is left out too but is retried on the next query. Snapshots are immutable and published by reference, so a reader never sees a partial
-/// timeline, and concurrent cold queries for one session share a single build. The cache holds at
-/// most <c>maxEntries</c> sessions (least recently used goes first), and drops a session that left
-/// the library or finished recording after it was last read as recording.
+/// with the cached snapshot. An unchanged session reuses its parsed <see cref="TimelinePart"/>
+/// array with no playlist read; a changed, new, or replaced part is read again while the others
+/// keep their parsed result; a removed part drops out. A malformed part is left out and remembered
+/// until its file changes; an unreadable part is left out and retried on the next query. Snapshots
+/// are immutable and published by reference, concurrent cold queries for one session share a single
+/// build, the cache holds at most <c>maxEntries</c> sessions (least recently used evicted first),
+/// and <see cref="Sweep"/> drops sessions that left the library or finished recording after being
+/// read while recording.
+///
+/// The session's chat lead-in (<c>ChatSessions.LeadInSeconds</c>, falling back to
+/// <see cref="ChatOptions.LeadInSeconds"/>) and captured ad breaks are read fresh per query in one
+/// short-lived record-store context so they never go stale without write-path invalidation. An
+/// unsafe channel or session id yields an empty timeline without touching disk, cache, or store.
 ///
 /// The "part unchanged" rule (length and last-write time) mirrors <see cref="LiveIndexComposer"/>;
 /// change both together.
 /// </remarks>
-public sealed class ChatTimelineCache : IDisposable
+public sealed class RecordingTimelineCache : IDisposable
 {
     public const int DefaultMaxEntries = 64;
 
     private readonly ConcurrentDictionary<string, Entry> _entries = new(StringComparer.Ordinal);
     private readonly IPartPlaylistSource _source;
     private readonly RecordingLibrary _library;
-    private readonly ILogger<ChatTimelineCache> _logger;
+    private readonly IDbContextFactory<RecordStoreDbContext> _contexts;
+    private readonly IOptions<StorageOptions> _storage;
+    private readonly IOptions<ChatOptions> _chatOptions;
+    private readonly ILogger<RecordingTimelineCache> _logger;
     private readonly int _maxEntries;
     private long _accessClock;
 
-    public ChatTimelineCache(
+    public RecordingTimelineCache(
         IPartPlaylistSource source,
         RecordingLibrary library,
-        ILogger<ChatTimelineCache> logger,
+        IDbContextFactory<RecordStoreDbContext> contexts,
+        IOptions<StorageOptions> storage,
+        IOptions<ChatOptions> chatOptions,
+        ILogger<RecordingTimelineCache> logger,
         int maxEntries = DefaultMaxEntries)
     {
         ArgumentOutOfRangeException.ThrowIfLessThan(maxEntries, 1);
         _source = source ?? throw new ArgumentNullException(nameof(source));
         _library = library ?? throw new ArgumentNullException(nameof(library));
+        _contexts = contexts ?? throw new ArgumentNullException(nameof(contexts));
+        _storage = storage ?? throw new ArgumentNullException(nameof(storage));
+        _chatOptions = chatOptions ?? throw new ArgumentNullException(nameof(chatOptions));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
         _maxEntries = maxEntries;
         _library.Changed += Sweep;
@@ -49,77 +67,55 @@ public sealed class ChatTimelineCache : IDisposable
     /// <summary>Number of cached sessions; tests use it to prove eviction and the bound.</summary>
     internal int EntryCount => _entries.Count;
 
+    /// <summary>Configured fallback lead-in when a session has no chat row or cannot be resolved.</summary>
+    internal int DefaultLeadInSeconds => _chatOptions.Value.LeadInSeconds;
+
     public void Dispose() => _library.Changed -= Sweep;
 
     /// <summary>
-    /// The timeline of <paramref name="directory"/>'s part playlists. <paramref name="isRecording"/>
-    /// marks the entry so it is dropped once the session stops recording.
+    /// Builds the <see cref="RecordingTimeline"/> for <paramref name="summary"/> using cached part
+    /// timings and fresh lead-in and ad-break rows. <see cref="RecordingSummary.IsRecording"/>
+    /// marks the cache entry so it is dropped once the session stops recording.
     /// </summary>
-    public async Task<ChatTimeline> GetAsync(
-        string sessionId,
-        string directory,
-        double leadInSeconds,
-        bool isRecording,
-        CancellationToken ct)
+    public async Task<RecordingTimeline> GetAsync(RecordingSummary summary, CancellationToken ct)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(sessionId);
-        ArgumentException.ThrowIfNullOrWhiteSpace(directory);
+        ArgumentNullException.ThrowIfNull(summary);
 
-        if (!Directory.Exists(directory))
-        {
-            _entries.TryRemove(sessionId, out _);
-            return ChatTimeline.Empty(leadInSeconds);
-        }
+        if (ChatLogStore.TrySessionDirectory(_storage.Value.RecordingsRoot, summary) is not { } directory)
+            return RecordingTimeline.Empty(summary.StartedAt, DefaultLeadInSeconds);
 
-        PartStat[] observed;
-        try
-        {
-            observed = Observe(directory);
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            _logger.LogWarning(ex, "Could not list parts in {Directory}; chat cannot be placed.", directory);
-            return ChatTimeline.Empty(leadInSeconds);
-        }
+        TimelinePart[] parts = await GetPartsAsync(summary.Id, directory, summary.IsRecording, ct)
+            .ConfigureAwait(false);
 
-        Entry entry = _entries.GetOrAdd(sessionId, _ => new Entry());
-        entry.Touch(Interlocked.Increment(ref _accessClock), isRecording);
-        TrimToBound(sessionId);
+        (int leadIn, IReadOnlyList<AdBreak> adBreaks) = await ReadSessionTimingAsync(
+                summary.Id, readAdBreaks: parts.Length > 0, ct)
+            .ConfigureAwait(false);
 
-        if (entry.Snapshot is { } warm && warm.IsCurrent(directory, observed))
-            return entry.Publish(warm.WithLeadIn(leadInSeconds)).Timeline;
-
-        await entry.Gate.WaitAsync(ct).ConfigureAwait(false);
-        try
-        {
-            Snapshot? previous = entry.Snapshot;
-            if (previous is not null && previous.IsCurrent(directory, observed))
-                return entry.Publish(previous.WithLeadIn(leadInSeconds)).Timeline;
-
-            Snapshot built = await BuildAsync(directory, observed, previous, leadInSeconds, ct)
-                .ConfigureAwait(false);
-            entry.Snapshot = built;
-            return built.Timeline;
-        }
-        finally
-        {
-            entry.Gate.Release();
-        }
+        return parts.Length == 0
+            ? RecordingTimeline.Empty(summary.StartedAt, leadIn)
+            : RecordingTimeline.Create(summary.StartedAt, leadIn, parts, adBreaks);
     }
 
     /// <summary>
-    /// The parsed part timings of <paramref name="directory"/>, reusing the same stat-validated
-    /// cache as <see cref="GetAsync"/>.
+    /// Drops sessions that left the library, and sessions last read while recording that have
+    /// finished. A finished session that was only ever read once complete keeps its entry.
     /// </summary>
-    public async Task<IReadOnlyList<TimelinePart>> GetPartsAsync(
+    public void Sweep()
+    {
+        foreach ((string sessionId, Entry entry) in _entries)
+        {
+            RecordingSummary? summary = _library.Find(sessionId);
+            if (summary is null || (entry.LastReadWhileRecording && !summary.IsRecording))
+                _entries.TryRemove(sessionId, out _);
+        }
+    }
+
+    private async Task<TimelinePart[]> GetPartsAsync(
         string sessionId,
         string directory,
         bool isRecording,
         CancellationToken ct)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(sessionId);
-        ArgumentException.ThrowIfNullOrWhiteSpace(directory);
-
         if (!Directory.Exists(directory))
         {
             _entries.TryRemove(sessionId, out _);
@@ -142,20 +138,19 @@ public sealed class ChatTimelineCache : IDisposable
         TrimToBound(sessionId);
 
         if (entry.Snapshot is { } warm && warm.IsCurrent(directory, observed))
-            return ToTimelineParts(warm.Parts);
+            return warm.Placed;
 
         await entry.Gate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            Snapshot? previous = entry.Snapshot;
+            PartSnapshot? previous = entry.Snapshot;
             if (previous is not null && previous.IsCurrent(directory, observed))
-                return ToTimelineParts(previous.Parts);
+                return previous.Placed;
 
-            double leadIn = previous?.Timeline.LeadInSeconds ?? 0;
-            Snapshot built = await BuildAsync(directory, observed, previous, leadIn, ct)
+            PartSnapshot built = await BuildAsync(directory, observed, previous, ct)
                 .ConfigureAwait(false);
             entry.Snapshot = built;
-            return ToTimelineParts(built.Parts);
+            return built.Placed;
         }
         finally
         {
@@ -163,23 +158,21 @@ public sealed class ChatTimelineCache : IDisposable
         }
     }
 
-    private static TimelinePart[] ToTimelineParts(IReadOnlyList<CachedPart> parts) =>
-        parts.Select(part => part.Parsed)
-            .OfType<TimelinePart>()
-            .ToArray();
-
-    /// <summary>
-    /// Drops sessions that left the library, and sessions last read while recording that have
-    /// finished. A finished session that was only ever read once complete keeps its entry.
-    /// </summary>
-    public void Sweep()
+    private async Task<(int LeadInSeconds, IReadOnlyList<AdBreak> AdBreaks)> ReadSessionTimingAsync(
+        string sessionId, bool readAdBreaks, CancellationToken ct)
     {
-        foreach ((string sessionId, Entry entry) in _entries)
-        {
-            RecordingSummary? summary = _library.Find(sessionId);
-            if (summary is null || (entry.LastReadWhileRecording && !summary.IsRecording))
-                _entries.TryRemove(sessionId, out _);
-        }
+        await using RecordStoreDbContext db = await _contexts.CreateDbContextAsync(ct)
+            .ConfigureAwait(false);
+        int? storedLeadIn = await db.ChatSessions.AsNoTracking()
+            .Where(row => row.SessionId == sessionId)
+            .Select(row => (int?)row.LeadInSeconds)
+            .SingleOrDefaultAsync(ct)
+            .ConfigureAwait(false);
+        int leadIn = storedLeadIn ?? _chatOptions.Value.LeadInSeconds;
+        IReadOnlyList<AdBreak> adBreaks = readAdBreaks
+            ? await AdBreaks.ReadAsync(db, sessionId, ct).ConfigureAwait(false)
+            : [];
+        return (leadIn, adBreaks);
     }
 
     private static PartStat[] Observe(string directory)
@@ -195,37 +188,40 @@ public sealed class ChatTimelineCache : IDisposable
         return [.. stats];
     }
 
-    private async Task<Snapshot> BuildAsync(
+    private async Task<PartSnapshot> BuildAsync(
         string directory,
         PartStat[] observed,
-        Snapshot? previous,
-        double leadInSeconds,
+        PartSnapshot? previous,
         CancellationToken ct)
     {
         var parsed = new List<CachedPart>(observed.Length);
+        var placed = new List<TimelinePart>(observed.Length);
         bool hasFailures = false;
         foreach (PartStat stat in observed)
         {
             if (previous?.Reusable(stat) is { } reused)
             {
                 parsed.Add(reused);
+                if (reused.Parsed is { } reusedPart)
+                    placed.Add(reusedPart);
                 continue;
             }
 
             ParseOutcome outcome = await TryParseAsync(stat, ct).ConfigureAwait(false);
             if (outcome.Unreadable)
+            {
                 hasFailures = true;
+            }
             else
+            {
                 parsed.Add(new CachedPart(stat, outcome.Part));
+                if (outcome.Part is { } part)
+                    placed.Add(part);
+            }
         }
 
-        return new Snapshot(
-            directory, observed, parsed, hasFailures,
-            ChatTimeline.Create(Placed(parsed), leadInSeconds));
+        return new PartSnapshot(directory, observed, parsed, [.. placed], hasFailures);
     }
-
-    private static IEnumerable<TimelinePart> Placed(IEnumerable<CachedPart> parts) =>
-        parts.Select(part => part.Parsed).OfType<TimelinePart>();
 
     private async Task<ParseOutcome> TryParseAsync(PartStat stat, CancellationToken ct)
     {
@@ -236,8 +232,8 @@ public sealed class ChatTimelineCache : IDisposable
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            _logger.LogWarning(ex, "Part playlist {Path} could not be read; its chat is not placed.", stat.Path);
-            return ParseOutcome.Unreadable_;
+            _logger.LogWarning(ex, "Part playlist {Path} could not be read; omitted from timeline.", stat.Path);
+            return ParseOutcome.Retry;
         }
 
         try
@@ -248,7 +244,7 @@ public sealed class ChatTimelineCache : IDisposable
         }
         catch (FormatException ex)
         {
-            _logger.LogWarning(ex, "Part playlist {Path} is malformed; its chat is not placed.", stat.Path);
+            _logger.LogWarning(ex, "Part playlist {Path} is malformed; omitted from timeline.", stat.Path);
             return new ParseOutcome(false, null);
         }
     }
@@ -283,49 +279,52 @@ public sealed class ChatTimelineCache : IDisposable
     /// <summary>A part's parse result: unreadable (retry), or readable with timing, or malformed (null).</summary>
     private readonly record struct ParseOutcome(bool Unreadable, TimelinePart? Part)
     {
-        public static ParseOutcome Unreadable_ { get; } = new(true, null);
+        public static ParseOutcome Retry { get; } = new(true, null);
     }
 
     /// <summary>A part seen at <see cref="Stat"/>; <see cref="Parsed"/> is null when it was malformed.</summary>
     private sealed record CachedPart(PartStat Stat, TimelinePart? Parsed);
 
-    /// <summary>An immutable timeline plus the file observations it was built from.</summary>
-    private sealed record Snapshot(
+    /// <summary>Immutable parsed part timings plus the file observations they were built from.</summary>
+    private sealed record PartSnapshot(
         string Directory,
         PartStat[] Observed,
         IReadOnlyList<CachedPart> Parts,
-        bool HasFailures,
-        ChatTimeline Timeline)
+        TimelinePart[] Placed,
+        bool HasFailures)
     {
         /// <summary>True when nothing changed and no part is waiting for a retry.</summary>
-        public bool IsCurrent(string directory, PartStat[] now) =>
-            !HasFailures &&
-            string.Equals(Directory, directory, StringComparison.Ordinal) &&
-            Observed.Length == now.Length &&
-            Observed.Zip(now).All(pair => pair.First.SameFile(pair.Second));
+        public bool IsCurrent(string directory, PartStat[] now)
+        {
+            if (HasFailures ||
+                Observed.Length != now.Length ||
+                !string.Equals(Directory, directory, StringComparison.Ordinal))
+            {
+                return false;
+            }
+
+            for (int i = 0; i < Observed.Length; i++)
+            {
+                if (!Observed[i].SameFile(now[i]))
+                    return false;
+            }
+
+            return true;
+        }
 
         public CachedPart? Reusable(PartStat stat) =>
             Parts.FirstOrDefault(part => part.Stat.SameFile(stat));
-
-        /// <summary>The same parts at another lead-in; no file is read.</summary>
-        public Snapshot WithLeadIn(double leadInSeconds) =>
-            Timeline.LeadInSeconds == leadInSeconds
-                ? this
-                : this with
-                {
-                    Timeline = ChatTimeline.Create(Placed(Parts), leadInSeconds),
-                };
     }
 
     private sealed class Entry
     {
-        private Snapshot? _snapshot;
+        private PartSnapshot? _snapshot;
         private long _lastAccess;
         private volatile bool _lastReadWhileRecording;
 
         public SemaphoreSlim Gate { get; } = new(1, 1);
 
-        public Snapshot? Snapshot
+        public PartSnapshot? Snapshot
         {
             get => Volatile.Read(ref _snapshot);
             set => Volatile.Write(ref _snapshot, value);
@@ -339,18 +338,6 @@ public sealed class ChatTimelineCache : IDisposable
         {
             Interlocked.Exchange(ref _lastAccess, tick);
             _lastReadWhileRecording = isRecording;
-        }
-
-        /// <summary>
-        /// Stores a snapshot re-derived for another lead-in. It was derived from a current one, and
-        /// every query revalidates against the files, so a racing overwrite is harmless.
-        /// </summary>
-        public Snapshot Publish(Snapshot snapshot)
-        {
-            if (!ReferenceEquals(Snapshot, snapshot))
-                Snapshot = snapshot;
-
-            return snapshot;
         }
     }
 }

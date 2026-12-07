@@ -167,6 +167,83 @@ public sealed class RecordingTimeline
         return new RecordingTimeline(startedAt, leadInSeconds, mediaStart, pieces, gaps);
     }
 
+    /// <summary>Maps a server or local wall-clock timestamp to the stitched media timeline.</summary>
+    public double? MapToMedia(long atMs)
+    {
+        DateTimeOffset at = DateTimeOffset.FromUnixTimeMilliseconds(atMs);
+        RecordingPiece? match = null;
+        DateTimeOffset matchStart = default;
+
+        foreach (RecordingPiece piece in Pieces)
+        {
+            DateTimeOffset start = ContentStart(piece);
+            DateTimeOffset end = start.AddSeconds(piece.Seconds);
+            if (at < start || at > end)
+                continue;
+
+            if (match is null || piece.MediaStart < match.MediaStart)
+            {
+                match = piece;
+                matchStart = start;
+            }
+        }
+
+        if (match is null)
+            return null;
+
+        double media = match.MediaStart + (at - matchStart).TotalSeconds;
+        return Math.Clamp(media, match.MediaStart, match.MediaStart + match.Seconds);
+    }
+
+    /// <summary>
+    /// Maps a chat gap end to the media timeline. A time inside a recorded piece maps exactly; a
+    /// time inside a media gap maps to the next piece's start, before the first piece to its start,
+    /// and after the last piece to the recorded end. Messages must use <see cref="MapToMedia"/>
+    /// instead, so they are never placed at a misleading boundary.
+    /// </summary>
+    public double? MapGapEndToMedia(long atMs)
+    {
+        if (Pieces.Count == 0)
+            return null;
+
+        if (MapToMedia(atMs) is { } exact)
+            return exact;
+
+        DateTimeOffset at = DateTimeOffset.FromUnixTimeMilliseconds(atMs);
+        RecordingPiece? next = Pieces
+            .Where(piece => ContentStart(piece) > at)
+            .MinBy(ContentStart);
+        if (next is not null)
+            return next.MediaStart;
+
+        RecordingPiece last = Pieces.MaxBy(piece => piece.MediaStart + piece.Seconds)!;
+        return last.MediaStart + last.Seconds;
+    }
+
+    /// <summary>Wall-clock ranges covering a media-time window, one per intersecting piece.</summary>
+    public IReadOnlyList<(DateTimeOffset From, DateTimeOffset To)> WallRanges(
+        double fromSec, double toSec)
+    {
+        var ranges = new List<(DateTimeOffset, DateTimeOffset)>();
+        foreach (RecordingPiece piece in Pieces)
+        {
+            double start = Math.Max(fromSec, piece.MediaStart);
+            double end = Math.Min(toSec, piece.MediaStart + piece.Seconds);
+            if (end <= start)
+                continue;
+
+            DateTimeOffset contentStart = ContentStart(piece);
+            ranges.Add((
+                contentStart.AddSeconds(start - piece.MediaStart),
+                contentStart.AddSeconds(end - piece.MediaStart)));
+        }
+
+        return ranges;
+    }
+
+    private DateTimeOffset ContentStart(RecordingPiece piece) =>
+        StartedAt.AddSeconds(piece.WallStart);
+
     private static Dictionary<int, List<AdBreak>>? GroupAdBreaks(IEnumerable<AdBreak>? adBreaks)
     {
         if (adBreaks is null)
