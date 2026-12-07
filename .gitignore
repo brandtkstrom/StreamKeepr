@@ -70,3 +70,4 @@ nunit-*.xml
 # Local IDE and agent tool state
 .idea/
 *.DotSettings.user
+.pi/
