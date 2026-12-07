@@ -1,21 +1,9 @@
 # syntax=docker/dockerfile:1
 
-# SDK 11.0.100 is the newest published 11.0.1xx tag. Bump this and the
-# runtime pin together, deliberately. The build stage runs on the builder's own
-# platform: the publish output is portable (no app host), so a multi-arch build
-# compiles once instead of under emulation.
-FROM --platform=$BUILDPLATFORM mcr.microsoft.com/dotnet/sdk:11.0.100 AS build
-WORKDIR /src
-COPY src/StreamKeepr/StreamKeepr.csproj src/StreamKeepr/
-RUN dotnet restore src/StreamKeepr/StreamKeepr.csproj
-COPY src/ src/
-RUN dotnet publish src/StreamKeepr/StreamKeepr.csproj \
-    -c Release \
-    -o /app/publish \
-    --no-restore \
-    /p:UseAppHost=false
-
-FROM mcr.microsoft.com/dotnet/aspnet:11.0.0 AS runtime
+# Runtime base comes first so IDE Docker Fast Mode (Rider / Visual Studio)
+# builds this stage for local dev and gets streamlink, ffmpeg, ffprobe, PATH,
+# and the /recordings and /data directories.
+FROM mcr.microsoft.com/dotnet/aspnet:11.0.0 AS base
 
 # Pin Streamlink, but rebuild regularly: Twitch-side changes are usually fixed
 # by a Streamlink release. Override with --build-arg when a bump is needed.
@@ -43,12 +31,27 @@ ENV PATH="/opt/streamlink/bin:${PATH}" \
 RUN mkdir -p /recordings /data && chown "$APP_UID:$APP_UID" /recordings /data
 
 WORKDIR /app
-COPY --from=build /app/publish .
-
 USER $APP_UID
 EXPOSE 8080
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=60s --retries=3 \
     CMD curl -fsS http://localhost:8080/health/live || exit 1
 
+# SDK 11.0.100 is the newest published 11.0.1xx tag. Bump this and the
+# runtime pin together, deliberately. The build stage runs on the builder's own
+# platform: the publish output is portable (no app host), so a multi-arch build
+# compiles once instead of under emulation.
+FROM --platform=$BUILDPLATFORM mcr.microsoft.com/dotnet/sdk:11.0.100 AS build
+WORKDIR /src
+COPY src/StreamKeepr/StreamKeepr.csproj src/StreamKeepr/
+RUN dotnet restore src/StreamKeepr/StreamKeepr.csproj
+COPY src/ src/
+RUN dotnet publish src/StreamKeepr/StreamKeepr.csproj \
+    -c Release \
+    -o /app/publish \
+    --no-restore \
+    /p:UseAppHost=false
+
+FROM base AS final
+COPY --from=build /app/publish .
 ENTRYPOINT ["dotnet", "StreamKeepr.dll"]

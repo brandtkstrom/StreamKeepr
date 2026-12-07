@@ -24,6 +24,7 @@ public sealed class RecordingExportTests
 
         MoreActions.Item(context, cut, "data-export", popovers).Click();
 
+        cut.WaitForAssertion(() => Assert.Single(exports.Starts));
         (string recordingId, var user) = Assert.Single(exports.Starts);
         Assert.Equal("r1", recordingId);
         Assert.Equal("mock_admin", user.Identity?.Name);
@@ -156,7 +157,7 @@ public sealed class RecordingExportTests
 
         cut.Find("button[data-export-retry]").Click();
 
-        Assert.Equal(2, exports.Starts.Count);
+        cut.WaitForAssertion(() => Assert.Equal(2, exports.Starts.Count));
         cut.WaitForAssertion(() =>
             Assert.Equal("Queued — waiting for another export", cut.Find("[data-export-row] [role='status']").TextContent));
     }
