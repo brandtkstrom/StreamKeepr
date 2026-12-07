@@ -1,8 +1,6 @@
 using System.Globalization;
-using System.Net;
 using System.Text.Json.Serialization;
 using System.Text.Json;
-using StreamKeepr.Infrastructure.Http;
 using StreamKeepr.Infrastructure.Twitch;
 
 namespace StreamKeepr.Infrastructure.Emotes;
@@ -31,18 +29,9 @@ internal sealed class FfzEmoteProvider(IHttpClientFactory httpFactory) : IEmoteP
     public async Task<IReadOnlyList<EmoteCatalogEntry>> GetGlobalAsync(CancellationToken ct)
     {
         using HttpClient http = httpFactory.CreateClient(EmoteHttpClients.Ffz);
-        using HttpResponseMessage response = await http.GetAsync(
-            GlobalPath, HttpCompletionOption.ResponseHeadersRead, ct);
-
-        if (!response.IsSuccessStatusCode)
-            throw EmoteProviderException.HttpFailure(ProviderId, DisplayName, response, "global");
-
-        FfzGlobalCatalog? catalog = await ReadCatalogAsync<FfzGlobalCatalog>(
-            response, "global", ct);
-
-        return catalog is null
-            ? throw EmoteProviderException.InvalidPayload(ProviderId, DisplayName, "global")
-            : NormalizeGlobal(catalog);
+        FfzGlobalCatalog catalog = await EmoteJsonReader.GetRequiredAsync<FfzGlobalCatalog>(
+            http, GlobalPath, ProviderId, DisplayName, "global", ct);
+        return NormalizeGlobal(catalog);
     }
 
     public async Task<IReadOnlyList<EmoteCatalogEntry>> GetChannelAsync(
@@ -52,41 +41,11 @@ internal sealed class FfzEmoteProvider(IHttpClientFactory httpFactory) : IEmoteP
             throw new ArgumentException("A numeric Twitch user ID is required.", nameof(channelId));
 
         using HttpClient http = httpFactory.CreateClient(EmoteHttpClients.Ffz);
-        using HttpResponseMessage response = await http.GetAsync(
-            $"{RoomPath}/{channelId}", HttpCompletionOption.ResponseHeadersRead, ct);
 
         // A numeric ID with no FFZ room is an available channel without FFZ emotes.
-        if (response.StatusCode == HttpStatusCode.NotFound)
-            return [];
-
-        if (!response.IsSuccessStatusCode)
-            throw EmoteProviderException.HttpFailure(ProviderId, DisplayName, response, "channel");
-
-        FfzRoomCatalog? catalog = await ReadCatalogAsync<FfzRoomCatalog>(
-            response, "channel", ct);
-
-        return catalog is null
-            ? throw EmoteProviderException.InvalidPayload(ProviderId, DisplayName, "channel")
-            : NormalizeRoom(catalog);
-    }
-
-    private static async Task<T?> ReadCatalogAsync<T>(
-        HttpResponseMessage response, string scope, CancellationToken ct)
-        where T : class
-    {
-        byte[] body = await ResponseBodyReader.ReadAsync(
-            response,
-            EmoteCatalogRules.MaxResponseBytes,
-            () => EmoteProviderException.ResponseTooLarge(ProviderId, DisplayName),
-            ct);
-        try
-        {
-            return JsonSerializer.Deserialize<T>(body, FfzJson.Options);
-        }
-        catch (JsonException)
-        {
-            throw EmoteProviderException.InvalidPayload(ProviderId, DisplayName, scope);
-        }
+        FfzRoomCatalog? catalog = await EmoteJsonReader.GetOptionalAsync<FfzRoomCatalog>(
+            http, $"{RoomPath}/{channelId}", ProviderId, DisplayName, "channel", ct);
+        return catalog is null ? [] : NormalizeRoom(catalog);
     }
 
     private static EmoteCatalogEntry[] NormalizeGlobal(FfzGlobalCatalog catalog)
@@ -244,8 +203,3 @@ internal sealed record FfzEmote(
     [property: JsonPropertyName("hidden")] bool Hidden = false,
     [property: JsonPropertyName("urls")] Dictionary<string, string>? Urls = null,
     [property: JsonPropertyName("animated")] Dictionary<string, string>? Animated = null);
-
-internal static class FfzJson
-{
-    public static readonly JsonSerializerOptions Options = new(JsonSerializerDefaults.Web);
-}
