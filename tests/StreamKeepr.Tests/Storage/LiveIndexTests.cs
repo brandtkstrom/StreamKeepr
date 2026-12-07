@@ -821,9 +821,9 @@ public sealed class LiveIndexTests
 
     private static async Task<string> FullStitchAsync(SessionStoreTestContext context)
     {
-        var files = context.Store.PartPlaylistFiles(context.Directory);
+        var files = PartPlaylistScan.Observe(context.Directory);
         var parts = new List<PartPlaylist>(files.Count);
-        foreach ((int part, string path) in files)
+        foreach ((int part, string path, _, _) in files)
             parts.Add(new PartPlaylist(part, await File.ReadAllTextAsync(path)));
         return PlaylistStitcher.Stitch(parts, context.Store.MinTargetDuration, final: false);
     }

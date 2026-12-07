@@ -87,7 +87,8 @@ public sealed class RecordingTimelineCache : IDisposable
     {
         ArgumentNullException.ThrowIfNull(summary);
 
-        if (ChatLogStore.TrySessionDirectory(_storage.Value.RecordingsRoot, summary) is not { } directory)
+        if (!RecordingsPath.TryResolveSession(
+                _storage.Value.RecordingsRoot, summary.Channel, summary.Id, out string directory))
         {
             return new RecordingTimelineResult(
                 RecordingTimeline.Empty(summary.StartedAt, _chatOptions.Value.LeadInSeconds),
@@ -133,10 +134,10 @@ public sealed class RecordingTimelineCache : IDisposable
             return [];
         }
 
-        PartStat[] observed;
+        IReadOnlyList<PartFileObservation> observed;
         try
         {
-            observed = Observe(directory);
+            observed = PartPlaylistScan.Observe(directory);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
@@ -186,31 +187,18 @@ public sealed class RecordingTimelineCache : IDisposable
         return (leadIn, adBreaks);
     }
 
-    private static PartStat[] Observe(string directory)
-    {
-        var stats = new List<PartStat>();
-        foreach (FileInfo file in new DirectoryInfo(directory).EnumerateFiles(PartFiles.PlaylistGlob))
-        {
-            if (PartFiles.TryParsePlaylist(file.Name, out int part) && PartFiles.IsValidPart(part))
-                stats.Add(new PartStat(part, file.FullName, file.Length, file.LastWriteTimeUtc));
-        }
-
-        stats.Sort((left, right) => left.Part.CompareTo(right.Part));
-        return [.. stats];
-    }
-
     private async Task<PartSnapshot> BuildAsync(
         string directory,
-        PartStat[] observed,
+        IReadOnlyList<PartFileObservation> observed,
         PartSnapshot? previous,
         CancellationToken ct)
     {
-        var parsed = new List<CachedPart>(observed.Length);
-        var placed = new List<TimelinePart>(observed.Length);
+        var parsed = new List<CachedPart>(observed.Count);
+        var placed = new List<TimelinePart>(observed.Count);
         bool hasFailures = false;
-        foreach (PartStat stat in observed)
+        foreach (PartFileObservation observation in observed)
         {
-            if (previous?.Reusable(stat) is { } reused)
+            if (previous?.Reusable(observation) is { } reused)
             {
                 parsed.Add(reused);
                 if (reused.Parsed is { } reusedPart)
@@ -218,14 +206,14 @@ public sealed class RecordingTimelineCache : IDisposable
                 continue;
             }
 
-            ParseOutcome outcome = await TryParseAsync(stat, ct).ConfigureAwait(false);
+            ParseOutcome outcome = await TryParseAsync(observation, ct).ConfigureAwait(false);
             if (outcome.Unreadable)
             {
                 hasFailures = true;
             }
             else
             {
-                parsed.Add(new CachedPart(stat, outcome.Part));
+                parsed.Add(new CachedPart(observation, outcome.Part));
                 if (outcome.Part is { } part)
                     placed.Add(part);
             }
@@ -234,16 +222,16 @@ public sealed class RecordingTimelineCache : IDisposable
         return new PartSnapshot(directory, observed, parsed, [.. placed], hasFailures);
     }
 
-    private async Task<ParseOutcome> TryParseAsync(PartStat stat, CancellationToken ct)
+    private async Task<ParseOutcome> TryParseAsync(PartFileObservation observation, CancellationToken ct)
     {
         string text;
         try
         {
-            text = await _source.ReadAsync(stat.Path, ct).ConfigureAwait(false);
+            text = await _source.ReadAsync(observation.Path, ct).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            _logger.LogWarning(ex, "Part playlist {Path} could not be read; omitted from timeline.", stat.Path);
+            _logger.LogWarning(ex, "Part playlist {Path} could not be read; omitted from timeline.", observation.Path);
             return ParseOutcome.Retry;
         }
 
@@ -251,11 +239,11 @@ public sealed class RecordingTimelineCache : IDisposable
         {
             PlaylistTimeline timeline = PlaylistTimeline.Parse(text);
             return new ParseOutcome(
-                false, new TimelinePart(stat.Part, timeline.FirstProgramDateTime, timeline.Duration));
+                false, new TimelinePart(observation.PartNumber, timeline.FirstProgramDateTime, timeline.Duration));
         }
         catch (FormatException ex)
         {
-            _logger.LogWarning(ex, "Part playlist {Path} is malformed; omitted from timeline.", stat.Path);
+            _logger.LogWarning(ex, "Part playlist {Path} is malformed; omitted from timeline.", observation.Path);
             return new ParseOutcome(false, null);
         }
     }
@@ -281,50 +269,50 @@ public sealed class RecordingTimelineCache : IDisposable
         }
     }
 
-    private readonly record struct PartStat(int Part, string Path, long Length, DateTime LastWriteUtc)
-    {
-        public bool SameFile(PartStat other) =>
-            Part == other.Part && Length == other.Length && LastWriteUtc == other.LastWriteUtc;
-    }
-
     /// <summary>A part's parse result: unreadable (retry), or readable with timing, or malformed (null).</summary>
     private readonly record struct ParseOutcome(bool Unreadable, TimelinePart? Part)
     {
         public static ParseOutcome Retry { get; } = new(true, null);
     }
 
-    /// <summary>A part seen at <see cref="Stat"/>; <see cref="Parsed"/> is null when it was malformed.</summary>
-    private sealed record CachedPart(PartStat Stat, TimelinePart? Parsed);
+    /// <summary>A part seen at <see cref="Observation"/>; <see cref="Parsed"/> is null when it was malformed.</summary>
+    private sealed record CachedPart(PartFileObservation Observation, TimelinePart? Parsed);
 
     /// <summary>Immutable parsed part timings plus the file observations they were built from.</summary>
     private sealed record PartSnapshot(
         string Directory,
-        PartStat[] Observed,
+        IReadOnlyList<PartFileObservation> Observed,
         IReadOnlyList<CachedPart> Parts,
         TimelinePart[] Placed,
         bool HasFailures)
     {
         /// <summary>True when nothing changed and no part is waiting for a retry.</summary>
-        public bool IsCurrent(string directory, PartStat[] now)
+        public bool IsCurrent(string directory, IReadOnlyList<PartFileObservation> now)
         {
             if (HasFailures ||
-                Observed.Length != now.Length ||
+                Observed.Count != now.Count ||
                 !string.Equals(Directory, directory, StringComparison.Ordinal))
             {
                 return false;
             }
 
-            for (int i = 0; i < Observed.Length; i++)
+            for (int i = 0; i < Observed.Count; i++)
             {
-                if (!Observed[i].SameFile(now[i]))
+                if (!SameFile(Observed[i], now[i]))
                     return false;
             }
 
             return true;
         }
 
-        public CachedPart? Reusable(PartStat stat) =>
-            Parts.FirstOrDefault(part => part.Stat.SameFile(stat));
+        public CachedPart? Reusable(PartFileObservation observation) =>
+            Parts.FirstOrDefault(part => SameFile(part.Observation, observation));
+
+        /// <summary>Same part with the same length and last write; the folder is compared once.</summary>
+        private static bool SameFile(PartFileObservation left, PartFileObservation right) =>
+            left.PartNumber == right.PartNumber
+            && left.Length == right.Length
+            && left.LastWriteTicks == right.LastWriteTicks;
     }
 
     private sealed class Entry

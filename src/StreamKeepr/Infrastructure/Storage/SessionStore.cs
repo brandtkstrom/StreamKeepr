@@ -4,7 +4,6 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 using StreamKeepr.Configuration;
 using StreamKeepr.Domain;
-using StreamKeepr.Hosting;
 using StreamKeepr.Infrastructure.Media;
 using StreamKeepr.Infrastructure.Records;
 
@@ -342,12 +341,8 @@ public sealed class SessionStore(
     /// </summary>
     public bool TryResolveDirectory(string recordingsRoot, SessionRecord record, out string directory)
     {
-        if (Session.IsValidId(record.Id)
-            && RecordingsPath.TryResolve(recordingsRoot, [record.Channel, record.Id], out directory))
-        {
-            directory = Normalize(directory);
+        if (RecordingsPath.TryResolveSession(recordingsRoot, record.Channel, record.Id, out directory))
             return true;
-        }
 
         logger.LogWarning(
             "Skipping session {SessionId}: its channel or id is not a safe folder name.", record.Id);
@@ -630,24 +625,6 @@ public sealed class SessionStore(
         }
     }
 
-    /// <summary>
-    /// Fresh length and last-write metadata for every valid part playlist, in ascending part
-    /// order. Cheap enough for every live refresh; reads no content and takes no lock.
-    /// </summary>
-    internal IReadOnlyList<PartFileObservation> ObservePartFiles(string directory)
-    {
-        List<(int Part, string Path)> files = PartPlaylistFiles(directory);
-        var observations = new PartFileObservation[files.Count];
-        for (int i = 0; i < files.Count; i++)
-        {
-            var info = new FileInfo(files[i].Path);
-            observations[i] = new PartFileObservation(
-                files[i].Part, files[i].Path, info.Length, info.LastWriteTimeUtc.Ticks);
-        }
-
-        return observations;
-    }
-
     private static bool IsSharingViolation(Exception exception) =>
         exception is UnauthorizedAccessException
         || (exception is IOException io
@@ -657,43 +634,13 @@ public sealed class SessionStore(
     {
         var parts = new List<PartPlaylist>();
 
-        foreach (var (number, path) in PartPlaylistFiles(directory))
+        foreach (PartFileObservation file in PartPlaylistScan.Observe(directory, logger))
         {
-            string content = await PartPlaylistReader.ReadAllTextAsync(path, ct);
-            if (PlaylistStitcher.ParsePart(number, content).HasSegments)
-                parts.Add(new PartPlaylist(number, content));
+            string content = await PartPlaylistReader.ReadAllTextAsync(file.Path, ct);
+            if (PlaylistStitcher.ParsePart(file.PartNumber, content).HasSegments)
+                parts.Add(new PartPlaylist(file.PartNumber, content));
         }
 
-        return parts;
-    }
-
-    /// <summary>
-    /// Valid part playlists in ascending part order. Recovery uses this before it deletes
-    /// temp files or orphaned media; callers outside the store must not mutate the files.
-    /// </summary>
-    internal List<(int Part, string Path)> PartPlaylistFiles(string directory)
-    {
-        var parts = new List<(int Part, string Path)>();
-        if (!Directory.Exists(directory))
-            return parts;
-
-        foreach (string path in Directory.EnumerateFiles(directory, PartFiles.PlaylistGlob))
-        {
-            if (!PartFiles.TryParsePlaylist(Path.GetFileName(path), out int part))
-            {
-                logger.LogWarning(
-                    "Ignoring part playlist {File}; part names are p001.m3u8 through p999.m3u8.",
-                    path);
-                continue;
-            }
-
-            if (PartFiles.IsValidPart(part))
-                parts.Add((part, path));
-            else
-                logger.LogWarning("Ignoring part playlist {File}; part numbers start at 1.", path);
-        }
-
-        parts.Sort((left, right) => left.Part.CompareTo(right.Part));
         return parts;
     }
 

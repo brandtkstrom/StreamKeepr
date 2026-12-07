@@ -161,7 +161,7 @@ try
     builder.Services.AddOptions<TwitchOptions>()
            .BindConfiguration(TwitchOptions.SectionName)
            .ValidateDataAnnotations()
-           .Validate(options => options.Channels.All(AuthOptions.IsValidLogin),
+           .Validate(options => options.Channels.All(TwitchLogin.IsValid),
                      $"{TwitchOptions.SectionName}:{nameof(TwitchOptions.Channels)} contains an invalid Twitch login.")
            .ValidateOnStart();
 
@@ -185,7 +185,7 @@ try
     builder.Services.AddOptions<AuthOptions>()
            .BindConfiguration(AuthOptions.SectionName)
            .ValidateDataAnnotations()
-           .Validate(options => options.AllowedTwitchLogins.All(AuthOptions.IsValidLogin),
+           .Validate(options => options.AllowedTwitchLogins.All(TwitchLogin.IsValid),
                      $"{AuthOptions.SectionName}:{nameof(AuthOptions.AllowedTwitchLogins)} contains an invalid Twitch login.")
            .ValidateOnStart();
 

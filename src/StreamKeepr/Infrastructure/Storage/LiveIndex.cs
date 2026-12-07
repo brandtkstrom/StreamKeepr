@@ -2,7 +2,6 @@ using System.Collections.Concurrent;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using StreamKeepr.Configuration;
-using StreamKeepr.Hosting;
 
 namespace StreamKeepr.Infrastructure.Storage;
 
@@ -261,7 +260,7 @@ public sealed class LiveIndex
         LiveComposition built = await LiveIndexComposer
             .BuildAsync(
                 entry.Composition,
-                _store.ObservePartFiles(directory),
+                PartPlaylistScan.Observe(directory),
                 _store.MinTargetDuration,
                 _source,
                 ct)
@@ -272,8 +271,8 @@ public sealed class LiveIndex
 
     /// <summary>The session's folder under the recordings root, refusing ids that would leave it.</summary>
     private bool TryResolveDirectory(RecordingSummary summary, out string directory) =>
-        RecordingsPath.TryResolve(
-            _storage.Value.RecordingsRoot, [summary.Channel, summary.Id], out directory);
+        RecordingsPath.TryResolveSession(
+            _storage.Value.RecordingsRoot, summary.Channel, summary.Id, out directory);
 
     /// <summary>Removes the entry only if it is still the one this refresh used.</summary>
     private void Remove(string id, Entry entry) =>

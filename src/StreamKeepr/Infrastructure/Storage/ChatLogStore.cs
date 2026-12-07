@@ -30,23 +30,14 @@ public sealed class ChatLogStore(
     private readonly Dictionary<string, ChatSessionWriter> _byChannel = new(StringComparer.Ordinal);
 
     /// <summary>The validated session directory for a summary.</summary>
-    public string SessionDirectory(RecordingSummary summary) =>
-        TrySessionDirectory(storage.Value.RecordingsRoot, summary)
-        ?? throw new ArgumentException("The recording has an invalid channel or session id.");
-
-    private static bool HasValidSessionPath(RecordingSummary summary)
+    public string SessionDirectory(RecordingSummary summary)
     {
         ArgumentNullException.ThrowIfNull(summary);
-        return !string.IsNullOrEmpty(summary.Channel) &&
-               !string.IsNullOrEmpty(summary.Id) &&
-               TwitchLogin.IsValid(summary.Channel) &&
-               Session.IsValidId(summary.Id);
+        return RecordingsPath.TryResolveSession(
+            storage.Value.RecordingsRoot, summary.Channel, summary.Id, out string directory)
+            ? directory
+            : throw new ArgumentException("The recording has an invalid channel or session id.");
     }
-
-    internal static string? TrySessionDirectory(string recordingsRoot, RecordingSummary summary) =>
-        HasValidSessionPath(summary)
-            ? Path.Combine(recordingsRoot, summary.Channel, summary.Id)
-            : null;
 
     public void OpenSession(RecordingSummary summary, string source)
     {

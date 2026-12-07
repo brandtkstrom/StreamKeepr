@@ -94,8 +94,8 @@ public sealed class ThumbnailService(
 
     private async Task TryGrabAsync(RecordingSummary summary, CancellationToken stoppingToken)
     {
-        if (!RecordingsPath.TryResolve(
-                storage.Value.RecordingsRoot, [summary.Channel, summary.Id], out string directory))
+        if (!RecordingsPath.TryResolveSession(
+                storage.Value.RecordingsRoot, summary.Channel, summary.Id, out string directory))
         {
             return;
         }
