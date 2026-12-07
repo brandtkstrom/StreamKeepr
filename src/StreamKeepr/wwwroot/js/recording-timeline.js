@@ -1,6 +1,6 @@
-// Shared /api/recordings/{id}/timeline client, store, and media↔wall mapping (ADR-0019,
-// backend-ui-contract §3e, player-contract §§5, 10). Consumed by both the video player's seek bar
-// and the wall-clock viewer chart / viewer count readouts.
+// Stateless /api/recordings/{id}/timeline client and media↔wall mapping (ADR-0019,
+// backend-ui-contract §3e, player-contract §§5, 10). watch-data.js owns fetching it for the page
+// (polling, sharing, cancellation); the seek bar and the wall-clock viewer readouts use the math.
 
 import { formatTimecode } from "/js/timecode.js";
 
@@ -181,30 +181,3 @@ export function formatMediaGapTooltip(gapOrGaps) {
   return `${list.length} ${noun} · ${formatTimecode(totalSeconds)}`;
 }
 
-// ----- Shared page-level timeline store (mirrors viewer-store.js) -----
-
-let latest = null;
-const listeners = new Set();
-
-/** @param {ReturnType<typeof parseTimeline>} data */
-export function publishTimeline(data) {
-  if (!data?.recordingId) return;
-  latest = data;
-  for (const listener of [...listeners]) listener(data);
-}
-
-export function timelineFor(recordingId) {
-  return latest?.recordingId === recordingId ? latest : null;
-}
-
-/** @returns {() => void} unsubscribe */
-export function subscribeTimeline(listener) {
-  listeners.add(listener);
-  return () => listeners.delete(listener);
-}
-
-/** Tests only: forget everything published. */
-export function resetTimelineStore() {
-  latest = null;
-  listeners.clear();
-}

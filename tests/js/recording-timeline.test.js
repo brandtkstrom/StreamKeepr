@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   EMPTY_TIMELINE,
   TIMELINE_REFRESH_MS,
@@ -6,19 +6,11 @@ import {
   formatMediaGapTooltip,
   mediaToWall,
   parseTimeline,
-  publishTimeline,
-  resetTimelineStore,
-  subscribeTimeline,
-  timelineFor,
   timelineUrl,
   wallToMedia,
 } from "/js/recording-timeline.js";
 
 describe("recording-timeline.js", () => {
-  afterEach(() => {
-    resetTimelineStore();
-  });
-
   it("builds the encoded timeline endpoint URL and exports 60 s refresh cadence", () => {
     expect(TIMELINE_REFRESH_MS).toBe(60_000);
     expect(timelineUrl("rec/1 2")).toBe("/api/recordings/rec%2F1%202/timeline");
@@ -171,23 +163,5 @@ describe("recording-timeline.js", () => {
       ).toBe("2 ad breaks · 3:00");
       expect(formatMediaGapTooltip([])).toBe("");
     });
-  });
-
-  it("publishes and subscribes to the latest recording timeline in the shared store", () => {
-    const received = [];
-    const unsubscribe = subscribeTimeline((data) => received.push(data.recordingId));
-
-    const t1 = parseTimeline({ recordingId: "r1", pieces: [], mediaGaps: [] }, "r1");
-    publishTimeline(t1);
-    expect(timelineFor("r1")).toBe(t1);
-    expect(timelineFor("r2")).toBeNull();
-    expect(received).toEqual(["r1"]);
-
-    unsubscribe();
-    const t2 = parseTimeline({ recordingId: "r2", pieces: [], mediaGaps: [] }, "r2");
-    publishTimeline(t2);
-    expect(timelineFor("r1")).toBeNull();
-    expect(timelineFor("r2")).toBe(t2);
-    expect(received).toEqual(["r1"]);
   });
 });
