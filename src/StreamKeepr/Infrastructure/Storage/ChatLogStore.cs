@@ -34,7 +34,7 @@ public sealed class ChatLogStore(
         TrySessionDirectory(storage.Value.RecordingsRoot, summary)
         ?? throw new ArgumentException("The recording has an invalid channel or session id.");
 
-    internal static bool HasValidSessionPath(RecordingSummary summary)
+    private static bool HasValidSessionPath(RecordingSummary summary)
     {
         ArgumentNullException.ThrowIfNull(summary);
         return !string.IsNullOrEmpty(summary.Channel) &&

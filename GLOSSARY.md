@@ -257,7 +257,7 @@ The pane that displays the chat log synchronized to recording playback.
 _Avoid_: Chat history pane, live chat
 
 **Chat gap**:
-An interval in which chat capture was not connected or could not persist events: an IRC outage until rejoin, events dropped by a full capture queue, a truncated log, or unrecorded time between parts. A gap is shown, never filled by guessing.
+An interval in which chat capture was not connected or could not persist events: an IRC outage until rejoin, events dropped by a full capture queue, or a truncated log. Distinct from a **Media gap** (unrecorded stretches and ad breaks), which chat replay displays alongside chat gaps; neither is filled by guessing.
 _Avoid_: Missing messages, lost chat
 
 **Chat sync offset**:

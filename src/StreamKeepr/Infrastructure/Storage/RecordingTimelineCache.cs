@@ -8,6 +8,14 @@ using StreamKeepr.Infrastructure.Records;
 namespace StreamKeepr.Infrastructure.Storage;
 
 /// <summary>
+/// Outcome of <see cref="RecordingTimelineCache.GetAsync"/>. <see cref="IsPathValid"/> is false
+/// only when the summary's channel or session id cannot form a safe path; in that case
+/// <see cref="Timeline"/> is empty and carries the configured fallback lead-in. Missing directories
+/// and transient directory-read failures keep <see cref="IsPathValid"/> true with an empty timeline.
+/// </summary>
+public readonly record struct RecordingTimelineResult(RecordingTimeline Timeline, bool IsPathValid);
+
+/// <summary>
 /// Assembles a session's <see cref="RecordingTimeline"/> behind one seam, caching parsed part
 /// playlists per session so live timeline and chat-replay polling never re-reads unchanged files.
 /// </summary>
@@ -25,7 +33,8 @@ namespace StreamKeepr.Infrastructure.Storage;
 /// The session's chat lead-in (<c>ChatSessions.LeadInSeconds</c>, falling back to
 /// <see cref="ChatOptions.LeadInSeconds"/>) and captured ad breaks are read fresh per query in one
 /// short-lived record-store context so they never go stale without write-path invalidation. An
-/// unsafe channel or session id yields an empty timeline without touching disk, cache, or store.
+/// unsafe channel or session id returns <see cref="RecordingTimelineResult.IsPathValid"/> false
+/// with an empty timeline without touching disk, cache, or store.
 ///
 /// The "part unchanged" rule (length and last-write time) mirrors <see cref="LiveIndexComposer"/>;
 /// change both together.
@@ -67,9 +76,6 @@ public sealed class RecordingTimelineCache : IDisposable
     /// <summary>Number of cached sessions; tests use it to prove eviction and the bound.</summary>
     internal int EntryCount => _entries.Count;
 
-    /// <summary>Configured fallback lead-in when a session has no chat row or cannot be resolved.</summary>
-    internal int DefaultLeadInSeconds => _chatOptions.Value.LeadInSeconds;
-
     public void Dispose() => _library.Changed -= Sweep;
 
     /// <summary>
@@ -77,12 +83,16 @@ public sealed class RecordingTimelineCache : IDisposable
     /// timings and fresh lead-in and ad-break rows. <see cref="RecordingSummary.IsRecording"/>
     /// marks the cache entry so it is dropped once the session stops recording.
     /// </summary>
-    public async Task<RecordingTimeline> GetAsync(RecordingSummary summary, CancellationToken ct)
+    public async Task<RecordingTimelineResult> GetAsync(RecordingSummary summary, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(summary);
 
         if (ChatLogStore.TrySessionDirectory(_storage.Value.RecordingsRoot, summary) is not { } directory)
-            return RecordingTimeline.Empty(summary.StartedAt, DefaultLeadInSeconds);
+        {
+            return new RecordingTimelineResult(
+                RecordingTimeline.Empty(summary.StartedAt, _chatOptions.Value.LeadInSeconds),
+                IsPathValid: false);
+        }
 
         TimelinePart[] parts = await GetPartsAsync(summary.Id, directory, summary.IsRecording, ct)
             .ConfigureAwait(false);
@@ -91,9 +101,10 @@ public sealed class RecordingTimelineCache : IDisposable
                 summary.Id, readAdBreaks: parts.Length > 0, ct)
             .ConfigureAwait(false);
 
-        return parts.Length == 0
+        RecordingTimeline timeline = parts.Length == 0
             ? RecordingTimeline.Empty(summary.StartedAt, leadIn)
             : RecordingTimeline.Create(summary.StartedAt, leadIn, parts, adBreaks);
+        return new RecordingTimelineResult(timeline, IsPathValid: true);
     }
 
     /// <summary>

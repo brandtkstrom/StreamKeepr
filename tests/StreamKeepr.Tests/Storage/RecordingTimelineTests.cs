@@ -274,21 +274,22 @@ public sealed class RecordingTimelineTests
                 new TimelinePart(3, pdt1.AddSeconds(80), 20),
             ]);
 
-        Assert.Null(timeline.MapToMedia(StartedAt.AddSeconds(-1).ToUnixTimeMilliseconds()));
-        Assert.Equal(0, timeline.MapToMedia(StartedAt.ToUnixTimeMilliseconds()));
-        Assert.Equal(25, timeline.MapToMedia(StartedAt.AddSeconds(25).ToUnixTimeMilliseconds()));
-        Assert.Equal(45, timeline.MapToMedia(StartedAt.AddSeconds(35).ToUnixTimeMilliseconds()));
-        Assert.Null(timeline.MapToMedia(StartedAt.AddSeconds(65).ToUnixTimeMilliseconds()));
-        Assert.Equal(60, timeline.MapToMedia(StartedAt.AddSeconds(80).ToUnixTimeMilliseconds()));
-        Assert.Equal(80, timeline.MapToMedia(StartedAt.AddSeconds(100).ToUnixTimeMilliseconds()));
-        Assert.Null(timeline.MapToMedia(StartedAt.AddSeconds(101).ToUnixTimeMilliseconds()));
+        Assert.Null(timeline.MapToMedia(StartedAt.AddSeconds(-1)));
+        Assert.Equal(0, timeline.MapToMedia(StartedAt));
+        Assert.Equal(25, timeline.MapToMedia(StartedAt.AddSeconds(25)));
+        Assert.Equal(25, timeline.MapToMedia(StartedAt.AddSeconds(25).ToOffset(TimeSpan.FromHours(2))));
+        Assert.Equal(45, timeline.MapToMedia(StartedAt.AddSeconds(35)));
+        Assert.Null(timeline.MapToMedia(StartedAt.AddSeconds(65)));
+        Assert.Equal(60, timeline.MapToMedia(StartedAt.AddSeconds(80)));
+        Assert.Equal(80, timeline.MapToMedia(StartedAt.AddSeconds(100)));
+        Assert.Null(timeline.MapToMedia(StartedAt.AddSeconds(101)));
     }
 
     [Fact]
-    public void MapGapEndToMedia_snaps_outside_and_in_gap_times_and_returns_null_when_empty()
+    public void SnapToMedia_snaps_outside_and_in_gap_times_and_returns_null_when_empty()
     {
         RecordingTimeline empty = RecordingTimeline.Empty(StartedAt, leadInSeconds: 5);
-        Assert.Null(empty.MapGapEndToMedia(StartedAt.ToUnixTimeMilliseconds()));
+        Assert.Null(empty.SnapToMedia(StartedAt));
 
         DateTimeOffset pdt1 = StartedAt.AddSeconds(5);
         RecordingTimeline timeline = RecordingTimeline.Create(
@@ -299,10 +300,10 @@ public sealed class RecordingTimelineTests
                 new TimelinePart(2, pdt1.AddSeconds(50), 30),
             ]);
 
-        Assert.Equal(0, timeline.MapGapEndToMedia(StartedAt.AddSeconds(-10).ToUnixTimeMilliseconds()));
-        Assert.Equal(12, timeline.MapGapEndToMedia(StartedAt.AddSeconds(12).ToUnixTimeMilliseconds()));
-        Assert.Equal(20, timeline.MapGapEndToMedia(StartedAt.AddSeconds(35).ToUnixTimeMilliseconds()));
-        Assert.Equal(50, timeline.MapGapEndToMedia(StartedAt.AddSeconds(200).ToUnixTimeMilliseconds()));
+        Assert.Equal(0, timeline.SnapToMedia(StartedAt.AddSeconds(-10)));
+        Assert.Equal(12, timeline.SnapToMedia(StartedAt.AddSeconds(12)));
+        Assert.Equal(20, timeline.SnapToMedia(StartedAt.AddSeconds(35)));
+        Assert.Equal(50, timeline.SnapToMedia(StartedAt.AddSeconds(200)));
     }
 
     [Fact]

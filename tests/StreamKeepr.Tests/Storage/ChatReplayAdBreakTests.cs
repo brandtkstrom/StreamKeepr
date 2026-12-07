@@ -37,11 +37,11 @@ public sealed class ChatReplayAdBreakTests : IDisposable
             [new AdBreak(1, pdt.AddSeconds(30), 60)]);
 
         // Before ad break: wall 10s -> media 10s.
-        Assert.Equal(10, timeline.MapToMedia(StartedAt.AddSeconds(10).ToUnixTimeMilliseconds()));
+        Assert.Equal(10, timeline.MapToMedia(StartedAt.AddSeconds(10)));
         // Inside ad break (wall 30..90s): omitted.
-        Assert.Null(timeline.MapToMedia(StartedAt.AddSeconds(50).ToUnixTimeMilliseconds()));
+        Assert.Null(timeline.MapToMedia(StartedAt.AddSeconds(50)));
         // After ad break: wall 100s -> media 40s (30s pre-ad + 10s post-ad).
-        Assert.Equal(40, timeline.MapToMedia(StartedAt.AddSeconds(100).ToUnixTimeMilliseconds()));
+        Assert.Equal(40, timeline.MapToMedia(StartedAt.AddSeconds(100)));
         // Reported as a zero-width media-point gap at 30s of length 60s.
         MediaGap gap = Assert.Single(timeline.MediaGaps);
         Assert.Equal(new MediaGap(MediaGapKind.AdBreak, 30, 30, 60), gap);

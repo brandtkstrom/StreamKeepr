@@ -65,19 +65,20 @@ public sealed class ChatReader(
         double emptyFrom = tail ? playhead : fromSec;
         double emptyTo = tail ? playhead : toSec;
 
-        if (!ChatLogStore.HasValidSessionPath(summary))
+        RecordingTimelineResult lookup = await timelines.GetAsync(summary, ct);
+        RecordingTimeline timeline = lookup.Timeline;
+        int leadIn = (int)timeline.LeadInSeconds;
+        if (!lookup.IsPathValid)
         {
             return Empty(
                 summary, emptyFrom, emptyTo, syncOffsetSec,
-                ChatStates.Unavailable, false, ChatSources.None, timelines.DefaultLeadInSeconds);
+                ChatStates.Unavailable, false, ChatSources.None, leadIn);
         }
 
         ChatSessionRow? chat = await store.FindChatAsync(summary.Id, ct);
         bool hasChat = chat is not null;
         string source = chat?.Source ?? ChatSources.None;
 
-        RecordingTimeline timeline = await timelines.GetAsync(summary, ct);
-        int leadIn = (int)timeline.LeadInSeconds;
         if (!timeline.HasParts)
         {
             string state = summary.IsRecording ? ChatStates.Starting : ChatStates.Unavailable;
@@ -300,12 +301,14 @@ public sealed class ChatReader(
             {
                 ChatEventKinds.Gap or ChatEventKinds.Dropped when gap.FromAt is { } start &&
                                                                   gap.ToAt is { } end =>
-                    (Shifted(timeline.MapGapEndToMedia(start)), Shifted(timeline.MapGapEndToMedia(end)),
+                    (Shifted(timeline.SnapToMedia(DateTimeOffset.FromUnixTimeMilliseconds(start))),
+                        Shifted(timeline.SnapToMedia(DateTimeOffset.FromUnixTimeMilliseconds(end))),
                         (end - start) / 1000d),
 
                 // A truncated log is open-ended: nothing after the cap was captured.
                 ChatEventKinds.Truncated =>
-                    (Shifted(timeline.MapGapEndToMedia(gap.FromAt ?? gap.At)), to, double.NaN),
+                    (Shifted(timeline.SnapToMedia(DateTimeOffset.FromUnixTimeMilliseconds(gap.FromAt ?? gap.At))),
+                        to, double.NaN),
 
                 _ => (null, null, 0),
             };
@@ -397,11 +400,14 @@ public sealed class ChatReader(
 
         /// <summary>Like <see cref="Admit"/> and <see cref="Media"/>, without remembering anything.</summary>
         public bool IsShown(ChatMessageRow row) =>
-            row.Text is not null && !tombstones.Removes(row) && timeline.MapToMedia(row.At) is not null;
+            row.Text is not null && !tombstones.Removes(row) &&
+            timeline.MapToMedia(DateTimeOffset.FromUnixTimeMilliseconds(row.At)) is not null;
 
         /// <summary>Where the row shows on the media timeline after the offset; null outside every part.</summary>
         public double? Media(ChatMessageRow row) =>
-            timeline.MapToMedia(row.At) is { } mapped ? ShownAt(mapped, offset) : null;
+            timeline.MapToMedia(DateTimeOffset.FromUnixTimeMilliseconds(row.At)) is { } mapped
+                ? ShownAt(mapped, offset)
+                : null;
 
         public ChatQueryMessage ToQueryMessage(ChatMessageRow row, double media) =>
             ChatQueryProjection.From(row, media, tombstones.RedactsReply(row, _removed));

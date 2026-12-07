@@ -985,7 +985,9 @@ public sealed class ChatLogStoreTests : IDisposable
         string channel, string sessionId)
     {
         var options = new ChatOptions { LeadInSeconds = 9 };
-        (ChatLogStore _, ChatReader reader) = Create(options);
+        var contexts = new FailableRecordContexts(_records.Contexts, _records.DatabasePath) { Failing = true };
+        ChatLogStore store = _records.CreateStore(options, _clock, contexts: contexts);
+        ChatReader reader = _records.CreateReader(store, options, contexts: contexts);
         RecordingSummary unsafeSummary = _summary with
         {
             Id = sessionId,

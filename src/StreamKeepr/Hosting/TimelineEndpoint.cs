@@ -25,7 +25,7 @@ public static class TimelineEndpoint
         if (library.Find(id) is not { } summary)
             return Results.NotFound();
 
-        RecordingTimeline timeline = await timelines.GetAsync(summary, ct);
+        RecordingTimeline timeline = (await timelines.GetAsync(summary, ct)).Timeline;
 
         string state = summary.IsRecording ? "recording" : "complete";
         long wallDuration = (long)Math.Round(

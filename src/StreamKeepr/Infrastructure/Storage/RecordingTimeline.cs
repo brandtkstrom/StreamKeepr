@@ -167,10 +167,9 @@ public sealed class RecordingTimeline
         return new RecordingTimeline(startedAt, leadInSeconds, mediaStart, pieces, gaps);
     }
 
-    /// <summary>Maps a server or local wall-clock timestamp to the stitched media timeline.</summary>
-    public double? MapToMedia(long atMs)
+    /// <summary>Maps a wall-clock instant to the stitched media timeline, or null outside every piece.</summary>
+    public double? MapToMedia(DateTimeOffset at)
     {
-        DateTimeOffset at = DateTimeOffset.FromUnixTimeMilliseconds(atMs);
         RecordingPiece? match = null;
         DateTimeOffset matchStart = default;
 
@@ -196,20 +195,20 @@ public sealed class RecordingTimeline
     }
 
     /// <summary>
-    /// Maps a chat gap end to the media timeline. A time inside a recorded piece maps exactly; a
-    /// time inside a media gap maps to the next piece's start, before the first piece to its start,
-    /// and after the last piece to the recorded end. Messages must use <see cref="MapToMedia"/>
-    /// instead, so they are never placed at a misleading boundary.
+    /// Maps a span boundary to the media timeline. An instant inside a recorded piece maps exactly;
+    /// an instant inside a media gap snaps to the next piece's start, before the first piece to its
+    /// start, and after the last piece to the recorded end. Returns null when there are no pieces.
+    /// Point events such as chat messages must use <see cref="MapToMedia"/> instead so they are
+    /// never placed at a misleading boundary.
     /// </summary>
-    public double? MapGapEndToMedia(long atMs)
+    public double? SnapToMedia(DateTimeOffset at)
     {
         if (Pieces.Count == 0)
             return null;
 
-        if (MapToMedia(atMs) is { } exact)
+        if (MapToMedia(at) is { } exact)
             return exact;
 
-        DateTimeOffset at = DateTimeOffset.FromUnixTimeMilliseconds(atMs);
         RecordingPiece? next = Pieces
             .Where(piece => ContentStart(piece) > at)
             .MinBy(ContentStart);

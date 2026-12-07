@@ -57,9 +57,9 @@ public sealed class RecordingTimelineCacheTests : IDisposable
         AssertSame(rebuilt, warm);
 
         // Part 1 content starts DefaultLeadIn before its PDT; part 2 starts 20 s after part 1 ends.
-        Assert.Equal(0, cached.MapToMedia(Start.AddSeconds(-DefaultLeadIn).ToUnixTimeMilliseconds()));
-        Assert.Equal(10, cached.MapToMedia(Start.AddSeconds(30 - DefaultLeadIn).ToUnixTimeMilliseconds()));
-        Assert.Null(cached.MapToMedia(Start.AddSeconds(20).ToUnixTimeMilliseconds()));
+        Assert.Equal(0, cached.MapToMedia(Start.AddSeconds(-DefaultLeadIn)));
+        Assert.Equal(10, cached.MapToMedia(Start.AddSeconds(30 - DefaultLeadIn)));
+        Assert.Null(cached.MapToMedia(Start.AddSeconds(20)));
         Assert.Equal(
             [new MediaGap(MediaGapKind.Unrecorded, 10 - DefaultLeadIn, 10, 20)],
             cached.MediaGaps);
@@ -130,7 +130,7 @@ public sealed class RecordingTimelineCacheTests : IDisposable
 
         Assert.Equal([PartPath(1)], _source.Reads);
         Assert.Equal(14, after.MediaDuration);
-        Assert.NotNull(after.MapToMedia(Start.AddSeconds(100 - DefaultLeadIn).ToUnixTimeMilliseconds()));
+        Assert.NotNull(after.MapToMedia(Start.AddSeconds(100 - DefaultLeadIn)));
     }
 
     [Fact]
@@ -141,28 +141,28 @@ public sealed class RecordingTimelineCacheTests : IDisposable
         WritePart(1, Start, 10);
         using RecordingTimelineCache cache = CreateCache();
 
-        RecordingTimeline initial = await cache.GetAsync(summary, CancellationToken.None);
+        RecordingTimeline initial = (await cache.GetAsync(summary, CancellationToken.None)).Timeline;
         Assert.Equal(DefaultLeadIn, initial.LeadInSeconds);
 
         _source.Reset();
         _chatOptions.LeadInSeconds = 8;
-        RecordingTimeline fromOption = await cache.GetAsync(summary, CancellationToken.None);
+        RecordingTimeline fromOption = (await cache.GetAsync(summary, CancellationToken.None)).Timeline;
         Assert.Empty(_source.Reads);
         Assert.Equal(8, fromOption.LeadInSeconds);
-        Assert.Equal(0, fromOption.MapToMedia(Start.AddSeconds(-8).ToUnixTimeMilliseconds()));
+        Assert.Equal(0, fromOption.MapToMedia(Start.AddSeconds(-8)));
 
         // A stored chat session row overrides ChatOptions, including an explicit 0-second lead-in.
         await SetChatLeadInAsync(summary.Id, 0);
-        RecordingTimeline zeroLeadIn = await cache.GetAsync(summary, CancellationToken.None);
+        RecordingTimeline zeroLeadIn = (await cache.GetAsync(summary, CancellationToken.None)).Timeline;
         Assert.Empty(_source.Reads);
         Assert.Equal(0, zeroLeadIn.LeadInSeconds);
-        Assert.Equal(0, zeroLeadIn.MapToMedia(Start.ToUnixTimeMilliseconds()));
+        Assert.Equal(0, zeroLeadIn.MapToMedia(Start));
 
         await SetChatLeadInAsync(summary.Id, 15);
-        RecordingTimeline fromChatRow = await cache.GetAsync(summary, CancellationToken.None);
+        RecordingTimeline fromChatRow = (await cache.GetAsync(summary, CancellationToken.None)).Timeline;
         Assert.Empty(_source.Reads);
         Assert.Equal(15, fromChatRow.LeadInSeconds);
-        Assert.Equal(0, fromChatRow.MapToMedia(Start.AddSeconds(-15).ToUnixTimeMilliseconds()));
+        Assert.Equal(0, fromChatRow.MapToMedia(Start.AddSeconds(-15)));
     }
 
     [Fact]
@@ -173,7 +173,7 @@ public sealed class RecordingTimelineCacheTests : IDisposable
         WritePart(1, Start.AddSeconds(DefaultLeadIn), 100, live: true);
         using RecordingTimelineCache cache = CreateCache();
 
-        RecordingTimeline before = await cache.GetAsync(summary, CancellationToken.None);
+        RecordingTimeline before = (await cache.GetAsync(summary, CancellationToken.None)).Timeline;
         Assert.Empty(before.MediaGaps);
 
         _source.Reset();
@@ -185,7 +185,7 @@ public sealed class RecordingTimelineCacheTests : IDisposable
             announcedSeconds: 60,
             CancellationToken.None);
 
-        RecordingTimeline after = await cache.GetAsync(summary, CancellationToken.None);
+        RecordingTimeline after = (await cache.GetAsync(summary, CancellationToken.None)).Timeline;
         Assert.Empty(_source.Reads);
         MediaGap gap = Assert.Single(after.MediaGaps);
         Assert.Equal(new MediaGap(MediaGapKind.AdBreak, 30, 30, 60), gap);
@@ -241,35 +241,38 @@ public sealed class RecordingTimelineCacheTests : IDisposable
         await SetChatLeadInAsync(summary.Id, 14);
         using RecordingTimelineCache cache = CreateCache();
 
-        RecordingTimeline missing = await cache.GetAsync(summary, CancellationToken.None);
-        Assert.False(missing.HasParts);
-        Assert.Equal(14, missing.LeadInSeconds);
+        RecordingTimelineResult missing = await cache.GetAsync(summary, CancellationToken.None);
+        Assert.True(missing.IsPathValid);
+        Assert.False(missing.Timeline.HasParts);
+        Assert.Equal(14, missing.Timeline.LeadInSeconds);
         Assert.Equal(0, cache.EntryCount);
 
         WritePart(1, Start, 10);
-        await cache.GetAsync(summary, CancellationToken.None);
+        Assert.True((await cache.GetAsync(summary, CancellationToken.None)).IsPathValid);
         Assert.Equal(1, cache.EntryCount);
 
         Directory.Delete(SessionDirectory(DefaultId), recursive: true);
-        RecordingTimeline deleted = await cache.GetAsync(summary, CancellationToken.None);
-        Assert.False(deleted.HasParts);
+        RecordingTimelineResult deleted = await cache.GetAsync(summary, CancellationToken.None);
+        Assert.True(deleted.IsPathValid);
+        Assert.False(deleted.Timeline.HasParts);
         Assert.Equal(0, cache.EntryCount);
     }
 
     [Theory]
     [InlineData("../evil", DefaultId)]
     [InlineData("channel", "not-a-session-id")]
-    public async Task Unsafe_channel_or_session_id_gives_empty_timeline_without_reads_or_entry(
+    public async Task Unsafe_channel_or_session_id_marks_path_invalid_without_reads_or_entry(
         string channel, string sessionId)
     {
         using RecordingTimelineCache cache = CreateCache();
         RecordingSummary unsafeSummary = Summary(sessionId, recording: false) with { Channel = channel };
 
-        RecordingTimeline timeline = await cache.GetAsync(unsafeSummary, CancellationToken.None);
+        RecordingTimelineResult result = await cache.GetAsync(unsafeSummary, CancellationToken.None);
 
-        Assert.False(timeline.HasParts);
-        Assert.Equal(0, timeline.MediaDuration);
-        Assert.Equal(DefaultLeadIn, timeline.LeadInSeconds);
+        Assert.False(result.IsPathValid);
+        Assert.False(result.Timeline.HasParts);
+        Assert.Equal(0, result.Timeline.MediaDuration);
+        Assert.Equal(DefaultLeadIn, result.Timeline.LeadInSeconds);
         Assert.Empty(_source.Reads);
         Assert.Equal(0, cache.EntryCount);
     }
@@ -369,9 +372,13 @@ public sealed class RecordingTimelineCacheTests : IDisposable
     private RecordingTimelineCache CreateCache(int maxEntries = RecordingTimelineCache.DefaultMaxEntries) =>
         _records.CreateTimelineCache(_chatOptions, _source, _library, maxEntries: maxEntries);
 
-    private Task<RecordingTimeline> GetAsync(
-        RecordingTimelineCache cache, string id, bool recording = false) =>
-        cache.GetAsync(Summary(id, recording), CancellationToken.None);
+    private async Task<RecordingTimeline> GetAsync(
+        RecordingTimelineCache cache, string id, bool recording = false)
+    {
+        RecordingTimelineResult result = await cache.GetAsync(Summary(id, recording), CancellationToken.None);
+        Assert.True(result.IsPathValid);
+        return result.Timeline;
+    }
 
     private string SessionDirectory(string id)
     {
@@ -433,9 +440,9 @@ public sealed class RecordingTimelineCacheTests : IDisposable
         Assert.Equal(expected.WallRanges(0, double.MaxValue), actual.WallRanges(0, double.MaxValue));
         foreach (double offset in new[] { -10d, 0, 5, 12, 25, 31, 45, 60 })
         {
-            long at = Start.AddSeconds(offset).ToUnixTimeMilliseconds();
+            DateTimeOffset at = Start.AddSeconds(offset);
             Assert.Equal(expected.MapToMedia(at), actual.MapToMedia(at));
-            Assert.Equal(expected.MapGapEndToMedia(at), actual.MapGapEndToMedia(at));
+            Assert.Equal(expected.SnapToMedia(at), actual.SnapToMedia(at));
         }
     }
 }
