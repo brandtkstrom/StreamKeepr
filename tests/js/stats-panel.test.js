@@ -4,11 +4,7 @@ import {
   registerStatsSource,
 } from "../../src/StreamKeepr/wwwroot/js/stats.js";
 import { createStatsPanel } from "../../src/StreamKeepr/Components/Features/Player/StatsPanel.razor.js";
-import {
-  publishTimeline,
-  resetTimelineStore,
-} from "../../src/StreamKeepr/wwwroot/js/recording-timeline.js";
-import { publishViewers, resetViewerStore } from "../../src/StreamKeepr/wwwroot/js/viewer-store.js";
+import { createFedWatchData } from "./watch-data-fixture.js";
 
 const MARKUP = `
   <div data-sk-player>
@@ -78,12 +74,12 @@ describe("StatsPanel.razor.js", () => {
   let probe;
   let panel;
   let unregister;
+  let data;
 
   beforeEach(() => {
     vi.useFakeTimers();
     document.body.innerHTML = MARKUP;
-    resetViewerStore();
-    resetTimelineStore();
+    data = createFedWatchData();
     now = 0;
     dotNet = fakeDotNet();
     probe = createStatsProbe({ video: fakeVideo(), now: () => now });
@@ -111,6 +107,7 @@ describe("StatsPanel.razor.js", () => {
   afterEach(() => {
     panel?.dispose();
     panel = null;
+    data.store.reset();
     unregister?.();
     vi.useRealTimers();
     vi.unstubAllGlobals();
@@ -122,6 +119,7 @@ describe("StatsPanel.razor.js", () => {
       dotNet,
       clock: () => now,
       interval: 2000,
+      watchData: data.store,
     });
     panel.init({
       recordingId: "r1",
@@ -305,21 +303,29 @@ describe("StatsPanel.razor.js", () => {
       }));
     }
 
-    it("stays hidden until the Viewers panel publishes samples for this recording", () => {
+    it("never fetches viewer data on its own", async () => {
+      start();
+      panel.update({ recordingId: "r2" });
+      await flush();
+
+      expect(data.fetch).not.toHaveBeenCalled();
+    });
+
+    it("stays hidden until the Viewers panel publishes samples for this recording", async () => {
       start();
       expect(hook("stats-stream").hidden).toBe(true);
 
-      publishViewers({ recordingId: "r9", durationSec: 60, samples: SAMPLES });
+      await data.publish("r9", { viewers: { durationSec: 60, samples: SAMPLES } });
       expect(hook("stats-stream").hidden).toBe(true);
 
-      publishViewers({ recordingId: "r1", durationSec: 3733, samples: SAMPLES });
+      await data.publish("r1", { viewers: { durationSec: 3733, samples: SAMPLES } });
       expect(hook("stats-stream").hidden).toBe(false);
       expect(hook("stream-at").textContent).toBe("Viewers at 0:00");
       expect(hook("stream-viewers").textContent).toBe("380 · peak 1,658");
     });
 
-    it("reads samples published before it opened, and follows the playhead", () => {
-      publishViewers({ recordingId: "r1", durationSec: 3733, samples: SAMPLES });
+    it("reads samples published before it opened, and follows the playhead", async () => {
+      await data.publish("r1", { viewers: { durationSec: 3733, samples: SAMPLES } });
       start();
 
       playhead(2300);
@@ -330,8 +336,8 @@ describe("StatsPanel.razor.js", () => {
       expect(hook("stream-at").textContent).toBe("Viewers at 38:20");
     });
 
-    it("stays hidden for a recording without samples", () => {
-      publishViewers({ recordingId: "r1", durationSec: 3733, samples: [] });
+    it("stays hidden for a recording without samples", async () => {
+      await data.publish("r1", { viewers: { durationSec: 3733, samples: [] } });
       start();
 
       expect(hook("stats-stream").hidden).toBe(true);
@@ -340,7 +346,7 @@ describe("StatsPanel.razor.js", () => {
     it("adds the viewer figures to the copy-stats snapshot", async () => {
       const writeText = vi.fn(async () => {});
       Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
-      publishViewers({ recordingId: "r1", durationSec: 3733, samples: SAMPLES });
+      await data.publish("r1", { viewers: { durationSec: 3733, samples: SAMPLES } });
       start();
 
       hook("copy-stats").click();
@@ -363,9 +369,8 @@ describe("StatsPanel.razor.js", () => {
         .toEqual({ now: null, peak: null, peakAt: null, average: null });
     });
 
-    it("maps media playhead to wall time across a gap so Stream row agrees with the tile and chip", () => {
-      publishViewers({
-        recordingId: "r1",
+    it("maps media playhead to wall time across a gap so Stream row agrees with the tile and chip", async () => {
+      await data.publish("r1", { viewers: {
         durationSec: 1800,
         samples: [
           { at: 0, count: 100 },
@@ -373,7 +378,7 @@ describe("StatsPanel.razor.js", () => {
           { at: 1260, count: 660 },
           { at: 1500, count: 800 },
         ],
-      });
+      } });
       start();
 
       playhead(700);
@@ -381,14 +386,13 @@ describe("StatsPanel.razor.js", () => {
       expect(hook("stream-at").textContent).toBe("Viewers at 11:40");
 
       // Once timeline publishes with a 600 s gap, Stream row immediately re-renders at wall 1300 (21:40).
-      publishTimeline({
-        recordingId: "r1",
+      await data.publish("r1", { timeline: {
         pieces: [
           { wallStart: 0, mediaStart: 0, seconds: 600 },
           { wallStart: 1200, mediaStart: 600, seconds: 600 },
         ],
         mediaGaps: [{ kind: "unrecorded", wallStart: 600, mediaAt: 600, seconds: 600 }],
-      });
+      } });
       expect(hook("stream-at").textContent).toBe("Viewers at 21:40");
       expect(hook("stream-viewers").textContent).toBe("683 · peak 800");
     });

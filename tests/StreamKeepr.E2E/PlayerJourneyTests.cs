@@ -977,6 +977,12 @@ public sealed class PlayerJourneyTests(MockAppFixture app)
         await page.WaitForFunctionAsync("document.fullscreenElement === null");
         await page.Keyboard.PressAsync("f");
         await page.WaitForFunctionAsync("document.fullscreenElement?.matches('[data-watch-top]') === true");
+        // Entering focuses the container once fullscreenchange (or the request) has settled, which
+        // can be a frame after fullscreenElement changes; the exit below waits the same way.
+        await page.WaitForFunctionAsync(
+            "() => { const p = document.querySelector('[data-sk-player]'); return document.activeElement === p && p.matches(':focus-visible'); }",
+            null,
+            new() { Timeout = 2_000 });
         Assert.True(
             await player.EvaluateAsync<bool>("p => document.activeElement === p && p.matches(':focus-visible')"),
             "F leaves keyboard focus on the container");

@@ -10,6 +10,8 @@ import {
   visibleSeekGaps,
 } from "/js/seek-gaps.js";
 import { createPlayer } from "../../src/StreamKeepr/Components/Features/Player/VideoPlayer.razor.js";
+import { createViewerChart } from "../../src/StreamKeepr/Components/Features/Player/ViewerChart.razor.js";
+import { createWatchDataStore, watchData as pageWatchData } from "../../src/StreamKeepr/wwwroot/js/watch-data.js";
 
 const MARKUP = `
   <div class="sk-player" data-sk-player aria-busy="true" tabindex="0">
@@ -249,6 +251,11 @@ describe("seek-gaps.js pure helpers", () => {
   });
 });
 
+/** Lets a timeline request run to completion (fetch, body, publish) before the next step. */
+async function settle() {
+  for (let index = 0; index < 10; index++) await Promise.resolve();
+}
+
 describe("VideoPlayer seek bar media gaps", () => {
   let resizeCallback = null;
   let disconnectSpy = null;
@@ -449,31 +456,27 @@ describe("VideoPlayer seek bar media gaps", () => {
     // 1. Initial load while recording
     await player.load(makeView({ recordingId: "rec-live", state: "recording" }));
     fake.pushMetadata(1000, 0);
-    await Promise.resolve();
-    await Promise.resolve();
+    await settle();
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(document.querySelectorAll("[data-sk-cuts] .cut")).toHaveLength(1);
 
     // 2. 60 s live refresh
     vi.advanceTimersByTime(60_000);
-    await Promise.resolve();
-    await Promise.resolve();
+    await settle();
     expect(fetchMock).toHaveBeenCalledTimes(2);
 
     // 3. Reconnecting -> Recording triggers immediate refetch (500 keeps existing cuts + logs warning)
     player.update(makeView({ recordingId: "rec-live", state: "reconnecting" }));
     expect(fetchMock).toHaveBeenCalledTimes(2);
     player.update(makeView({ recordingId: "rec-live", state: "recording" }));
-    await Promise.resolve();
-    await Promise.resolve();
+    await settle();
     expect(fetchMock).toHaveBeenCalledTimes(3);
     expect(warnSpy).toHaveBeenCalled();
     expect(document.querySelectorAll("[data-sk-cuts] .cut")).toHaveLength(1);
 
     // 4. Capture finishes -> stops 60 s timer and fetches once more
     player.update(makeView({ recordingId: "rec-live", state: "saved" }));
-    await Promise.resolve();
-    await Promise.resolve();
+    await settle();
     expect(fetchMock).toHaveBeenCalledTimes(4);
 
     vi.advanceTimersByTime(120_000);
@@ -483,11 +486,142 @@ describe("VideoPlayer seek bar media gaps", () => {
     fetchMock.mockResolvedValueOnce({ ok: false, status: 404 });
     await player.load(makeView({ recordingId: "rec-404", state: "saved" }));
     fake.pushMetadata(1000, 0);
-    await Promise.resolve();
-    await Promise.resolve();
+    await settle();
     expect(document.querySelectorAll("[data-sk-cuts] .cut")).toHaveLength(0);
     expect(hook("seek").hasAttribute("aria-describedby")).toBe(false);
 
+    player.dispose();
+  });
+
+  describe("with the Viewers chart on the same watch-data store", () => {
+    const CHART_MARKUP = `
+      <section data-viewers-panel><span data-viewers-hint></span>
+        <div data-sk-viewers>
+          <div data-sk="viewer-chart"><svg data-sk="viewer-svg"></svg><span data-sk="tip-viewers"></span></div>
+          <table><tbody data-sk="rows-viewers"></tbody></table>
+        </div>
+      </section>`;
+
+    /** Answers /timeline with `timelineState` and /viewers with one sample; counts each. */
+    function islandFetch() {
+      const fake = vi.fn(async (url) => {
+        const recordingId = decodeURIComponent(/\/recordings\/([^/]+)\//.exec(url)[1]);
+        if (url.endsWith("/timeline"))
+          return timelineResponse(recordingId, [], { state: fake.timelineState });
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ v: 1, recordingId, durationSec: 60, samples: [{ at: 0, count: 5 }] }),
+        };
+      });
+      fake.timelineState = "recording";
+      fake.count = (resource) => fake.mock.calls.filter(([url]) => url.endsWith(`/${resource}`)).length;
+      return fake;
+    }
+
+    function mount({ chart = true, state = "recording" } = {}) {
+      document.body.insertAdjacentHTML("beforeend", CHART_MARKUP);
+      const fetch = islandFetch();
+      const watchData = createWatchDataStore({ fetch });
+      const fake = createFakeEngine();
+      const player = createPlayer(document.querySelector("[data-sk-player]"), {
+        createEngine: fake.createEngine,
+        fetch: vi.fn(),
+        watchData,
+      });
+      const viewerChart = chart
+        ? createViewerChart(document.querySelector("[data-sk-viewers]"), { watchData })
+        : null;
+      return {
+        fetch,
+        fake,
+        player,
+        viewerChart,
+        watchData,
+        async start() {
+          await player.load(makeView({ recordingId: "rec-live", state }));
+          viewerChart?.init({ recordingId: "rec-live", state });
+          await settle();
+        },
+        dispose() {
+          viewerChart?.dispose();
+          player.dispose();
+          watchData.reset();
+        },
+      };
+    }
+
+    it("fetches /timeline and /viewers once each on load and once each per live tick", async () => {
+      const page = mount();
+      await page.start();
+      expect(page.fetch.count("timeline")).toBe(1);
+      expect(page.fetch.count("viewers")).toBe(1);
+
+      vi.advanceTimersByTime(60_000);
+      await settle();
+      expect(page.fetch.count("timeline")).toBe(2);
+      expect(page.fetch.count("viewers")).toBe(2);
+      page.dispose();
+    });
+
+    it("fetches only /timeline for the player alone", async () => {
+      const page = mount({ chart: false });
+      await page.start();
+      vi.advanceTimersByTime(60_000);
+      await settle();
+
+      expect(page.fetch.count("timeline")).toBe(2);
+      expect(page.fetch.count("viewers")).toBe(0);
+      page.dispose();
+    });
+
+    it("fetches the final timeline and samples once across the engine, player and chart finish triggers", async () => {
+      const page = mount();
+      await page.start();
+      page.fetch.timelineState = "complete";
+
+      page.fake.pushState({ live: false }); // ENDLIST, before the circuit says so
+      await settle();
+      page.player.update(makeView({ recordingId: "rec-live", state: "saved" }));
+      page.viewerChart.update({ state: "saved" });
+      await settle();
+
+      expect(page.fetch.count("timeline")).toBe(2);
+      expect(page.fetch.count("viewers")).toBe(2);
+      vi.advanceTimersByTime(180_000);
+      await settle();
+      expect(page.fetch.count("timeline")).toBe(2);
+      expect(page.fetch.count("viewers")).toBe(2);
+      page.dispose();
+    });
+
+    it("fetches the timeline again when the engine's early finish fetch still read recording", async () => {
+      const page = mount({ chart: false });
+      await page.start();
+
+      page.fake.pushState({ live: false });
+      await settle();
+      expect(page.fetch.count("timeline")).toBe(2);
+
+      page.fetch.timelineState = "complete";
+      page.player.update(makeView({ recordingId: "rec-live", state: "saved" }));
+      await settle();
+      expect(page.fetch.count("timeline")).toBe(3);
+      page.dispose();
+    });
+  });
+
+  it("gives a player with its own fetch a store of its own, never the page's", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(timelineResponse("rec-own", []));
+    const player = createPlayer(document.querySelector("[data-sk-player]"), {
+      createEngine: createFakeEngine().createEngine,
+      fetch: fetchMock,
+    });
+    await player.load(makeView({ recordingId: "rec-own", state: "saved" }));
+    await settle();
+
+    expect(fetchMock).toHaveBeenCalledOnce();
+    expect(pageWatchData.snapshot("rec-own", "timeline")).toBeNull();
     player.dispose();
   });
 });

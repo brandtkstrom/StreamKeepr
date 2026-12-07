@@ -1,7 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createViewerChart } from "../../src/StreamKeepr/Components/Features/Player/ViewerChart.razor.js";
-import { resetTimelineStore, timelineFor } from "../../src/StreamKeepr/wwwroot/js/recording-timeline.js";
-import { resetViewerStore, viewersFor } from "../../src/StreamKeepr/wwwroot/js/viewer-store.js";
+import { createWatchDataStore } from "../../src/StreamKeepr/wwwroot/js/watch-data.js";
 
 // The Viewers panel's chart island (design system: Viewers; the chart is #211, wall clock and
 // media gaps are ADR-0019). These tests moved here from stats-panel.test.js when the chart left
@@ -98,8 +97,6 @@ describe("ViewerChart.razor.js", () => {
     vi.useFakeTimers();
     document.body.innerHTML = MARKUP;
     dotNet = fakeDotNet();
-    resetViewerStore();
-    resetTimelineStore();
   });
 
   afterEach(() => {
@@ -109,8 +106,11 @@ describe("ViewerChart.razor.js", () => {
     document.body.replaceChildren();
   });
 
-  function start({ state = "recording", fetch = viewerFetch(), chapters } = {}) {
-    chart = createViewerChart(document.querySelector("[data-sk-viewers]"), { dotNet, fetch });
+  function start({ state = "recording", fetch = viewerFetch(), chapters, watchData } = {}) {
+    chart = createViewerChart(
+      document.querySelector("[data-sk-viewers]"),
+      watchData ? { dotNet, watchData } : { dotNet, fetch },
+    );
     chart.init({ recordingId: "r1", state, chapters });
     return chart;
   }
@@ -242,20 +242,21 @@ describe("ViewerChart.razor.js", () => {
       expect(hook("viewer-now").textContent).toBe("7");
     });
 
-    it("ignores an older refresh that answers after a newer one", async () => {
+    it("lets a live tick join a request still in flight instead of starting another", async () => {
       const resolvers = [];
       const fetch = viewerFetch(() => new Promise((resolve) => resolvers.push(resolve)));
       start({ state: "recording", fetch });
 
       vi.advanceTimersByTime(60_000);
-      expect(fetch).toHaveBeenCalledTimes(4);
+      expect(fetch).toHaveBeenCalledTimes(2);
+      expect(fetch.calls[0].signal.aborted).toBe(false);
 
-      resolvers[1](viewerBody("r1", [{ at: 0, count: 50 }, { at: 60, count: 60 }], 61));
+      resolvers[0](viewerBody("r1", [{ at: 0, count: 50 }, { at: 60, count: 60 }], 61));
       await flush();
-      resolvers[0](viewerBody("r1", [{ at: 0, count: 50 }], 1));
-      await flush();
-
       expect(hook("viewer-now").textContent).toBe("60");
+
+      vi.advanceTimersByTime(60_000);
+      expect(fetch.calls.filter((call) => call.url.endsWith("/viewers"))).toHaveLength(2);
     });
 
     it("ignores a body for another recording", async () => {
@@ -372,11 +373,14 @@ describe("ViewerChart.razor.js", () => {
       expect(hook("viewer-at").textContent).toBe("Viewers at 38:20");
     });
 
-    it("publishes the samples for the Statistics overlay", async () => {
-      start({ state: "saved", fetch: withSamples() });
+    it("shares the samples through the watch-data store for the Statistics overlay", async () => {
+      const watchData = createWatchDataStore({ fetch: withSamples() });
+      const observer = watchData.observe("r1", () => {});
+      start({ state: "saved", watchData });
       await flush();
 
-      expect(viewersFor("r1")).toEqual({ recordingId: "r1", durationSec: 3733, samples: VIEWER_SAMPLES });
+      expect(observer.viewers).toMatchObject({ recordingId: "r1", durationSec: 3733, samples: VIEWER_SAMPLES });
+      watchData.reset();
     });
 
     it("fetches a finished recording once", async () => {
@@ -467,11 +471,12 @@ describe("ViewerChart.razor.js", () => {
       }
 
       it("maps media playhead to wall time on the tile, playhead line, and estimate across a gap", async () => {
-        start({ state: "saved", fetch: fetchWithGaps() });
+        const watchData = createWatchDataStore({ fetch: fetchWithGaps() });
+        start({ state: "saved", watchData });
         await flush();
 
-        // Publishes timeline to the shared store for chip + Statistics Stream row.
-        expect(timelineFor("r1")?.pieces).toEqual(PIECES);
+        // Shares the timeline through the store for the chip and the Statistics Stream row.
+        expect(watchData.snapshot("r1", "timeline")?.pieces).toEqual(PIECES);
 
         // Media 700 s is 100 s into piece 2 -> wall 1300 s (21:40).
         playhead(700);

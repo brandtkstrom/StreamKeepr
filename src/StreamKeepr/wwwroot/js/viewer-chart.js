@@ -117,6 +117,19 @@ export function viewerCountEstimateAt(samples, seconds) {
   return { count, estimated: previous.count !== next.count };
 }
 
+/**
+ * The viewer estimate at a media playhead: maps it to wall time through the timeline's pieces
+ * (identity without them), then applies `viewerCountEstimateAt`. The one derivation behind the
+ * Viewers tile, the title-row chip and the Statistics overlay's Stream row.
+ * @param {{ samples?: { at: number, count: number }[] } | null | undefined} viewers
+ * @param {{ pieces?: { wallStart: number, mediaStart: number, seconds: number }[] } | null | undefined} timeline
+ * @param {number} mediaSec
+ */
+export function estimateViewersAtMedia(viewers, timeline, mediaSec) {
+  const wallAt = mediaToWall(timeline?.pieces ?? [], mediaSec);
+  return { wallAt, ...viewerCountEstimateAt(viewers?.samples ?? [], wallAt) };
+}
+
 /** One sentence for the chart's role="img" label. */
 export function viewerChartLabel(samples, { live = false, mediaGaps = [] } = {}) {
   const list = Array.isArray(samples) ? samples : [];

@@ -1,16 +1,10 @@
 import { callDotNet } from "/js/circuit.js";
 import { formatCount } from "/js/stats.js";
 import { formatTimecode } from "/js/timecode.js";
-import {
-  EMPTY_TIMELINE,
-  fetchTimeline,
-  formatMediaGapTooltip,
-  mediaToWall,
-  publishTimeline,
-  wallToMedia,
-} from "/js/recording-timeline.js";
+import { EMPTY_TIMELINE, formatMediaGapTooltip, wallToMedia } from "/js/recording-timeline.js";
 import {
   drawViewerChart,
+  estimateViewersAtMedia,
   formatMediaGapTableValue,
   formatViewerTip,
   placeViewerPlayhead,
@@ -19,16 +13,16 @@ import {
   viewerChartLabel,
   viewerChartPointAt,
   viewerChartTimeAt,
-  viewerCountEstimateAt,
   viewerSummary,
 } from "/js/viewer-chart.js";
-import { publishViewers } from "/js/viewer-store.js";
 import { isLiveState } from "/js/recording-state.js";
+import { EMPTY_VIEWERS, resolveWatchData } from "/js/watch-data.js";
 
 // The Viewers panel's chart island (design system: Viewers; the chart itself is #211, wall clock
-// and media gaps are ADR-0019). It loads the samples and recording timeline once, or every 60 s
-// while live, draws the tile and chart, writes the panel header's hint, and publishes both for
-// the title-row chip and Statistics overlay.
+// and media gaps are ADR-0019). It holds an active watch-data subscription to the samples and
+// recording timeline (loaded once, or every 60 s while live, shared with the player and read by
+// the title-row chip and Statistics overlay), draws the tile and chart, and writes the panel
+// header's hint.
 
 // Mirrors the data-sk hooks ViewerChart.razor renders (ViewersPanelTests guards the markup).
 const HOOKS = [
@@ -37,22 +31,6 @@ const HOOKS = [
   "viewer-chart", "viewer-svg", "tip-viewers", "table-viewers", "rows-viewers",
 ];
 
-export const VIEWER_REFRESH_MS = 60_000;
-
-const NO_VIEWERS = Object.freeze({ recordingId: null, durationSec: 0, samples: [], loaded: false });
-
-function viewersUrl(recordingId) {
-  return `/api/recordings/${encodeURIComponent(recordingId)}/viewers`;
-}
-
-/** Keeps well-formed samples only; the endpoint already orders them oldest first. */
-function readSamples(body) {
-  const list = Array.isArray(body?.samples) ? body.samples : [];
-  return list
-    .filter((sample) => Number.isFinite(sample?.at) && Number.isFinite(sample?.count))
-    .map((sample) => ({ at: sample.at, count: sample.count }));
-}
-
 /** "peak 1,658 at 38:00": the panel header's collapsed summary. */
 export function formatViewersPeak(samples) {
   if (!samples?.length) return "";
@@ -60,11 +38,18 @@ export function formatViewersPeak(samples) {
   return `peak ${formatCount(summary.peak)} at ${formatTimecode(summary.peakAt)}`;
 }
 
-export function createViewerChart(root, {
-  dotNet = null,
-  fetch = globalThis.fetch?.bind(globalThis),
-  refreshMs = VIEWER_REFRESH_MS,
-} = {}) {
+/**
+ * @param {Element} root
+ * @param {{
+ *   dotNet?: object | null,
+ *   watchData?: ReturnType<typeof import("/js/watch-data.js").createWatchDataStore>,
+ *   fetch?: typeof globalThis.fetch,
+ *   refreshMs?: number,
+ * }} [deps] Without `watchData`, the page's store; a custom `fetch` or `refreshMs` without it
+ *   gets a store of its own, so a test never shares the page's.
+ */
+export function createViewerChart(root, { dotNet = null, watchData, fetch, refreshMs } = {}) {
+  const { store, owned: ownStore } = resolveWatchData({ watchData, fetch, refreshMs });
   const el = Object.fromEntries(HOOKS.map((name) => [name, root.querySelector(`[data-sk="${name}"]`)]));
   const hint = () => root.closest("[data-viewers-panel]")?.querySelector("[data-viewers-hint]") ?? null;
   const listeners = new AbortController();
@@ -73,12 +58,10 @@ export function createViewerChart(root, {
 
   let options = {};
   let disposed = false;
-  let viewers = NO_VIEWERS;
+  let viewers = EMPTY_VIEWERS;
   let timeline = EMPTY_TIMELINE;
   let geometry = null;
-  let request = null;
-  let sequence = 0;
-  let timer = 0;
+  let subscription = null;
   let playheadAt = 0;
   let dragging = false;
   let hoverAt = null;
@@ -126,9 +109,7 @@ export function createViewerChart(root, {
 
   function renderPlayhead() {
     if (!geometry) return;
-    const wallAt = mediaToWall(timeline.pieces, playheadAt);
-    const estimate = viewerCountEstimateAt(viewers.samples, wallAt);
-    const count = estimate.count;
+    const { wallAt, count } = estimateViewersAtMedia(viewers, timeline, playheadAt);
     if (el["viewer-at"]) el["viewer-at"].textContent = `Viewers at ${formatTimecode(wallAt)}`;
     if (el["viewer-count"]) el["viewer-count"].textContent = formatCount(count);
     placeViewerPlayhead(el["viewer-chart"], geometry, wallAt, count);
@@ -218,90 +199,32 @@ export function createViewerChart(root, {
     void reportHasSamples(has);
   }
 
-  async function fetchViewersPayload(recordingId, signal) {
-    const response = await fetch(viewersUrl(recordingId), {
-      signal,
-      cache: "no-store",
-      headers: { Accept: "application/json" },
+  function onViewers(data) {
+    if (disposed || data.recordingId !== options.recordingId) return;
+    viewers = data;
+    render();
+  }
+
+  function onTimeline(data) {
+    if (disposed || data.recordingId !== options.recordingId) return;
+    timeline = data;
+    render();
+  }
+
+  function unsubscribe() {
+    subscription?.dispose();
+    subscription = null;
+  }
+
+  function subscribe() {
+    unsubscribe();
+    if (disposed || !options.recordingId) return;
+    subscription = store.acquire(options.recordingId, {
+      resources: ["viewers", "timeline"],
+      live: isLiveState(options.state),
+      onViewers,
+      onTimeline,
     });
-
-    // An unknown recording has no samples; any other failure keeps what is shown.
-    let body = { recordingId, durationSec: 0, samples: [] };
-    if (response.ok) body = await response.json();
-    else if (response.status !== 404)
-      throw new Error(`Viewer samples returned HTTP ${response.status}.`);
-
-    if (body?.recordingId !== recordingId) return null;
-    return {
-      recordingId,
-      durationSec: Number.isFinite(body.durationSec) ? body.durationSec : 0,
-      samples: readSamples(body),
-      loaded: true,
-    };
-  }
-
-  async function load() {
-    const recordingId = options.recordingId;
-    if (disposed || !recordingId || typeof fetch !== "function") return;
-
-    request?.abort();
-    const current = new AbortController();
-    request = current;
-    const mine = ++sequence;
-    // Only the latest request for the current recording may change the chart.
-    const latest = () =>
-      !disposed && !current.signal.aborted && mine === sequence && recordingId === options.recordingId;
-
-    try {
-      const [viewersResult, timelineResult] = await Promise.allSettled([
-        fetchViewersPayload(recordingId, current.signal),
-        fetchTimeline(recordingId, { fetch, signal: current.signal }),
-      ]);
-      if (!latest()) return;
-
-      let viewersUpdated = false;
-      if (viewersResult.status === "fulfilled") {
-        if (viewersResult.value) {
-          viewers = viewersResult.value;
-          viewersUpdated = true;
-        }
-      } else if (!current.signal.aborted) {
-        console.warn("Stream Keepr: viewer samples could not be loaded.", viewersResult.reason);
-      }
-
-      let timelineUpdated = false;
-      if (timelineResult.status === "fulfilled") {
-        if (timelineResult.value) {
-          timeline = timelineResult.value;
-          timelineUpdated = true;
-        }
-      } else if (!current.signal.aborted) {
-        console.warn("Stream Keepr: recording timeline could not be loaded.", timelineResult.reason);
-      }
-
-      if (viewersUpdated || timelineUpdated) render();
-      if (viewersUpdated)
-        publishViewers({ recordingId, durationSec: viewers.durationSec, samples: viewers.samples });
-      if (timelineUpdated) publishTimeline(timeline);
-    } finally {
-      if (request === current) request = null;
-    }
-  }
-
-  function stop() {
-    clearInterval(timer);
-    timer = 0;
-    request?.abort();
-    request = null;
-  }
-
-  /** Loads once per recording; a live recording also refetches every 60 s. */
-  function start() {
-    stop();
-    if (disposed) return;
-    if (isLiveState(options.state) || !viewers.loaded || viewers.recordingId !== options.recordingId)
-      void load();
-    if (isLiveState(options.state)) timer = setInterval(() => void load(), refreshMs);
   }
 
   function fraction(event) {
@@ -393,7 +316,7 @@ export function createViewerChart(root, {
   function init(next) {
     options = next ?? {};
     render();
-    start();
+    subscribe();
   }
 
   function update(next) {
@@ -402,30 +325,31 @@ export function createViewerChart(root, {
     options = { ...options, ...next };
 
     if (previous.recordingId !== options.recordingId) {
-      stop();
-      viewers = NO_VIEWERS;
+      unsubscribe();
+      viewers = EMPTY_VIEWERS;
       timeline = EMPTY_TIMELINE;
       playheadAt = 0;
       hoverAt = null;
       render();
-      start();
+      subscribe();
       return;
     }
 
     // A capture that has just finished needs one last fetch for its final samples and timeline;
-    // a Reconnecting -> Recording transition also refreshes the timeline once the new part starts.
+    // a Reconnecting -> Recording transition also refreshes them once the new part starts.
     const wasLive = isLiveState(previous.state);
-    const reconnected = previous.state === "reconnecting" && options.state === "recording";
-    if (wasLive !== isLiveState(options.state) || reconnected) {
-      if (wasLive && !isLiveState(options.state)) viewers = { ...viewers, loaded: false };
-      start();
-    }
+    const nowLive = isLiveState(options.state);
+    if (wasLive && !nowLive) subscription?.finish();
+    else if (!wasLive && nowLive) subscription?.setLive(true);
+    else if (previous.state === "reconnecting" && options.state === "recording") subscription?.refresh();
+    if (wasLive !== nowLive) render(); // "Now"/"Last" and the live edge follow the state
   }
 
   function dispose() {
     if (disposed) return;
     disposed = true;
-    stop();
+    unsubscribe();
+    if (ownStore) store.reset();
     resizeObserver?.disconnect();
     listeners.abort();
   }

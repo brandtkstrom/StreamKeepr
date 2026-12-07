@@ -17,9 +17,8 @@ import {
 } from "/js/stats.js";
 import { drawSparkline, formatSparklineTip, sparklinePointAt } from "/js/sparkline.js";
 import { formatTimecode } from "/js/timecode.js";
-import { mediaToWall, subscribeTimeline, timelineFor } from "/js/recording-timeline.js";
-import { viewerCountEstimateAt, viewerSummary } from "/js/viewer-chart.js";
-import { subscribeViewers, viewersFor } from "/js/viewer-store.js";
+import { estimateViewersAtMedia, viewerSummary } from "/js/viewer-chart.js";
+import { watchData as pageWatchData } from "/js/watch-data.js";
 import { isLiveState } from "/js/recording-state.js";
 
 // Mirrors the data-sk hooks StatsPanel.razor renders (StatsPanelTests guards the markup).
@@ -65,6 +64,7 @@ export function createStatsPanel(root, {
   dotNet = null,
   interval = SAMPLE_INTERVAL_MS,
   clock = () => performance.now(),
+  watchData = pageWatchData,
 } = {}) {
   const el = collect(root);
   const listeners = new AbortController();
@@ -85,6 +85,8 @@ export function createStatsPanel(root, {
   let frameWindowStarted = false;
   let hover = { name: null, fraction: null };
   let playheadAt = 0;
+  // Passive: the Viewers chart's subscription fetches; this only reads what the store publishes.
+  let observer = null;
 
   function player() {
     if (!playerRoot) playerRoot = findPlayerRoot(root);
@@ -304,8 +306,17 @@ export function createStatsPanel(root, {
   // ---- Stream row: the viewer count at the playhead, from ViewersPanel's samples ----
 
   function currentViewers() {
-    const data = viewersFor(options.recordingId);
+    const data = observer?.viewers;
     return data?.samples?.length ? data : null;
+  }
+
+  function observe(recordingId) {
+    observer?.dispose();
+    observer = recordingId
+      ? watchData.observe(recordingId, (resource) => {
+        if (resource === "viewers" || open) renderStream();
+      })
+      : null;
   }
 
   function renderStream() {
@@ -313,11 +324,9 @@ export function createStatsPanel(root, {
     if (el["stats-stream"]) el["stats-stream"].hidden = !data;
     if (!data) return;
 
-    const pieces = timelineFor(options.recordingId)?.pieces ?? [];
-    const wallAt = mediaToWall(pieces, playheadAt);
     const summary = viewerSummary(data.samples);
-    const estimate = viewerCountEstimateAt(data.samples, wallAt);
-    if (el["stream-at"]) el["stream-at"].textContent = `Viewers at ${formatTimecode(wallAt)}`;
+    const estimate = estimateViewersAtMedia(data, observer.timeline, playheadAt);
+    if (el["stream-at"]) el["stream-at"].textContent = `Viewers at ${formatTimecode(estimate.wallAt)}`;
     if (el["stream-viewers"])
       el["stream-viewers"].textContent =
         `${formatCount(estimate.count)} · peak ${formatCount(summary.peak)}`;
@@ -391,6 +400,7 @@ export function createStatsPanel(root, {
       renderSparklines();
       renderTables();
       playheadAt = 0;
+      observe(options.recordingId);
       renderStream();
       if (open) startWindow();
       return;
@@ -401,6 +411,7 @@ export function createStatsPanel(root, {
 
   function init(next) {
     options = next ?? {};
+    observe(options.recordingId);
     applyOpen(Boolean(options.open));
     if (!open) {
       renderValues(null);
@@ -413,20 +424,13 @@ export function createStatsPanel(root, {
     if (disposed) return;
     disposed = true;
     stopWindow();
-    unsubscribe();
-    unsubscribeTimeline();
+    observer?.dispose();
+    observer = null;
     listeners.abort();
   }
 
   on(el["stats-close"], "click", () => applyOpen(false, { persist: true }));
   on(el["copy-stats"], "click", () => void copy());
-
-  const unsubscribe = subscribeViewers((data) => {
-    if (data.recordingId === options.recordingId) renderStream();
-  });
-  const unsubscribeTimeline = subscribeTimeline((data) => {
-    if (data.recordingId === options.recordingId && open) renderStream();
-  });
 
   // The player owns its stats button. It announces the new state immediately; this
   // listener updates the panel DOM and sampler before the .NET persistence round-trip.

@@ -1881,6 +1881,37 @@ describe("VideoPlayer.razor.js", () => {
       delete document.exitFullscreen;
     });
 
+    it("focuses the container after F re-enters fullscreen even when the exit and enter events coalesce", async () => {
+      await start();
+      let current = null;
+      Object.defineProperty(document, "fullscreenElement", { configurable: true, get: () => current });
+      // Chrome can dispatch an exit's fullscreenchange after a quick re-enter already happened, so
+      // every event the player sees says it is fullscreen and no transition is observed.
+      root().requestFullscreen = vi.fn(async () => {
+        current = root();
+        document.dispatchEvent(new Event("fullscreenchange"));
+      });
+      document.exitFullscreen = vi.fn(async () => {
+        current = null;
+      });
+
+      press("f");
+      await Promise.resolve();
+      expect(document.activeElement).toBe(root());
+
+      press("f"); // exit: its event is delayed
+      await Promise.resolve();
+      hook("fullscreen").blur();
+      root().blur();
+      press("f"); // re-enter before the exit's event
+      await Promise.resolve();
+      document.dispatchEvent(new Event("fullscreenchange")); // the late exit event
+
+      expect(document.activeElement).toBe(root());
+      delete document.fullscreenElement;
+      delete document.exitFullscreen;
+    });
+
     describe("fullscreen with chat (ADR-0020)", () => {
       let current = null;
 
