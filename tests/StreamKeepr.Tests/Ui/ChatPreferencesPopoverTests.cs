@@ -92,7 +92,7 @@ public sealed class ChatPreferencesPopoverTests
             .Add(c => c.HideHeader, true));
 
         Assert.Single(desktop.FindAll("[data-sk-chat] > header [data-chat-prefs-trigger]"));
-        // The phone Chat tab has no header; Home renders the control beside the pane instead.
+        // The phone Chat tab has no header; Home renders the control in the tab bar instead.
         Assert.Empty(phone.FindAll("[data-chat-prefs-trigger]"));
     }
 

@@ -1,4 +1,4 @@
-The recording's chapters, one row per chapter, in a collapsible panel under the title block. It replaces the old "Recording details" panel and shows only when the recording has chapters.
+The recording's chapters, one row per chapter, in a collapsible panel beside the title block on a wide watch view (the right column, above Viewers) and under it when the watch content is narrower. It replaces the old "Recording details" panel and shows only when the recording has chapters.
 
 ## Build it from
 
@@ -33,4 +33,4 @@ The recording's chapters, one row per chapter, in a collapsible panel under the 
 - On hover the row is `surface-raised` and the offset turns `text-primary`, because `tertiary` text is under 4.5:1 there.
 - The current chapter (the one the playhead is in) is drawn on `selection`, with every line in `text-primary`, and carries `aria-current="true"`. *Not built yet: it needs the player's position in the panel.*
 - The list grows with the recording; there is no inner scroll on desktop. Live recordings add rows as chapters arrive.
-- **Below `Breakpoint.Md`** the list is the **Chapters** tab under the player (`MudTabPanel Icon="@Icons.Material.Rounded.Toc"`), without the panel or its header; the tab is left out when there are no chapters.
+- **Below `Breakpoint.Md`** the list is a **Chapters** section at the end of the **Info** tab, under the title block and export row: an `h3` heading over the list, without the panel or its disclosure header; the section is left out when there are no chapters.

@@ -45,11 +45,12 @@ else
 }
 
 @* The watch view (player contract §2a, #175, #332; design system: AppShell, TheaterMode, PhoneLayout).
-   Md and up the content is one column: the player (with the Statistics overlay inside it), the
-   title block, Chapters and Viewers, with chat as a full-height drawer docked to the right edge
-   under the app bar. The content reserves the drawer's width while it is open; theater lets the
-   player span the view up to the drawer's divider. Below Md the player is edge to edge above the title block and the
-   Chat/Chapters/Stats tabs, so the title and actions stay put while a tab scrolls. The
+   Md and up the player (with the Statistics overlay inside it) leads; under it the title block
+   (with the viewer chip's chart drawer inside it) sits beside Chapters when the column is wide,
+   and above it when it is narrow. Chat is a full-height drawer docked to the right edge under the app bar. The
+   content reserves the drawer's width while it is open; theater lets the player span the view
+   up to the drawer's divider. Below Md the player is edge to edge under the app bar and the
+   Chat/Info/Stats tabs fill the rest of the screen, each panel scrolling on its own. The
    VideoPlayer stays the first child of the top row at every width, so a breakpoint change never
    reloads it. *@
 @if (RecordingId is not null)
@@ -79,44 +80,50 @@ else
         {
             @if (Selected is { } phone)
             {
-                <div class="sk-watch-summary" data-watch-summary>
-                    <RecordingDetailsSummary Recording="phone" Compact="true" Streamer="@StreamerFor(phone)" />
-                    <RecordingDetailsBody Recording="phone" />
-                </div>
-
+                @* The tabs fill the screen under the player. Chat leads, so reading chat costs no
+                   space for anything else; the title block, export row and chapters wait in Info,
+                   and the viewer chart and playback stats in Stats. The chat preferences control
+                   sits in the tab bar's free end, so the pane gets the whole panel. *@
                 <MudBlazor.MudTabs Class="sk-watch-tabs"
-                                   Color="MudBlazor.Color.Primary"
+                                   SliderColor="MudBlazor.Color.Primary"
                                    MinimumTabWidth="0"
-                                   KeepPanelsAlive="true">
-                    @if (ShowChat)
-                    {
-                        <MudBlazor.MudTabPanel @key="@("chat")"
-                                               Text="Chat"
-                                               Icon="@MudBlazor.Icons.Material.Rounded.Chat">
-                            <div class="sk-watch-tab-panel sk-watch-chat-tab">
-                                <ChatPreferencesPopover Tab="true" />
-                                <ChatPane Recording="phone" Open="true" HideHeader="true" />
+                                   KeepPanelsAlive="true"
+                                   data-watch-tabs="true">
+                    <Header>
+                        @if (ShowChat)
+                        {
+                            <ChatPreferencesPopover Tab="true" />
+                        }
+                    </Header>
+                    <ChildContent>
+                        @if (ShowChat)
+                        {
+                            <MudBlazor.MudTabPanel @key="@("chat")" Text="Chat">
+                                <div class="sk-watch-tab-panel sk-watch-chat-tab" data-chat-tab>
+                                    <ChatPane Recording="phone" Open="true" HideHeader="true" />
+                                </div>
+                            </MudBlazor.MudTabPanel>
+                        }
+                        <MudBlazor.MudTabPanel @key="@("info")" Text="Info">
+                            <div class="sk-watch-tab-panel sk-watch-info-tab" data-watch-summary data-info-tab>
+                                <RecordingDetailsSummary Recording="phone" Compact="true" Streamer="@StreamerFor(phone)" />
+                                <RecordingDetailsBody Recording="phone" />
+                                @if (ChapterList.Visible(phone).Count > 0)
+                                {
+                                    <section class="sk-info-chapters" aria-labelledby="sk-info-chapters-title" data-chapters-tab>
+                                        <h3 id="sk-info-chapters-title" class="sk-info-heading">Chapters</h3>
+                                        <ChapterList Recording="phone" />
+                                    </section>
+                                }
                             </div>
                         </MudBlazor.MudTabPanel>
-                    }
-                    @if (ChapterList.Visible(phone).Count > 0)
-                    {
-                        <MudBlazor.MudTabPanel @key="@("chapters")"
-                                               Text="Chapters"
-                                               Icon="@MudBlazor.Icons.Material.Rounded.Toc">
-                            <div class="sk-watch-tab-panel" data-chapters-tab>
-                                <ChapterList Recording="phone" />
+                        <MudBlazor.MudTabPanel @key="@("stats")" Text="Stats">
+                            <div class="sk-watch-tab-panel sk-watch-stats-tab">
+                                <ViewersPanel Recording="phone" Tab="true" />
+                                <StatsPanel Recording="phone" Tab="true" />
                             </div>
                         </MudBlazor.MudTabPanel>
-                    }
-                    <MudBlazor.MudTabPanel @key="@("stats")"
-                                           Text="Stats"
-                                           Icon="@MudBlazor.Icons.Material.Rounded.QueryStats">
-                        <div class="sk-watch-tab-panel">
-                            <StatsPanel Recording="phone" Tab="true" />
-                            <ViewersPanel Recording="phone" Tab="true" />
-                        </div>
-                    </MudBlazor.MudTabPanel>
+                    </ChildContent>
                 </MudBlazor.MudTabs>
             }
         }
@@ -127,13 +134,6 @@ else
                 {
                     <RecordingDetails Recording="detailed" Streamer="@StreamerFor(detailed)" />
                     <ChaptersPanel Recording="detailed" />
-                }
-            </div>
-
-            <div class="sk-watch-stats" data-slot="viewers">
-                @if (Selected is { } viewerRecording)
-                {
-                    <ViewersPanel Recording="viewerRecording" />
                 }
             </div>
         }

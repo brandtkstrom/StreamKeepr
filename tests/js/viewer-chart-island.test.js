@@ -275,6 +275,8 @@ describe("ViewerChart.razor.js", () => {
       const line = hook("viewer-chart").querySelector("[data-playhead]");
       expect(line.style.left).toBe("61.61%");
       expect(line.querySelector("[data-playhead-tag]").textContent).toBe("38:20");
+      // The tag slides by the playhead's 0–1 position so it stays inside the chart at the ends.
+      expect(Number(line.style.getPropertyValue("--at"))).toBeCloseTo(0.6161, 3);
 
       // Another recording's player events are not this chart's playhead.
       playhead(10, "r9");

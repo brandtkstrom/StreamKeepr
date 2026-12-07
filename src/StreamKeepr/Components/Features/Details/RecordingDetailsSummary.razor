@@ -16,10 +16,11 @@
 @inject ViewerPanelState ViewerState
 
 @* The recording's title, channel byline, fact slate and actions (design system:
-   RecordingDetails, #178, #175): the title with the viewer chip and More actions menu at its top
-   right, then the linked channel with the live status and the labelled facts. It sits directly
-   under the player at every width, outside any panel; below Md also outside the tabs, so the
-   title and actions stay visible while a tab scrolls. The export row is RecordingDetailsBody. *@
+   RecordingDetails, #178, #175): the title on its own row, then a byline row with the linked
+   channel and live status on the left and the viewer chip and More actions menu on the right,
+   the chip's viewer-chart drawer (closed by default), then the labelled facts. Md and up it sits directly under the player, outside any panel;
+   below Md it leads the Info tab, so chat can have the screen. The export row is
+   RecordingDetailsBody. *@
 <div class="sk-details-summary" data-details-summary data-compact="@(Compact ? "true" : null)" @ref="_root">
     @* The title wraps to two lines, then the tooltip has the rest.
        It is a tab stop so keyboard users can open that tooltip too (MudTooltip shows on
@@ -69,65 +70,6 @@
                 <KeptBadge />
             }
         </div>
-
-        @* A labelled slate under the title: the facts a viewer chooses a recording by.
-           The channel, title and actions stay above it; the file fact keeps the recorded
-           size and the segment/part counts on its second line. *@
-        <dl class="sk-details-facts" data-details-facts>
-            <div class="sk-fact when">
-                <dt>
-                    <MudBlazor.MudIcon Icon="@MudBlazor.Icons.Material.Rounded.Event" aria-hidden="true" />Recorded
-                </dt>
-                <dd>
-                    <span class="num" data-details-start>@StartDateLabel</span>
-                    <span class="sub num" data-details-time>@TimeRangeLabel</span>
-                </dd>
-            </div>
-            @* Only while retention is on, and only for a complete recording (ADR-0017). *@
-            @if (Recording.ExpiresAt is { } expiresAt)
-            {
-                <div class="sk-fact" data-details-expiry>
-                    <dt>
-                        <MudBlazor.MudIcon Icon="@MudBlazor.Icons.Material.Rounded.HourglassBottom" aria-hidden="true" />Expires
-                    </dt>
-                    <dd><span class="num" data-details-expires>@Format.MonthDayTime(Clock.ToLocal(expiresAt))</span></dd>
-                </div>
-            }
-            <div class="sk-fact">
-                <dt>
-                    <MudBlazor.MudIcon Icon="@MudBlazor.Icons.Material.Rounded.Timer" aria-hidden="true" />@DurationLabel
-                </dt>
-                <dd><span class="num" data-details-duration>@Format.Duration(Recording.DurationSec)</span></dd>
-            </div>
-            <div class="sk-fact">
-                <dt>
-                    <MudBlazor.MudIcon Icon="@MudBlazor.Icons.Material.Rounded.SportsEsports" aria-hidden="true" />Category
-                </dt>
-                <dd data-details-category>@CategoryLabel</dd>
-            </div>
-            <div class="sk-fact">
-                <dt>
-                    <MudBlazor.MudIcon Icon="@MudBlazor.Icons.Material.Rounded.Toc" aria-hidden="true" />Chapters
-                </dt>
-                <dd><span class="num" data-details-chapters>@ChapterLabel</span></dd>
-            </div>
-            @if (!Compact && ShowSize)
-            {
-                <div class="sk-fact">
-                    <dt>
-                        <MudBlazor.MudIcon Icon="@MudBlazor.Icons.Material.Rounded.Storage" aria-hidden="true" />File
-                    </dt>
-                    <dd>
-                        <span class="num" data-details-size>@Format.Bytes(Recording.SizeBytes)</span>
-                        <span class="sub" data-details-counts>
-                            <span class="num" data-details-segments>@Count(Recording.SegmentCount, "segment")</span>
-                            <span aria-hidden="true"> · </span>
-                            <span class="num" data-details-parts>@Count(Recording.PartCount, "part")</span>
-                        </span>
-                    </dd>
-                </div>
-            }
-        </dl>
     </div>
 
     <div class="sk-actions" data-details-actions="true">
@@ -235,6 +177,72 @@
             </span>
         </div>
     </div>
+
+    @* The viewer chip's drawer opens directly under the byline bar, over the facts. Below Md
+       the chart is the Stats tab's, and there is no chip. *@
+    @if (!Compact)
+    {
+        <ViewersPanel Recording="Recording" />
+    }
+
+    @* A labelled slate under the title: the facts a viewer chooses a recording by.
+       The channel, title and actions stay above it; the file fact keeps the recorded
+       size and the segment/part counts on its second line. *@
+    <dl class="sk-details-facts" data-details-facts>
+        <div class="sk-fact when">
+            <dt>
+                <MudBlazor.MudIcon Icon="@MudBlazor.Icons.Material.Rounded.Event" aria-hidden="true" />Recorded
+            </dt>
+            <dd>
+                <span class="num" data-details-start>@StartDateLabel</span>
+                <span class="sub num" data-details-time>@TimeRangeLabel</span>
+            </dd>
+        </div>
+        @* Only while retention is on, and only for a complete recording (ADR-0017). *@
+        @if (Recording.ExpiresAt is { } expiresAt)
+        {
+            <div class="sk-fact" data-details-expiry>
+                <dt>
+                    <MudBlazor.MudIcon Icon="@MudBlazor.Icons.Material.Rounded.HourglassBottom" aria-hidden="true" />Expires
+                </dt>
+                <dd><span class="num" data-details-expires>@Format.MonthDayTime(Clock.ToLocal(expiresAt))</span></dd>
+            </div>
+        }
+        <div class="sk-fact">
+            <dt>
+                <MudBlazor.MudIcon Icon="@MudBlazor.Icons.Material.Rounded.Timer" aria-hidden="true" />@DurationLabel
+            </dt>
+            <dd><span class="num" data-details-duration>@Format.Duration(Recording.DurationSec)</span></dd>
+        </div>
+        <div class="sk-fact">
+            <dt>
+                <MudBlazor.MudIcon Icon="@MudBlazor.Icons.Material.Rounded.SportsEsports" aria-hidden="true" />Category
+            </dt>
+            <dd data-details-category>@CategoryLabel</dd>
+        </div>
+        <div class="sk-fact">
+            <dt>
+                <MudBlazor.MudIcon Icon="@MudBlazor.Icons.Material.Rounded.Toc" aria-hidden="true" />Chapters
+            </dt>
+            <dd><span class="num" data-details-chapters>@ChapterLabel</span></dd>
+        </div>
+        @if (!Compact && ShowSize)
+        {
+            <div class="sk-fact">
+                <dt>
+                    <MudBlazor.MudIcon Icon="@MudBlazor.Icons.Material.Rounded.Storage" aria-hidden="true" />File
+                </dt>
+                <dd>
+                    <span class="num" data-details-size>@Format.Bytes(Recording.SizeBytes)</span>
+                    <span class="sub" data-details-counts>
+                        <span class="num" data-details-segments>@Count(Recording.SegmentCount, "segment")</span>
+                        <span aria-hidden="true"> · </span>
+                        <span class="num" data-details-parts>@Count(Recording.PartCount, "part")</span>
+                    </span>
+                </dd>
+            </div>
+        }
+    </dl>
 </div>
 
 <ConfirmDialog Visible="@_stopOpen"
@@ -285,7 +293,7 @@
     /// <summary>The channel's library identity: its display name and Twitch profile image; null falls back to the login and its initial.</summary>
     [Parameter] public StreamerView? Streamer { get; set; }
 
-    /// <summary>Below <c>Breakpoint.Md</c>: the summary sits outside the details card and tabs.</summary>
+    /// <summary>Below <c>Breakpoint.Md</c>: the compact form that leads the phone Info tab.</summary>
     [Parameter] public bool Compact { get; set; }
 
     [CascadingParameter] private Task<AuthenticationState>? AuthenticationState { get; set; }
@@ -501,8 +509,8 @@
             await RevealViewersAsync();
     }
 
-    // Opening the panel from the summary scrolls it into view and hands focus to its header, so
-    // a keyboard user continues in the chart rather than on the next fact.
+    // The drawer opens directly under the chip, so focus stays on the chip; when the open chart
+    // runs past the bottom of the window, it scrolls into view once the drawer has opened.
     private async Task RevealViewersAsync()
     {
         try

@@ -194,44 +194,55 @@ describe("RecordingDetails.razor.js title observer", () => {
 });
 
 describe("RecordingDetails.razor.js revealViewers", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+
   afterEach(() => {
+    vi.useRealTimers();
     document.body.replaceChildren();
     vi.restoreAllMocks();
   });
 
-  it("scrolls the panel into view and focuses its header", () => {
+  it("scrolls the drawer into view once it has opened, leaving focus on the chip", () => {
     document.body.innerHTML = `
-      <section data-viewers-panel>
-        <button data-collapsible-toggle>Viewers</button>
-      </section>`;
+      <button data-viewers-toggle>Viewers</button>
+      <div data-viewers-panel></div>`;
+    const chip = document.querySelector("[data-viewers-toggle]");
+    chip.focus();
     const panel = document.querySelector("[data-viewers-panel]");
-    const header = document.querySelector("[data-collapsible-toggle]");
     const scroll = vi.fn();
     panel.scrollIntoView = scroll;
-    const focus = vi.spyOn(header, "focus");
 
     details.revealViewers();
+    expect(scroll).not.toHaveBeenCalled();
 
-    expect(scroll).toHaveBeenCalledWith({ block: "nearest" });
-    expect(focus).toHaveBeenCalledWith({ preventScroll: true });
+    vi.advanceTimersByTime(details.REVEAL_DELAY_MS);
+
+    expect(scroll).toHaveBeenCalledTimes(1);
+    expect(scroll.mock.calls[0][0]).toMatchObject({ block: "nearest" });
+    expect(document.activeElement).toBe(chip);
   });
 
-  it("does nothing when the panel is missing or hidden", () => {
+  it("does nothing when the drawer is missing, hidden or gone by the time it opens", () => {
     details.revealViewers();
+    vi.runAllTimers();
 
-    document.body.innerHTML = `
-      <section data-viewers-panel hidden>
-        <button data-collapsible-toggle>Viewers</button>
-      </section>`;
-    const panel = document.querySelector("[data-viewers-panel]");
-    const header = document.querySelector("[data-collapsible-toggle]");
-    const scroll = vi.fn();
-    panel.scrollIntoView = scroll;
-    const focus = vi.spyOn(header, "focus");
-
+    document.body.innerHTML = `<div data-viewers-panel hidden></div>`;
+    let panel = document.querySelector("[data-viewers-panel]");
+    const hiddenScroll = vi.fn();
+    panel.scrollIntoView = hiddenScroll;
     details.revealViewers();
+    vi.runAllTimers();
+    expect(hiddenScroll).not.toHaveBeenCalled();
 
-    expect(scroll).not.toHaveBeenCalled();
-    expect(focus).not.toHaveBeenCalled();
+    document.body.innerHTML = `<div data-viewers-panel></div>`;
+    panel = document.querySelector("[data-viewers-panel]");
+    const goneScroll = vi.fn();
+    panel.scrollIntoView = goneScroll;
+    details.revealViewers();
+    panel.remove();
+    vi.runAllTimers();
+    expect(goneScroll).not.toHaveBeenCalled();
   });
 });

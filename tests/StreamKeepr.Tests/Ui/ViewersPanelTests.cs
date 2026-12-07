@@ -7,7 +7,7 @@ using StreamKeepr.Ui;
 
 namespace StreamKeepr.Tests.Ui;
 
-/// <summary>The Viewers panel (design system: Viewers): the viewer chart, out of the old stats panel.</summary>
+/// <summary>The Viewers panel (design system: Viewers): the viewer chart in the chip's drawer, or the Stats tab.</summary>
 public sealed class ViewersPanelTests
 {
     private const string Module = "./Components/Features/Player/ViewerChart.razor.js";
@@ -22,7 +22,7 @@ public sealed class ViewersPanelTests
     ];
 
     [Fact]
-    public void Renders_the_chart_skeleton_once_inside_a_disclosure_headed_viewers()
+    public void Renders_the_chart_skeleton_once_in_a_closed_drawer_without_a_header()
     {
         using BunitContext context = CreateContext(out _);
 
@@ -30,12 +30,15 @@ public sealed class ViewersPanelTests
 
         foreach (string hook in Hooks)
             Assert.Single(cut.FindAll($"[data-sk='{hook}']"));
-        var toggle = cut.Find("button[data-collapsible-toggle]");
-        Assert.Equal("Viewers", toggle.QuerySelector("h2")!.TextContent.Trim());
-        Assert.Equal("false", toggle.GetAttribute("aria-expanded"));
-        Assert.Equal("sk-viewers-body", toggle.GetAttribute("aria-controls"));
-        Assert.NotNull(toggle.QuerySelector("[data-viewers-hint]"));
-        Assert.Equal("sk-viewers-body", cut.Find($"#{toggle.GetAttribute("aria-controls")}").Id);
+        // The byline bar's viewer chip is the drawer's only control: no header, button or hint here.
+        Assert.Empty(cut.FindAll("button, h2, [data-viewers-hint]"));
+        var drawer = cut.Find("#sk-viewers-body");
+        Assert.True(drawer.HasAttribute("data-viewers-panel"));
+        Assert.Equal("region", drawer.GetAttribute("role"));
+        Assert.Equal("Viewer chart", drawer.GetAttribute("aria-label"));
+        // Closed by default; the chart stays mounted inside so the chip's count is live.
+        Assert.Equal("false", drawer.GetAttribute("data-expanded"));
+        Assert.True(cut.Find("[data-viewers-body]").HasAttribute("inert"));
     }
 
     [Fact]
@@ -75,16 +78,20 @@ public sealed class ViewersPanelTests
     }
 
     [Fact]
-    public async Task The_header_toggles_and_remembers_the_open_state()
+    public async Task The_drawer_follows_the_open_preference()
     {
         using BunitContext context = CreateContext(out _);
         IRenderedComponent<ViewersPanel> cut = Render(context);
+        UiPreferences preferences = context.Services.GetRequiredService<UiPreferences>();
 
-        await cut.Find("button[data-collapsible-toggle]").ClickAsync(new());
+        await cut.InvokeAsync(() => preferences.SetViewersOpen(true));
 
-        Assert.True(context.Services.GetRequiredService<UiPreferences>().ViewersOpen);
-        Assert.Equal("true", cut.Find("button[data-collapsible-toggle]").GetAttribute("aria-expanded"));
-        Assert.Contains(context.JSInterop.Invocations, call => call.Identifier == "skPrefs.writeUi");
+        Assert.Equal("true", cut.Find("#sk-viewers-body").GetAttribute("data-expanded"));
+        Assert.False(cut.Find("[data-viewers-body]").HasAttribute("inert"));
+
+        await cut.InvokeAsync(() => preferences.SetViewersOpen(false));
+
+        Assert.Equal("false", cut.Find("#sk-viewers-body").GetAttribute("data-expanded"));
     }
 
     [Fact]
