@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage;
 using Microsoft.Extensions.Options;
 using StreamKeepr.Configuration;
 using StreamKeepr.Infrastructure.Records;
@@ -26,6 +27,7 @@ public sealed class ChannelStore(
     IOptions<TwitchOptions> twitch,
     IDbContextFactory<RecordStoreDbContext> records,
     RecordStoreState recordStore,
+    RecordingLibrary library,
     ILogger<ChannelStore> logger)
 {
     /// <summary>The <see cref="AppliedSeedRow"/> name for the <c>Twitch:Channels</c> seed.</summary>
@@ -118,12 +120,20 @@ public sealed class ChannelStore(
         return snapshot.First(existing => existing.Login == login);
     }
 
+    /// <summary>
+    /// Removes <paramref name="login"/> from the watched list. When the channel is Kept, all of its
+    /// unkept sessions (open and complete) are stamped individually Kept in the same explicit
+    /// record-store transaction (ADR-0018), and in-memory <see cref="RecordingLibrary"/> entries
+    /// are refreshed before publishing the new snapshot and raising <see cref="Changed"/>. Removing
+    /// an unkept channel leaves session rows untouched; an unknown login is a no-op.
+    /// </summary>
     public Task RemoveAsync(string login, CancellationToken ct)
     {
         login = Normalize(login);
         return UpdateAsync(
             list => list.Where(entry => entry.Login != login),
-            ct);
+            ct,
+            stampRemovedKeptChannel: login);
     }
 
     public Task SetPausedAsync(string login, bool paused, CancellationToken ct)
@@ -137,11 +147,33 @@ public sealed class ChannelStore(
     }
 
     /// <summary>
-    /// True while <paramref name="login"/> is a watched, Kept channel. The one lookup behind a
-    /// session's effective kept state (ADR-0018); a channel that is not watched is never Kept.
+    /// True while <paramref name="login"/> is a watched, Kept channel; a channel that is not
+    /// watched is never Kept (ADR-0018).
     /// </summary>
     public bool IsKept(string login) =>
         _snapshot.Any(entry => entry.Kept && string.Equals(entry.Login, login, StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>
+    /// True when <paramref name="session"/> is effectively kept — individually kept or owned by a
+    /// watched, Kept channel (ADR-0018). The single authoritative check for retention, channel
+    /// stats, and library projections.
+    /// </summary>
+    public bool IsKept(RecordingSummary session)
+    {
+        ArgumentNullException.ThrowIfNull(session);
+        return KeptState(session).IsKept;
+    }
+
+    /// <summary>
+    /// Returns whether <paramref name="session"/> is effectively kept and whether that comes from
+    /// its channel, evaluated from one channel-snapshot lookup (ADR-0018).
+    /// </summary>
+    public (bool IsKept, bool KeptByChannel) KeptState(RecordingSummary session)
+    {
+        ArgumentNullException.ThrowIfNull(session);
+        bool keptByChannel = IsKept(session.Channel);
+        return (session.IsKept || keptByChannel, keptByChannel);
+    }
 
     /// <summary>Marks the channel Kept, or gives its sessions their own state back. A no-op for an unknown login.</summary>
     public Task SetKeptAsync(string login, bool kept, CancellationToken ct)
@@ -183,7 +215,8 @@ public sealed class ChannelStore(
 
     private async Task<IReadOnlyList<ChannelEntry>> UpdateAsync(
         Func<IReadOnlyList<ChannelEntry>, IEnumerable<ChannelEntry>> change,
-        CancellationToken ct)
+        CancellationToken ct,
+        string? stampRemovedKeptChannel = null)
     {
         IReadOnlyList<ChannelEntry> next;
         bool subscriptionsChanged;
@@ -203,8 +236,12 @@ public sealed class ChannelStore(
             if (before.SequenceEqual(after))
                 return before;
 
+            string? stampChannel = stampRemovedKeptChannel is not null &&
+                before.Any(entry => entry.Kept && entry.Login == stampRemovedKeptChannel)
+                ? stampRemovedKeptChannel
+                : null;
             subscriptionsChanged = !SubscriptionKeys(before).SetEquals(SubscriptionKeys(after));
-            await SaveAsync(after, ct, markSeeded: false);
+            await SaveAsync(after, ct, markSeeded: false, stampKeptChannel: stampChannel);
             next = _snapshot;
         }
         finally
@@ -256,9 +293,25 @@ public sealed class ChannelStore(
     /// inserted or updated, and each row's position is its index so the order round-trips.
     /// <paramref name="markSeeded"/> records the seed in that same transaction.
     /// </summary>
-    private async Task SaveAsync(IReadOnlyList<ChannelEntry> list, CancellationToken ct, bool markSeeded)
+    private async Task SaveAsync(
+        IReadOnlyList<ChannelEntry> list,
+        CancellationToken ct,
+        bool markSeeded,
+        string? stampKeptChannel = null)
     {
         await using RecordStoreDbContext db = await records.CreateDbContextAsync(ct);
+        await using IDbContextTransaction? transaction = stampKeptChannel is not null
+            ? await db.Database.BeginTransactionAsync(ct)
+            : null;
+        if (stampKeptChannel is not null)
+        {
+            await db.Sessions
+                .Where(session =>
+                    EF.Functions.Collate(session.Channel, "NOCASE") == stampKeptChannel &&
+                    !session.IsKept)
+                .ExecuteUpdateAsync(set => set.SetProperty(session => session.IsKept, true), ct);
+        }
+
         if (markSeeded)
             db.AppliedSeeds.Add(new AppliedSeedRow { Name = SeedName });
 
@@ -286,7 +339,25 @@ public sealed class ChannelStore(
         }
 
         await db.SaveChangesAsync(ct);
+        if (transaction is not null)
+        {
+            await transaction.CommitAsync(ct);
+            StampLibraryEntries(stampKeptChannel!);
+        }
+
         _snapshot = Array.AsReadOnly(list.ToArray());
+    }
+
+    private void StampLibraryEntries(string channel)
+    {
+        foreach (RecordingSummary summary in library.All)
+        {
+            if (!summary.IsKept &&
+                string.Equals(summary.Channel, channel, StringComparison.OrdinalIgnoreCase))
+            {
+                library.Upsert(summary with { IsKept = true });
+            }
+        }
     }
 
     private static HashSet<(string Login, string? UserId)> SubscriptionKeys(

@@ -299,7 +299,7 @@ public sealed class LibraryView : ILibraryView
         IRetention retention,
         ChannelStore channels)
     {
-        bool keptByChannel = channels.IsKept(summary.Channel);
+        (bool isKept, bool keptByChannel) = channels.KeptState(summary);
         bool hasActiveJob = summary.IsRecording &&
             status.TryGetValue(summary.Channel, out DvrSnapshot? snapshot) &&
             snapshot.ActiveJob is { } job &&
@@ -332,7 +332,7 @@ public sealed class LibraryView : ILibraryView
             retention.ExpiryOf(summary),
             // Kept by its own flag or by its channel (ADR-0018); the view says which only so the
             // Keep control can explain why it is disabled.
-            summary.IsKept || keptByChannel,
+            isKept,
             keptByChannel);
     }
 

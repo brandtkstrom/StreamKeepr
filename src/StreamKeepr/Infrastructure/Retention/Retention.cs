@@ -90,13 +90,10 @@ internal sealed class RetentionStore(
         Days is { } days ? TimeSpan.FromDays(days) : null;
 
     public DateTimeOffset? ExpiryOf(RecordingSummary session) =>
-        ExpiryOf(session, PeriodFor(session), IsKept(session));
+        ExpiryOf(session, PeriodFor(session), channels.IsKept(session));
 
     public bool IsExpired(RecordingSummary session) =>
-        IsExpiredAt(session, PeriodFor(session), IsKept(session), clock.GetUtcNow());
-
-    // A session is kept by its own flag or by its channel (ADR-0018).
-    private bool IsKept(RecordingSummary session) => session.IsKept || channels.IsKept(session.Channel);
+        IsExpiredAt(session, PeriodFor(session), channels.IsKept(session), clock.GetUtcNow());
 
     public int CountExpiredIfUnkept(string channel)
     {
@@ -114,7 +111,7 @@ internal sealed class RetentionStore(
 
         TimeSpan period = TimeSpan.FromDays(value);
         DateTimeOffset now = clock.GetUtcNow();
-        return library.All.Count(session => IsExpiredAt(session, period, IsKept(session), now));
+        return library.All.Count(session => IsExpiredAt(session, period, channels.IsKept(session), now));
     }
 
     /// <summary>Reads the stored period, first writing it from configuration if there is none.</summary>

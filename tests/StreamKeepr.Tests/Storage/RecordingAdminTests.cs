@@ -342,6 +342,30 @@ public sealed class RecordingAdminTests
     }
 
     [Fact]
+    public async Task Authorized_TryDelete_rejects_anonymous_returns_false_when_held_and_deletes_when_free()
+    {
+        using var context = new SessionStoreTestContext();
+        IRecordingAdmin admin = CreateAdmin(
+            context, out _, out _, out ExportLeaseRegistry leases);
+        await SeedCompleteAsync(context);
+
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() =>
+            admin.TryDeleteAsync(context.Session.Id, Anonymous, Ct));
+        Assert.NotNull(context.Library.Find(context.Session.Id));
+
+        using (leases.Acquire(context.Session.Id))
+        {
+            Assert.False(await admin.TryDeleteAsync(context.Session.Id, Admin, Ct));
+            Assert.NotNull(context.Library.Find(context.Session.Id));
+            Assert.True(Directory.Exists(context.Directory));
+        }
+
+        Assert.True(await admin.TryDeleteAsync(context.Session.Id, Admin, Ct));
+        Assert.Null(context.Library.Find(context.Session.Id));
+        Assert.False(Directory.Exists(context.Directory));
+    }
+
+    [Fact]
     public async Task Delete_reports_an_unknown_recording()
     {
         using var context = new SessionStoreTestContext();

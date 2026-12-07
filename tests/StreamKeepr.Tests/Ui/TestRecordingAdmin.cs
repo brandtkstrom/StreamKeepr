@@ -24,7 +24,16 @@ internal sealed class TestRecordingAdmin : IRecordingAdmin
     /// <summary>When set, DeleteAsync throws it instead of succeeding.</summary>
     public Func<string, Exception?> Failure { get; set; } = _ => null;
 
+    /// <summary>When set, TryDeleteAsync returns false when true for a recording id.</summary>
+    public Func<string, bool> Held { get; set; } = _ => false;
+
     public async Task DeleteAsync(string recordingId, ClaimsPrincipal user, CancellationToken ct)
+    {
+        if (!await TryDeleteAsync(recordingId, user, ct))
+            throw new InvalidOperationException("That recording is being deleted or exported.");
+    }
+
+    public async Task<bool> TryDeleteAsync(string recordingId, ClaimsPrincipal user, CancellationToken ct)
     {
         Deletes.Add((recordingId, user));
         if (Gate is not null)
@@ -32,5 +41,7 @@ internal sealed class TestRecordingAdmin : IRecordingAdmin
 
         if (Failure(recordingId) is { } failure)
             throw failure;
+
+        return !Held(recordingId);
     }
 }
