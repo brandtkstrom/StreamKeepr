@@ -25,7 +25,7 @@
                         data-chapter-key="@ChapterKey(index, chapter)"
                         @onclick="() => SeekToChapterAsync(chapter)">
                     <span class="sk-visually-hidden">Seek to </span>
-                    <span class="time">@Format.Timecode(chapter.StartSeconds)</span>
+                    <span class="time" data-chapter-time>@Format.Timecode(chapter.StartSeconds)</span>
                     <MudBlazor.MudText Typo="MudBlazor.Typo.subtitle2" HtmlTag="span" Class="title">@chapter.Title</MudBlazor.MudText>
                     @if (!string.IsNullOrWhiteSpace(chapter.Game))
                     {
@@ -39,7 +39,7 @@
                 @if (_renaming == customId)
                 {
                     <form class="sk-chapter-rename" data-chapter-rename @onsubmit="() => SaveRenameAsync(customId)">
-                        <span class="time">@Format.Timecode(chapter.StartSeconds)</span>
+                        <span class="time" data-chapter-time>@Format.Timecode(chapter.StartSeconds)</span>
                         <input type="text"
                                class="sk-chapter-input"
                                aria-label="Chapter title"
@@ -76,7 +76,7 @@
                             data-chapter-key="@ChapterKey(index, chapter)"
                             @onclick="() => SeekToChapterAsync(chapter)">
                         <span class="sk-visually-hidden">Seek to </span>
-                        <span class="time">@Format.Timecode(chapter.StartSeconds)</span>
+                        <span class="time" data-chapter-time>@Format.Timecode(chapter.StartSeconds)</span>
                         <MudBlazor.MudText Typo="MudBlazor.Typo.subtitle2" HtmlTag="span" Class="title">@chapter.Title</MudBlazor.MudText>
                         <span class="custom-label" data-chapter-custom-label>Custom</span>
                     </button>

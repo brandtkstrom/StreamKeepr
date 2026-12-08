@@ -2,6 +2,7 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using Microsoft.Playwright;
 using static StreamKeepr.E2E.LibraryJourneyTests;
+using static StreamKeepr.E2E.PlayerHooks;
 
 namespace StreamKeepr.E2E;
 
@@ -1039,12 +1040,6 @@ public sealed class PlayerJourneyTests(MockAppFixture app)
             "e => getComputedStyle(e).transitionDuration"));
     }
 
-    private static Task<bool> Video(IPage page, string expression) =>
-        page.Locator("[data-sk='video']").EvaluateAsync<bool>(expression);
-
-    private static Task WaitForPlayingAsync(IPage page) =>
-        page.WaitForFunctionAsync("!document.querySelector('[data-sk=video]').paused");
-
     private static void AssertUrlHasNoAutoplayIntent(IPage page) =>
         Assert.DoesNotContain("autoplay=", page.Url);
 
@@ -1074,11 +1069,6 @@ public sealed class PlayerJourneyTests(MockAppFixture app)
             id,
             new() { Timeout = 10_000 });
     }
-
-    private static Task WaitForTimeAsync(IPage page, double seconds, double tolerance = 0.25) =>
-        page.WaitForFunctionAsync(
-            "([t, tol]) => Math.abs(document.querySelector('[data-sk=video]').currentTime - t) <= tol",
-            new object[] { seconds, tolerance });
 
     /// <summary>The error count the stats row shows; "None" is zero.</summary>
     private static int ErrorRowCount(string text)
