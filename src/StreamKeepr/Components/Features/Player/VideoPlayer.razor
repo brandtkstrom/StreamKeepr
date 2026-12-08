@@ -1,11 +1,13 @@
 @using System.Globalization
 @using StreamKeepr.Ui
+@using StreamKeepr.Infrastructure.Storage
 @implements IAsyncDisposable
 @inject IJSRuntime JS
 @inject UiPreferences Preferences
 @inject PlayerBridge Bridge
 @inject StreamKeepr.Infrastructure.Storage.IProgressStore Progress
 @inject ILogger<VideoPlayer> Logger
+@inject StreamKeepr.Infrastructure.Storage.IRecordingAdmin Admin
 
 @* Rendered once. VideoPlayer.razor.js owns hls.js, every control, and all dynamic player DOM;
    Blazor never re-renders this markup, so it cannot overwrite JS-owned attributes or text.
@@ -57,6 +59,28 @@
             <a class="sk-player-action text" href="/">Back to library</a>
         </div>
     </div>
+
+    @* Add chapter (#462). It lives inside the player so it stays visible in theater and
+       fullscreen. The module opens it at the floored playhead, gives it role=dialog while open
+       (player shortcuts stand down), and saves through AddChapter; a failure keeps it open. *@
+    <form class="sk-player-popover"
+          data-sk="chapter-popover"
+          aria-labelledby="@ChapterPopoverTitleId"
+          novalidate
+          hidden>
+        <p class="hd" id="@ChapterPopoverTitleId">Add chapter at <span class="time" data-sk="chapter-popover-time"></span></p>
+        <input type="text"
+               class="sk-player-popover-input"
+               data-sk="chapter-popover-input"
+               aria-label="Chapter title"
+               autocomplete="off"
+               maxlength="@CustomChapterInput.MaxTitleLength" />
+        <p class="sk-player-popover-error" data-sk="chapter-popover-error" data-failed-message="@ChapterEdits.Failed" role="alert" hidden></p>
+        <div class="actions">
+            <button type="button" class="sk-player-action text" data-sk="chapter-popover-cancel">Cancel</button>
+            <button type="submit" class="sk-player-action filled" data-sk="chapter-popover-save">Save</button>
+        </div>
+    </form>
 
     @* The Statistics overlay (design system: StatsPanel): inside the frame, so it shows in
        theater and fullscreen; above the title strip and controls, below the menus. *@
@@ -132,6 +156,13 @@
                     }
                 </div>
             </div>
+            @* Signed-in admins only: the module shows it from the payload's canAddChapter; mirrors B. *@
+            <button type="button"
+                    class="sk-player-btn"
+                    data-sk="add-chapter"
+                    aria-label="Add chapter"
+                    aria-keyshortcuts="B"
+                    hidden>@IslandIcon.Svg("BookmarkAdd")</button>
             <button type="button"
                     class="sk-player-btn"
                     data-sk="stats"
@@ -163,6 +194,7 @@
     private static readonly double[] Speeds = [0.5, 1, 1.5, 2];
 
     private readonly string SpeedMenuId = $"sk-speed-{Guid.NewGuid():N}";
+    private readonly string ChapterPopoverTitleId = $"sk-chapter-popover-{Guid.NewGuid():N}";
     private ElementReference _root;
     private StatsPanel? _stats;
     private IJSObjectReference? _module;
@@ -172,8 +204,11 @@
     private bool _theater;
     private bool _theaterAvailable = true;
     private bool _disposed;
+    private bool _canAddChapter;
 
     [Parameter, EditorRequired] public RecordingView Recording { get; set; } = null!;
+
+    [CascadingParameter] private Task<AuthenticationState>? AuthenticationState { get; set; }
 
     /// <summary>
     /// The channel's display name for the lock-screen controls; the login when the channel is
@@ -207,10 +242,18 @@
 
     protected override async Task OnParametersSetAsync()
     {
+        bool canAddChapter = await ChapterEdits.CanEditAsync(AuthenticationState);
         if (_module is null || _loaded is null)
         {
+            _canAddChapter = canAddChapter;
             _theaterAvailable = TheaterAvailable;
             return;
+        }
+
+        if (_canAddChapter != canAddChapter)
+        {
+            _canAddChapter = canAddChapter;
+            await InvokeAsync("setCanAddChapter", _root, _canAddChapter);
         }
 
         if (_theaterAvailable != TheaterAvailable)
@@ -311,13 +354,24 @@
         statsOpen = StatsOpen,
         theater = Preferences.Theater,
         theaterAvailable = TheaterAvailable,
+        canAddChapter = _canAddChapter,
         chapters = recording.Chapters.Select(chapter => new
         {
             startSeconds = chapter.StartSeconds,
             title = chapter.Title,
             game = chapter.Game,
+            custom = chapter.CustomId is not null,
         }).ToArray(),
     };
+
+    /// <summary>
+    /// Saves the player popover's chapter (#462). Null on success, else the inline error the
+    /// popover shows. The new chapter reaches the player through the library's change
+    /// notification, as an update payload, so playback never reloads.
+    /// </summary>
+    [JSInvokable]
+    public Task<string?> AddChapter(string recordingId, double positionSec, string title) =>
+        ChapterEdits.AddAsync(Admin, AuthenticationState, recordingId, positionSec, title, Logger);
 
     /// <summary>Persists a stats toggle made from the player-owned stats button.</summary>
     [JSInvokable]

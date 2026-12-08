@@ -11,6 +11,8 @@ const LETTERS = {
   f: "fullscreen",
   t: "theater",
   i: "stats",
+  // The player ignores it unless a signed-in admin may add chapters (#462).
+  b: "add-chapter",
 };
 
 function overlayOpen(doc, target) {

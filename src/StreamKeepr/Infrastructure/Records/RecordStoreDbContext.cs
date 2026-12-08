@@ -32,6 +32,8 @@ public sealed class RecordStoreDbContext(DbContextOptions<RecordStoreDbContext> 
 
     public DbSet<AdBreakRow> AdBreaks => Set<AdBreakRow>();
 
+    public DbSet<CustomChapterRow> CustomChapters => Set<CustomChapterRow>();
+
     public DbSet<ResumePositionRow> ResumePositions => Set<ResumePositionRow>();
 
     public DbSet<AdminTokenRow> AdminTokens => Set<AdminTokenRow>();
@@ -143,6 +145,17 @@ public sealed class RecordStoreDbContext(DbContextOptions<RecordStoreDbContext> 
                 .HasForeignKey(row => row.SessionId)
                 .OnDelete(DeleteBehavior.Cascade);
             adBreak.HasIndex(row => new { row.SessionId, row.Part, row.DetectedAt });
+        });
+
+        modelBuilder.Entity<CustomChapterRow>(chapter =>
+        {
+            chapter.ToTable("CustomChapters");
+            chapter.HasKey(row => row.Id);
+            chapter.Property(row => row.Title).HasMaxLength(Storage.CustomChapterInput.MaxTitleLength);
+            chapter.HasOne<SessionRow>().WithMany()
+                .HasForeignKey(row => row.SessionId)
+                .OnDelete(DeleteBehavior.Cascade);
+            chapter.HasIndex(row => new { row.SessionId, row.StartSeconds });
         });
 
         modelBuilder.Entity<ResumePositionRow>(position =>

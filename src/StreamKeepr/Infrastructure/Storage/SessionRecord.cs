@@ -14,6 +14,7 @@ public enum SessionStatus
 /// <c>SessionMetadataChanges</c> in time order. <see cref="Metadata"/> starts with the title at
 /// stream start; later entries are title/game changes. The final aggregates are null while the
 /// session records: live counts and duration are derived from its part playlists instead.
+/// <see cref="CustomChapters"/> are an admin's chapters, independent of the Kept flag.
 /// </summary>
 public sealed record SessionRecord(
     string Id,
@@ -29,4 +30,8 @@ public sealed record SessionRecord(
     int? SegmentCount = null,
     bool HasThumbnail = false,
     bool HasChatSession = false,
-    bool IsKept = false);
+    bool IsKept = false)
+{
+    /// <summary>The session's <c>CustomChapters</c> rows, in no particular order.</summary>
+    public ImmutableList<CustomChapter> CustomChapters { get; init; } = [];
+}

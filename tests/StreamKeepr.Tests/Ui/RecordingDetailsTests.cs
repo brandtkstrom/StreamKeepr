@@ -416,13 +416,13 @@ public sealed class RecordingDetailsTests
         context.Render<RecordingDetails>(parameters =>
             parameters.Add(component => component.Recording, recording));
 
-    private static IRenderedComponent<ChapterList> RenderChapters(BunitContext context, RecordingView recording) =>
+    internal static IRenderedComponent<ChapterList> RenderChapters(BunitContext context, RecordingView recording) =>
         context.Render<ChapterList>(parameters => parameters.Add(component => component.Recording, recording));
 
-    private static IRenderedComponent<ChaptersPanel> RenderPanel(BunitContext context, RecordingView recording) =>
+    internal static IRenderedComponent<ChaptersPanel> RenderPanel(BunitContext context, RecordingView recording) =>
         context.Render<ChaptersPanel>(parameters => parameters.Add(component => component.Recording, recording));
 
-    private static BunitContext CreateContext(
+    internal static BunitContext CreateContext(
         out BunitJSModuleInterop module,
         string? timeZoneId = null,
         string? detailsCookie = null,
@@ -458,7 +458,7 @@ public sealed class RecordingDetailsTests
         return context;
     }
 
-    private static RecordingView Recording(
+    internal static RecordingView Recording(
         RecordingState state = RecordingState.Saved,
         long? sizeBytes = 10_522_669_875,
         string? category = "Food",

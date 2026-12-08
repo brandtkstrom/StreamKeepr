@@ -19,7 +19,13 @@ public enum SessionStatus { Recording, Complete }
 
 public sealed record MetadataChange(DateTimeOffset At, string Title, string Game);
 
-public sealed record Chapter(double StartSeconds, string Title, string Game);
+public sealed record Chapter(double StartSeconds, string Title, string Game)
+{
+    public long? CustomId { get; init; }   // null for an automatic chapter
+    public bool IsCustom => CustomId is not null;
+}
+
+public sealed record CustomChapter(long Id, int StartSeconds, string Title, DateTimeOffset CreatedAt);
 
 public sealed record SessionRecord(
     string Id,
@@ -54,7 +60,7 @@ Always:
 
 - `Title` and `Game`: latest `Metadata` entry.
 - `HasThumbnail`: the record's flag.
-- `Chapters`: metadata changes after the first, positioned against the live stitch (Recording) or the session index (Complete). A Complete session without title changes reads no file.
+- `Chapters`: the automatic chapters (metadata changes after the first, positioned against the live stitch (Recording) or the session index (Complete)) merged with the record's custom chapters (§7.5) by `ChapterTimeline.Merge`. A Complete session without title changes reads no file.
 - `HasChat`: `HasChatSession`, true when the session has a `ChatSessions` row. A legacy `chat/` sidecar is never read.
 - `IsRecording`: `Status == Recording`.
 
@@ -238,6 +244,12 @@ The supervisor maps `Unfinished` to `Idle.Resume` and `Finished` to `Idle.Finish
 - **Ad break:** its offset in the part is `DetectedAt` minus the part's first PDT, minus the announced seconds of earlier breaks in that part, clamped to the part's duration; `MediaAt` is the part's media start plus that offset, `Seconds` the announced length, and the piece is split there so the wall clock after it moves on by the announced length. A break whose part has no PDT or no media is dropped.
 - A stretch before the first piece or after the last is not a media gap; clients see it as uncovered wall time.
 - While Recording, the last part is still growing and an open reconnect has no next part, so no gap is reported for it until the next part starts.
+
+### 7.5 Custom chapters (#461)
+
+- Custom chapters are rows in the record store's `CustomChapters` table (ADR-0014): id, session id, whole-second `StartSeconds`, `Title` (1–120 characters, trimmed), `CreatedAt` (UTC). Rows cascade when the session record is deleted (manual delete or retention) and never touch the Kept flag. `SessionRecord.CustomChapters` carries them.
+- `AddCustomChapterAsync`, `RenameCustomChapterAsync`, and `DeleteCustomChapterAsync` work on open and complete sessions under the session lock, then re-summarize the session and upsert the library entry, so open views get the new chapter list through `ILibraryView.Changed` without reloading playback. Rename and delete address a row by id within the session; an id from another session, or an automatic chapter, throws `KeyNotFoundException`.
+- `ChapterTimeline.Merge` orders all chapters by whole-second position (`0:00` allowed). Within one second automatic chapters come first in their own order, then custom chapters by `CreatedAt` (id breaks ties). A custom chapter has an empty `Game` and a `CustomId`.
 
 ## 8. Recording library
 

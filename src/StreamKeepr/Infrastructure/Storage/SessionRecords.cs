@@ -24,11 +24,14 @@ internal sealed class SessionRecords(IDbContextFactory<RecordStoreDbContext> con
             .Where(change => change.SessionId == sessionId)
             .ToListAsync(ct);
         bool hasChat = await db.ChatSessions.AnyAsync(chat => chat.SessionId == sessionId, ct);
-        return ToRecord(row, metadata, hasChat);
+        List<CustomChapterRow> chapters = await db.CustomChapters.AsNoTracking()
+            .Where(chapter => chapter.SessionId == sessionId)
+            .ToListAsync(ct);
+        return ToRecord(row, metadata, hasChat, chapters);
     }
 
     /// <summary>
-    /// Every session, in no particular order. Three queries regardless of the count. A row
+    /// Every session, in no particular order. Four queries regardless of the count. A row
     /// without metadata cannot be projected; it is logged and left out, never deleted.
     /// </summary>
     public async Task<IReadOnlyList<SessionRecord>> AllAsync(CancellationToken ct)
@@ -42,6 +45,9 @@ internal sealed class SessionRecords(IDbContextFactory<RecordStoreDbContext> con
                 .Select(chat => chat.SessionId)
                 .ToListAsync(ct))
             .ToHashSet(StringComparer.Ordinal);
+        ILookup<string, CustomChapterRow> chapters =
+            (await db.CustomChapters.AsNoTracking().ToListAsync(ct))
+            .ToLookup(chapter => chapter.SessionId, StringComparer.Ordinal);
 
         var records = new List<SessionRecord>(rows.Count);
         foreach (SessionRow row in rows)
@@ -52,7 +58,7 @@ internal sealed class SessionRecords(IDbContextFactory<RecordStoreDbContext> con
                 continue;
             }
 
-            records.Add(ToRecord(row, metadata[row.Id], withChat.Contains(row.Id)));
+            records.Add(ToRecord(row, metadata[row.Id], withChat.Contains(row.Id), chapters[row.Id]));
         }
 
         return records;
@@ -146,6 +152,47 @@ internal sealed class SessionRecords(IDbContextFactory<RecordStoreDbContext> con
         EnsureUpdated(updated, sessionId);
     }
 
+    /// <summary>
+    /// Inserts a custom chapter. A session without a record fails its foreign key, so a chapter
+    /// never outlives or precedes its session.
+    /// </summary>
+    public async Task<CustomChapter> AddCustomChapterAsync(
+        string sessionId, int startSeconds, string title, DateTimeOffset createdAt, CancellationToken ct)
+    {
+        await using RecordStoreDbContext db = await contexts.CreateDbContextAsync(ct);
+        var row = new CustomChapterRow
+        {
+            SessionId = sessionId,
+            StartSeconds = startSeconds,
+            Title = title,
+            CreatedAt = createdAt,
+        };
+        db.CustomChapters.Add(row);
+        await db.SaveChangesAsync(ct);
+        return ToCustomChapter(row);
+    }
+
+    /// <summary>Renames one of the session's custom chapters; false when it has no such chapter.</summary>
+    public async Task<bool> RenameCustomChapterAsync(
+        string sessionId, long chapterId, string title, CancellationToken ct)
+    {
+        await using RecordStoreDbContext db = await contexts.CreateDbContextAsync(ct);
+        int updated = await db.CustomChapters
+            .Where(chapter => chapter.SessionId == sessionId && chapter.Id == chapterId)
+            .ExecuteUpdateAsync(set => set.SetProperty(chapter => chapter.Title, title), ct);
+        return updated > 0;
+    }
+
+    /// <summary>Deletes one of the session's custom chapters; false when it has no such chapter.</summary>
+    public async Task<bool> DeleteCustomChapterAsync(string sessionId, long chapterId, CancellationToken ct)
+    {
+        await using RecordStoreDbContext db = await contexts.CreateDbContextAsync(ct);
+        int deleted = await db.CustomChapters
+            .Where(chapter => chapter.SessionId == sessionId && chapter.Id == chapterId)
+            .ExecuteDeleteAsync(ct);
+        return deleted > 0;
+    }
+
     /// <summary>Deletes the session row; its metadata and other dependent rows cascade.</summary>
     public async Task DeleteAsync(string sessionId, CancellationToken ct)
     {
@@ -170,8 +217,14 @@ internal sealed class SessionRecords(IDbContextFactory<RecordStoreDbContext> con
         Game = change.Game,
     };
 
+    private static CustomChapter ToCustomChapter(CustomChapterRow row) =>
+        new(row.Id, row.StartSeconds, row.Title, row.CreatedAt);
+
     private static SessionRecord ToRecord(
-        SessionRow row, IEnumerable<SessionMetadataChangeRow> metadata, bool hasChat)
+        SessionRow row,
+        IEnumerable<SessionMetadataChangeRow> metadata,
+        bool hasChat,
+        IEnumerable<CustomChapterRow> chapters)
     {
         // Insertion order breaks ties between changes observed at the same instant.
         ImmutableList<MetadataChange> history = metadata
@@ -196,6 +249,9 @@ internal sealed class SessionRecords(IDbContextFactory<RecordStoreDbContext> con
             row.SegmentCount,
             row.HasThumbnail,
             hasChat,
-            row.IsKept);
+            row.IsKept)
+        {
+            CustomChapters = chapters.Select(ToCustomChapter).ToImmutableList(),
+        };
     }
 }

@@ -542,6 +542,17 @@ mark.sk-mark { background: var(--highlight); color: var(--highlight-contrast-tex
 .sk-seek:hover .knob, .sk-seek:focus-visible .knob, .sk-seek.drag .knob { transform: scale(1); }
 .sk-seek .ticks { position: absolute; left: 0; right: 0; top: 8px; height: 12px; pointer-events: none; }
 .sk-seek .tick { position: absolute; top: 0; width: 2px; height: 100%; margin-left: -1px; border-radius: 1px; background: var(--tertiary); }
+.sk-seek .tick.custom { background: var(--player-accent); }
+/* Add chapter (#462): inside the player frame, so theater and fullscreen keep it on screen. */
+.sk-player-popover { position: absolute; z-index: 3; left: 50%; top: 50%; transform: translate(-50%, -50%); display: flex; flex-direction: column; gap: var(--space-2); width: min(22rem, calc(100% - 2 * var(--space-4))); padding: var(--space-4); border-radius: var(--radius-md); background: var(--surface); color: var(--text-primary); box-shadow: 0 8px 24px rgb(0 0 0 / 0.4); cursor: auto; }
+.sk-player-popover[hidden] { display: none; }
+.sk-player-popover .hd { margin: 0; font: var(--text-subtitle2); letter-spacing: var(--text-subtitle2-letter-spacing); }
+.sk-player-popover .hd .time { font: var(--text-timecode); letter-spacing: var(--text-timecode-letter-spacing); font-variant-numeric: var(--text-timecode-numeric); }
+.sk-player-popover-input { padding: 6px var(--space-2); border: 1px solid var(--divider); border-radius: var(--radius-sm); background: var(--surface); color: var(--text-primary); font: var(--text-body2); }
+.sk-player-popover-input:focus-visible { outline: 2px solid var(--primary); outline-offset: -1px; }
+.sk-player-popover-input[aria-invalid="true"] { border-color: var(--error); }
+.sk-player-popover-error { margin: 0; color: var(--error); font: var(--text-caption); letter-spacing: var(--text-caption-letter-spacing); }
+.sk-player-popover .actions { display: flex; justify-content: flex-end; gap: var(--space-2); }
 .sk-seek .edge { position: absolute; top: 3px; width: 4px; height: 22px; margin-left: -2px; border-radius: var(--radius-full); background: var(--rec); }
 .sk-seek .hover-time {
   position: absolute; bottom: 30px; transform: translateX(-50%); display: flex; flex-direction: column;
@@ -1516,6 +1527,21 @@ mark.sk-mark { background: var(--highlight); color: var(--highlight-contrast-tex
 .sk-chapter .time { flex: none; color: var(--tertiary); font: var(--text-timecode); letter-spacing: var(--text-timecode-letter-spacing); font-variant-numeric: var(--text-timecode-numeric); }
 .sk-chapter .title { flex: 1; min-width: 0; }
 .sk-chapter .game { color: var(--text-secondary); }
+/* Custom chapters (#463): a primary offset and a quiet Custom label. Their rename and delete
+   controls sit beside the seek button in the row, never inside it. */
+.sk-chapter-row { display: flex; flex-wrap: wrap; align-items: center; gap: 0 var(--space-1); }
+.sk-chapter-row > .sk-chapter { flex: 1; width: auto; min-width: 0; }
+.sk-chapter.custom .time { color: var(--primary); }
+.sk-chapter.custom:hover .time { color: var(--text-primary); }
+.sk-chapter .custom-label { flex: none; padding: 0 6px; border: 1px solid var(--divider); border-radius: var(--radius-sm); color: var(--text-secondary); font: var(--text-caption); letter-spacing: var(--text-caption-letter-spacing); }
+.sk-chapter-actions, .sk-chapter-confirm { display: inline-flex; flex: none; align-items: center; gap: 2px; }
+.sk-chapter-confirm .sk-field-error, .sk-chapter-rename .sk-field-error { flex-basis: 100%; }
+.sk-chapter-confirm { flex-wrap: wrap; justify-content: flex-end; }
+.sk-chapter-rename { display: flex; flex: 1; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-3); padding: 2px var(--space-2); }
+.sk-chapter-rename .time { flex: none; color: var(--primary); font: var(--text-timecode); letter-spacing: var(--text-timecode-letter-spacing); font-variant-numeric: var(--text-timecode-numeric); }
+.sk-chapter-input { flex: 1; min-width: 8rem; padding: 4px var(--space-2); border: 1px solid var(--divider); border-radius: var(--radius-sm); background: var(--surface); color: var(--text-primary); font: var(--text-body2); }
+.sk-chapter-input:focus-visible { outline: 2px solid var(--primary); outline-offset: -1px; }
+.sk-chapter-input[aria-invalid="true"] { border-color: var(--error); }
 
 /* ---------- app shell (MudLayout; design system: AppShell, PhoneLayout) ---------- */
 .sk-shell { height: 100vh; height: 100dvh; overflow: hidden; background: var(--background); }

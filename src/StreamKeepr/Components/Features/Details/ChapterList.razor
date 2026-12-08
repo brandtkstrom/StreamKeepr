@@ -1,36 +1,145 @@
 @using System.Globalization
 @using StreamKeepr.Infrastructure.Storage
 @inject PlayerBridge Bridge
+@inject IRecordingAdmin Admin
+@inject ILogger<ChapterList> Logger
 
 @* The recording's chapters, one button per chapter (design system: Chapters). Clicking one
    seeks the player and leaves focus on the button; it never autoplays. ChaptersPanel holds it
-   Md and up, and the phone's Chapters tab below Md. Renders nothing without chapters. *@
+   Md and up, and the phone's Chapters tab below Md. Renders nothing without chapters.
+   Custom chapters (#463) carry an accent offset and a Custom label; signed in, their rows also
+   rename and delete inline. Those controls sit beside the seek button, never inside it, so they
+   cannot seek. Automatic chapters stay read-only. *@
 @if (Visible(Recording) is { Count: > 0 } chapters)
 {
     <div class="sk-chapters" role="group" aria-label="Chapters" data-chapter-list>
         @for (int index = 0; index < chapters.Count; index++)
         {
             Chapter chapter = chapters[index];
-            <button type="button"
-                    class="sk-chapter"
-                    @key="ChapterKey(index, chapter)"
-                    data-chapter="@ChapterOffset(chapter)"
-                    data-chapter-key="@ChapterKey(index, chapter)"
-                    @onclick="() => SeekToChapterAsync(chapter)">
-                <span class="sk-visually-hidden">Seek to </span>
-                <span class="time">@Format.Timecode(chapter.StartSeconds)</span>
-                <MudBlazor.MudText Typo="MudBlazor.Typo.subtitle2" HtmlTag="span" Class="title">@chapter.Title</MudBlazor.MudText>
-                @if (!string.IsNullOrWhiteSpace(chapter.Game))
+            if (chapter.CustomId is not { } customId)
+            {
+                <button type="button"
+                        class="sk-chapter"
+                        @key="ChapterKey(index, chapter)"
+                        data-chapter="@ChapterOffset(chapter)"
+                        data-chapter-key="@ChapterKey(index, chapter)"
+                        @onclick="() => SeekToChapterAsync(chapter)">
+                    <span class="sk-visually-hidden">Seek to </span>
+                    <span class="time" data-chapter-time>@Format.Timecode(chapter.StartSeconds)</span>
+                    <MudBlazor.MudText Typo="MudBlazor.Typo.subtitle2" HtmlTag="span" Class="title">@chapter.Title</MudBlazor.MudText>
+                    @if (!string.IsNullOrWhiteSpace(chapter.Game))
+                    {
+                        <MudBlazor.MudText Typo="MudBlazor.Typo.caption" HtmlTag="span" Class="game">@chapter.Game</MudBlazor.MudText>
+                    }
+                </button>
+                continue;
+            }
+
+            <div class="sk-chapter-row" @key="CustomKey(customId)" data-custom-chapter="@customId">
+                @if (_renaming == customId)
                 {
-                    <MudBlazor.MudText Typo="MudBlazor.Typo.caption" HtmlTag="span" Class="game">@chapter.Game</MudBlazor.MudText>
+                    <form class="sk-chapter-rename" data-chapter-rename @onsubmit="() => SaveRenameAsync(customId)">
+                        <span class="time" data-chapter-time>@Format.Timecode(chapter.StartSeconds)</span>
+                        <input type="text"
+                               class="sk-chapter-input"
+                               aria-label="Chapter title"
+                               aria-invalid="@(_error is null ? "false" : "true")"
+                               value="@_draft"
+                               disabled="@_busy"
+                               @ref="_renameInput"
+                               @oninput="e => _draft = e.Value?.ToString() ?? string.Empty"
+                               @onkeydown="OnRenameKeyDown" />
+                        <MudBlazor.MudIconButton Icon="@MudBlazor.Icons.Material.Rounded.Check"
+                                                 ButtonType="MudBlazor.ButtonType.Submit"
+                                                 Size="MudBlazor.Size.Small"
+                                                 Disabled="_busy"
+                                                 aria-label="Save chapter title"
+                                                 data-chapter-rename-save />
+                        <MudBlazor.MudIconButton Icon="@MudBlazor.Icons.Material.Rounded.Close"
+                                                 Size="MudBlazor.Size.Small"
+                                                 Disabled="_busy"
+                                                 OnClick="CancelEdits"
+                                                 aria-label="Cancel rename"
+                                                 data-chapter-rename-cancel />
+                        @if (_error is not null)
+                        {
+                            <p class="sk-field-error" role="alert">@_error</p>
+                        }
+                    </form>
                 }
-            </button>
+                else
+                {
+                    <button type="button"
+                            class="sk-chapter custom"
+                            data-chapter-custom
+                            data-chapter="@ChapterOffset(chapter)"
+                            data-chapter-key="@ChapterKey(index, chapter)"
+                            @onclick="() => SeekToChapterAsync(chapter)">
+                        <span class="sk-visually-hidden">Seek to </span>
+                        <span class="time" data-chapter-time>@Format.Timecode(chapter.StartSeconds)</span>
+                        <MudBlazor.MudText Typo="MudBlazor.Typo.subtitle2" HtmlTag="span" Class="title">@chapter.Title</MudBlazor.MudText>
+                        <span class="custom-label" data-chapter-custom-label>Custom</span>
+                    </button>
+                    @if (_deleting == customId)
+                    {
+                        <div class="sk-chapter-confirm" role="group" aria-label="@($"Delete chapter {chapter.Title}?")" data-chapter-delete-confirm>
+                            <MudBlazor.MudButton Variant="MudBlazor.Variant.Text"
+                                                 Color="MudBlazor.Color.Error"
+                                                 Size="MudBlazor.Size.Small"
+                                                 Disabled="_busy"
+                                                 OnClick="() => DeleteAsync(customId)"
+                                                 data-chapter-delete-confirm-button>Delete</MudBlazor.MudButton>
+                            <MudBlazor.MudButton Variant="MudBlazor.Variant.Text"
+                                                 Size="MudBlazor.Size.Small"
+                                                 Disabled="_busy"
+                                                 OnClick="CancelEdits"
+                                                 data-chapter-delete-cancel>Cancel</MudBlazor.MudButton>
+                            @if (_error is not null)
+                            {
+                                <p class="sk-field-error" role="alert">@_error</p>
+                            }
+                        </div>
+                    }
+                    else
+                    {
+                        <AuthorizeView>
+                            <Authorized>
+                                <span class="sk-chapter-actions">
+                                    <MudBlazor.MudIconButton Icon="@MudBlazor.Icons.Material.Rounded.Edit"
+                                                             Size="MudBlazor.Size.Small"
+                                                             Disabled="_busy"
+                                                             OnClick="() => StartRename(customId, chapter.Title)"
+                                                             aria-label="@($"Rename chapter {chapter.Title}")"
+                                                             data-chapter-edit />
+                                    <MudBlazor.MudIconButton Icon="@MudBlazor.Icons.Material.Rounded.DeleteOutline"
+                                                             Size="MudBlazor.Size.Small"
+                                                             Disabled="_busy"
+                                                             OnClick="() => StartDelete(customId)"
+                                                             aria-label="@($"Delete chapter {chapter.Title}")"
+                                                             data-chapter-delete />
+                                </span>
+                            </Authorized>
+                        </AuthorizeView>
+                    }
+                }
+            </div>
         }
     </div>
 }
 
 @code {
+    // One inline edit at a time: the custom chapter being renamed or confirmed for deletion.
+    private long? _renaming;
+    private long? _deleting;
+    private string _draft = string.Empty;
+    private string? _error;
+    private bool _busy;
+    private bool _focusRename;
+    private ElementReference _renameInput;
+
     [Parameter, EditorRequired] public RecordingView Recording { get; set; } = null!;
+
+    [CascadingParameter] private Task<AuthenticationState>? AuthenticationState { get; set; }
 
     /// <summary>
     /// The chapters that can be shown: a finite, non-negative start inside the recording.
@@ -56,8 +165,98 @@
     public static string CountLabel(RecordingView recording) =>
         CountLabel(Visible(recording).Count);
 
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!_focusRename)
+            return;
+
+        _focusRename = false;
+        await _renameInput.FocusAsync();
+    }
+
     private async Task SeekToChapterAsync(Chapter chapter) =>
         await Bridge.SeekAsync(chapter.StartSeconds);
+
+    // While a save is in flight the open edit must stay put: its result is applied to it.
+    private void StartRename(long customId, string title)
+    {
+        if (_busy)
+            return;
+
+        CloseEdits();
+        _renaming = customId;
+        _draft = title;
+        _focusRename = true;
+    }
+
+    private void StartDelete(long customId)
+    {
+        if (_busy)
+            return;
+
+        CloseEdits();
+        _deleting = customId;
+    }
+
+    private void CloseEdits()
+    {
+        _renaming = null;
+        _deleting = null;
+        _error = null;
+        _draft = string.Empty;
+    }
+
+    private void CancelEdits()
+    {
+        if (!_busy)
+            CloseEdits();
+    }
+
+    private void OnRenameKeyDown(KeyboardEventArgs e)
+    {
+        if (e.Key == "Escape")
+            CancelEdits();
+    }
+
+    private async Task SaveRenameAsync(long customId)
+    {
+        if (_busy)
+            return;
+
+        _busy = true;
+        try
+        {
+            _error = await ChapterEdits.RenameAsync(Admin, AuthenticationState, Recording.Id, customId, _draft, Logger);
+        }
+        finally
+        {
+            _busy = false;
+        }
+
+        if (_error is null)
+            CloseEdits();
+        else
+            _focusRename = true;
+    }
+
+    private async Task DeleteAsync(long customId)
+    {
+        if (_busy)
+            return;
+
+        _busy = true;
+        try
+        {
+            _error = await ChapterEdits.DeleteAsync(Admin, AuthenticationState, Recording.Id, customId, Logger);
+        }
+        finally
+        {
+            _busy = false;
+        }
+
+        if (_error is null)
+            CloseEdits();
+    }
 
     private static string ChapterOffset(Chapter chapter) =>
         chapter.StartSeconds.ToString("0.###", CultureInfo.InvariantCulture);
@@ -66,4 +265,8 @@
     // keeps sibling keys unique while preserving the offset for stable data attributes.
     private static string ChapterKey(int index, Chapter chapter) =>
         $"{ChapterOffset(chapter)}:{index}";
+
+    // A custom chapter keeps its key across re-sorts so an open inline edit stays on its row.
+    private static string CustomKey(long customId) =>
+        string.Create(CultureInfo.InvariantCulture, $"custom:{customId}");
 }

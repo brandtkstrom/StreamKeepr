@@ -32,7 +32,9 @@ const MARKUP = `
       <button role="menuitemradio" data-rate="1.5" aria-checked="false"></button>
       <button role="menuitemradio" data-rate="2" aria-checked="false"></button>
     </div>
+    <button data-sk="add-chapter" aria-label="Add chapter" aria-keyshortcuts="B" hidden></button>
     <button data-sk="stats" aria-label="Statistics" aria-pressed="false"><svg data-icon="QueryStats"></svg></button>
+    <form data-sk="chapter-popover" hidden><p>Add chapter at <span data-sk="chapter-popover-time"></span></p><input type="text" data-sk="chapter-popover-input" maxlength="120"><p data-sk="chapter-popover-error" data-failed-message="Could not save the chapter. Try again." role="alert" hidden></p><button type="button" data-sk="chapter-popover-cancel">Cancel</button><button type="submit" data-sk="chapter-popover-save">Save</button></form>
     <button data-sk="chat" aria-label="Chat" aria-pressed="false" aria-keyshortcuts="C" hidden><svg data-icon="Chat"></svg></button>
     <button data-sk="pip" aria-label="Picture in picture" hidden><svg data-icon="PictureInPictureAlt"></svg></button>
     <button data-sk="theater" aria-label="Theater mode" aria-pressed="false"><svg data-icon="WidthWide"></svg></button>
@@ -850,6 +852,219 @@ describe("VideoPlayer.razor.js", () => {
       media.time(10);
       expect(hook("chapter").hidden).toBe(true);
       expect(hook("chapter-title").textContent).toBe("");
+    });
+
+    it("keeps the server's chapter order within one whole second", async () => {
+      // The server merges by whole second, automatic before custom (#461); a fractional
+      // automatic position must not move it after a custom chapter in the same second.
+      await start(view({
+        chapters: [
+          { startSeconds: 30.7, title: "Automatic", game: "Food" },
+          { startSeconds: 30, title: "Custom", game: "" },
+        ],
+      }));
+      media.metadata(120);
+
+      media.time(31);
+      expect(hook("chapter-title").textContent).toBe("Custom");
+    });
+
+    describe("custom chapters (#462)", () => {
+      const custom = (startSeconds, title) => ({ startSeconds, title, game: "", custom: true });
+      const popover = () => hook("chapter-popover");
+      const input = () => hook("chapter-popover-input");
+      const addCalls = () => dotNet.invokeMethodAsync.mock.calls.filter(([name]) => name === "AddChapter");
+      const submit = () => popover().dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+
+      async function startAdmin(overrides = {}) {
+        await start(view({ canAddChapter: true, ...overrides }));
+        media.metadata(7200);
+      }
+
+      it("draws custom ticks in the accent style and never one at 0:00", async () => {
+        await start(view({
+          chapters: [
+            custom(0, "Cold open"),
+            custom(0.6, "Still 0:00"),
+            { startSeconds: 30, title: "Main", game: "Food" },
+            custom(60, "Boss fight"),
+          ],
+        }));
+        media.metadata(120);
+
+        const ticks = [...hook("ticks").querySelectorAll(".tick")];
+        expect(ticks.map((t) => [t.style.left, t.hasAttribute("data-chapter-custom")]))
+          .toEqual([["25%", false], ["50%", true]]);
+
+        // The title strip and the tooltip show the custom title alone, with no badge.
+        media.time(65);
+        expect(hook("chapter-title").textContent).toBe("Boss fight");
+        pointer(hook("seek"), "pointermove", 60);
+        expect(hook("hover-time").querySelector(".chapter").textContent).toBe("Boss fight");
+      });
+
+      it("hides the button and ignores B unless the payload allows adding", async () => {
+        await start();
+        media.metadata(120);
+
+        expect(hook("add-chapter").hidden).toBe(true);
+        // B is left alone entirely, so the key keeps any default it has.
+        expect(key(document.body, "b").defaultPrevented).toBe(false);
+        expect(popover().hidden).toBe(true);
+
+        player.setCanAddChapter(true);
+        expect(hook("add-chapter").hidden).toBe(false);
+        player.setCanAddChapter(false);
+        expect(hook("add-chapter").hidden).toBe(true);
+      });
+
+      it("B and the button pause, capture the floored second, and prefill a selected title", async () => {
+        await startAdmin();
+        media.time(5025.8);
+        hook("video").play();
+
+        key(document.body, "b");
+
+        expect(hook("video").pause).toHaveBeenCalledOnce();
+        expect(popover().hidden).toBe(false);
+        expect(popover().getAttribute("role")).toBe("dialog");
+        expect(hook("chapter-popover-time").textContent).toBe("1:23:45");
+        expect(input().value).toBe("Chapter at 1:23:45");
+        expect(document.activeElement).toBe(input());
+        expect([input().selectionStart, input().selectionEnd]).toEqual([0, input().value.length]);
+
+        // While it is open the player shortcuts stand down, including B itself.
+        expect(key(input(), "k").defaultPrevented).toBe(false);
+        expect(key(document.body, "b").defaultPrevented).toBe(false);
+
+        hook("chapter-popover-cancel").click();
+        expect(popover().hidden).toBe(true);
+        expect(popover().hasAttribute("role")).toBe(false);
+        hook("add-chapter").click();
+        expect(popover().hidden).toBe(false);
+      });
+
+      it("Esc cancels and resumes playback that was playing", async () => {
+        await startAdmin();
+        media.time(30);
+        hook("video").play();
+        hook("add-chapter").click();
+        hook("video").play.mockClear();
+
+        const escape = key(input(), "Escape");
+
+        expect(escape.defaultPrevented).toBe(true);
+        expect(popover().hidden).toBe(true);
+        expect(hook("video").play).toHaveBeenCalledOnce();
+        expect(addCalls()).toEqual([]);
+      });
+
+      it("signing out closes an open popover without resuming playback", async () => {
+        await startAdmin();
+        media.time(30);
+        hook("video").play();
+        hook("add-chapter").click();
+        hook("video").play.mockClear();
+
+        player.setCanAddChapter(false);
+
+        expect(popover().hidden).toBe(true);
+        expect(hook("video").play).not.toHaveBeenCalled();
+      });
+
+      it("a cancel stays paused when playback was already paused", async () => {
+        await startAdmin();
+        media.time(30);
+        hook("add-chapter").click();
+
+        hook("chapter-popover-cancel").click();
+
+        expect(hook("video").play).not.toHaveBeenCalled();
+        expect(hook("video").pause).not.toHaveBeenCalled();
+      });
+
+      it("Enter saves the trimmed-by-server title at the captured second and resumes", async () => {
+        await startAdmin();
+        media.time(83.9);
+        hook("video").play();
+        hook("add-chapter").click();
+        media.time(90); // the captured second does not follow a later playhead
+        input().value = "Boss fight";
+        hook("video").play.mockClear();
+        dotNet.invokeMethodAsync.mockImplementation(async () => null);
+
+        submit();
+        await vi.waitFor(() => expect(popover().hidden).toBe(true));
+
+        expect(addCalls()).toEqual([["AddChapter", "r1", 83, "Boss fight"]]);
+        expect(hook("video").play).toHaveBeenCalledOnce();
+      });
+
+      it("a failed save stays open with the error and the typed title", async () => {
+        await startAdmin();
+        media.time(10);
+        hook("add-chapter").click();
+        input().value = "   ";
+        dotNet.invokeMethodAsync.mockImplementation(async (name) =>
+          name === "AddChapter" ? "Enter a title of 1 to 120 characters." : undefined);
+
+        submit();
+        await vi.waitFor(() => expect(hook("chapter-popover-error").hidden).toBe(false));
+
+        expect(popover().hidden).toBe(false);
+        expect(hook("chapter-popover-error").textContent).toBe("Enter a title of 1 to 120 characters.");
+        expect(input().getAttribute("aria-invalid")).toBe("true");
+        expect(input().value).toBe("   ");
+        expect(input().disabled).toBe(false);
+      });
+
+      it("an undelivered save shows the generic failure", async () => {
+        await startAdmin();
+        media.time(10);
+        hook("add-chapter").click();
+        dotNet.invokeMethodAsync.mockImplementation(async (name) => {
+          if (name === "AddChapter") throw new Error("circuit down");
+        });
+
+        submit();
+        await vi.waitFor(() => expect(hook("chapter-popover-error").hidden).toBe(false));
+
+        expect(hook("chapter-popover-error").textContent).toBe("Could not save the chapter. Try again.");
+        expect(input().value).toBe("Chapter at 0:10");
+      });
+
+      it("a saved chapter arrives as an update: ticks and title strip change without a reload", async () => {
+        await startAdmin({ chapters: [] });
+        media.time(100);
+        const loads = loadHls.mock.calls.length;
+
+        player.update(view({ canAddChapter: true, chapters: [custom(90, "Boss fight")] }));
+
+        expect([...hook("ticks").querySelectorAll(".tick[data-chapter-custom]")]).toHaveLength(1);
+        expect(hook("chapter-title").textContent).toBe("Boss fight");
+        expect(loadHls.mock.calls.length).toBe(loads);
+      });
+
+      it("renders inside the player root so fullscreen keeps it", async () => {
+        await startAdmin();
+        hook("add-chapter").click();
+
+        expect(document.querySelector("[data-sk-player]").contains(popover())).toBe(true);
+      });
+
+      it("a new recording closes an open popover without resuming", async () => {
+        await startAdmin();
+        media.time(30);
+        hook("video").play();
+        hook("add-chapter").click();
+        hook("video").play.mockClear();
+
+        await player.load(view({ recordingId: "r2", canAddChapter: true }));
+
+        expect(popover().hidden).toBe(true);
+        expect(hook("video").play).not.toHaveBeenCalled();
+        expect(addCalls()).toEqual([]);
+      });
     });
 
     it("shows the buffered range around the playhead", async () => {

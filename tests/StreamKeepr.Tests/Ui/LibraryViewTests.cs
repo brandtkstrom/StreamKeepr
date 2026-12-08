@@ -299,6 +299,33 @@ public sealed class LibraryViewTests
     }
 
     [Fact]
+    public async Task Custom_chapter_changes_reach_the_recording_view()
+    {
+        using Harness harness = await Harness.CreateAsync("alpha");
+        RecordingSummary summary = Summary("one", "alpha", Now.AddHours(-2));
+        harness.Add(summary);
+        harness.Clock.Advance(TimeSpan.FromSeconds(1));
+        int changed = 0;
+        harness.View.Changed += () => changed++;
+
+        Chapter added = new(30, "Boss fight", "") { CustomId = 7 };
+        harness.Library.Upsert(summary with { Chapters = [added] });
+        harness.Clock.Advance(TimeSpan.FromSeconds(1));
+        Assert.Equal([added], harness.View.Find("one")!.Chapters);
+
+        // A rename keeps the position and id; only the title differs.
+        Chapter renamed = added with { Title = "Final boss" };
+        harness.Library.Upsert(summary with { Chapters = [renamed] });
+        harness.Clock.Advance(TimeSpan.FromSeconds(1));
+        Assert.Equal([renamed], harness.View.Find("one")!.Chapters);
+
+        harness.Library.Upsert(summary with { Chapters = [] });
+        harness.Clock.Advance(TimeSpan.FromSeconds(1));
+        Assert.Empty(harness.View.Find("one")!.Chapters);
+        Assert.Equal(3, changed);
+    }
+
+    [Fact]
     public async Task Reuses_view_model_instances_for_equivalent_updates()
     {
         using Harness harness = await Harness.CreateAsync("alpha");
