@@ -18,6 +18,18 @@ internal sealed class TestRecordingAdmin : IRecordingAdmin
         return KeepFailure is { } failure ? Task.FromException(failure) : Task.CompletedTask;
     }
 
+    // No UI calls the chapter operations yet; a test that needs them should record them here.
+    public Task<Chapter> AddChapterAsync(
+        string recordingId, double positionSeconds, string title, ClaimsPrincipal user, CancellationToken ct) =>
+        throw new NotSupportedException();
+
+    public Task RenameChapterAsync(
+        string recordingId, long chapterId, string title, ClaimsPrincipal user, CancellationToken ct) =>
+        throw new NotSupportedException();
+
+    public Task DeleteChapterAsync(string recordingId, long chapterId, ClaimsPrincipal user, CancellationToken ct) =>
+        throw new NotSupportedException();
+
     /// <summary>When set, DeleteAsync waits for it before finishing.</summary>
     public TaskCompletionSource? Gate { get; set; }
 

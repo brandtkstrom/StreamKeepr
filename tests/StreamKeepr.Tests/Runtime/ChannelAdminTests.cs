@@ -338,6 +338,17 @@ public sealed class ChannelAdminTests
         public Task SetKeptAsync(string recordingId, bool kept, ClaimsPrincipal user, CancellationToken ct) =>
             throw new NotSupportedException();
 
+        public Task<Chapter> AddChapterAsync(
+            string recordingId, double positionSeconds, string title, ClaimsPrincipal user, CancellationToken ct) =>
+            throw new NotSupportedException();
+
+        public Task RenameChapterAsync(
+            string recordingId, long chapterId, string title, ClaimsPrincipal user, CancellationToken ct) =>
+            throw new NotSupportedException();
+
+        public Task DeleteChapterAsync(string recordingId, long chapterId, ClaimsPrincipal user, CancellationToken ct) =>
+            throw new NotSupportedException();
+
         public Task<bool> TryDeleteAsync(string recordingId, ClaimsPrincipal user, CancellationToken ct)
         {
             Attempts[recordingId] = Attempts.GetValueOrDefault(recordingId) + 1;

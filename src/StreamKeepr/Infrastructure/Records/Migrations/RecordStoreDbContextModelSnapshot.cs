@@ -14,7 +14,7 @@ partial class RecordStoreDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261205004404_ChatMessageHighlights";
+    public override string LastMigrationId => "20261208040737_CustomChapters";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -297,6 +297,34 @@ partial class RecordStoreDbContextModelSnapshot : ModelSnapshot
                 b.ToTable("ChatSessions");
             });
 
+        modelBuilder.Entity("StreamKeepr.Infrastructure.Records.CustomChapterRow", b =>
+            {
+                b.Property<long>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("INTEGER");
+
+                b.Property<long>("CreatedAt")
+                    .HasColumnType("INTEGER");
+
+                b.Property<string>("SessionId")
+                    .IsRequired()
+                    .HasColumnType("TEXT");
+
+                b.Property<int>("StartSeconds")
+                    .HasColumnType("INTEGER");
+
+                b.Property<string>("Title")
+                    .IsRequired()
+                    .HasMaxLength(120)
+                    .HasColumnType("TEXT");
+
+                b.HasKey("Id");
+
+                b.HasIndex("SessionId", "StartSeconds");
+
+                b.ToTable("CustomChapters");
+            });
+
         modelBuilder.Entity("StreamKeepr.Infrastructure.Records.EmoteProviderSettingRow", b =>
             {
                 b.Property<string>("ProviderId")
@@ -499,6 +527,15 @@ partial class RecordStoreDbContextModelSnapshot : ModelSnapshot
                 b.HasOne("StreamKeepr.Infrastructure.Records.SessionRow", null)
                     .WithOne()
                     .HasForeignKey("StreamKeepr.Infrastructure.Records.ChatSessionRow", "SessionId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+            });
+
+        modelBuilder.Entity("StreamKeepr.Infrastructure.Records.CustomChapterRow", b =>
+            {
+                b.HasOne("StreamKeepr.Infrastructure.Records.SessionRow", null)
+                    .WithMany()
+                    .HasForeignKey("SessionId")
                     .OnDelete(DeleteBehavior.Cascade)
                     .IsRequired();
             });

@@ -852,6 +852,21 @@ describe("VideoPlayer.razor.js", () => {
       expect(hook("chapter-title").textContent).toBe("");
     });
 
+    it("keeps the server's chapter order within one whole second", async () => {
+      // The server merges by whole second, automatic before custom (#461); a fractional
+      // automatic position must not move it after a custom chapter in the same second.
+      await start(view({
+        chapters: [
+          { startSeconds: 30.7, title: "Automatic", game: "Food" },
+          { startSeconds: 30, title: "Custom", game: "" },
+        ],
+      }));
+      media.metadata(120);
+
+      media.time(31);
+      expect(hook("chapter-title").textContent).toBe("Custom");
+    });
+
     it("shows the buffered range around the playhead", async () => {
       await start();
       media.metadata(100);

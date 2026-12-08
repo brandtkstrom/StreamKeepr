@@ -196,6 +196,28 @@ public sealed class VideoPlayerTests
     }
 
     [Fact]
+    public void A_custom_chapter_change_updates_the_player_chapters_without_reloading_playback()
+    {
+        using BunitContext context = CreateContext(out BunitJSModuleInterop module);
+        RecordingView recording = Recording("r1", "First");
+        IRenderedComponent<VideoPlayer> cut = context.Render<VideoPlayer>(p => p.Add(c => c.Recording, recording));
+
+        Chapter custom = new(30, "Boss fight", "") { CustomId = 7 };
+        cut.Render(p => p.Add(c => c.Recording, recording with
+        {
+            Chapters = [custom, .. recording.Chapters],
+        }));
+
+        Assert.DoesNotContain(module.Invocations, call => call.Identifier == "load");
+        JSRuntimeInvocation update = Assert.Single(module.Invocations, call => call.Identifier == "update");
+        JsonElement payload = JsonSerializer.SerializeToElement(
+            update.Arguments[1], new JsonSerializerOptions(JsonSerializerDefaults.Web));
+        Assert.Equal(
+            ["Boss fight", "Main"],
+            payload.GetProperty("chapters").EnumerateArray().Select(chapter => chapter.GetProperty("title").GetString()));
+    }
+
+    [Fact]
     public void Below_md_theater_availability_reaches_the_module_without_a_reload()
     {
         using BunitContext context = CreateContext(out BunitJSModuleInterop module);

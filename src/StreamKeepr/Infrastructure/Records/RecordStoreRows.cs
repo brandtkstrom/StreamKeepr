@@ -249,6 +249,21 @@ public sealed class AdBreakRow
     public int AnnouncedSeconds { get; set; }
 }
 
+/// <summary>An admin's custom chapter on a session's timeline (GLOSSARY: Custom chapter).</summary>
+public sealed class CustomChapterRow
+{
+    public long Id { get; set; }
+
+    public required string SessionId { get; set; }
+
+    /// <summary>Whole seconds from the start of the stitched timeline.</summary>
+    public int StartSeconds { get; set; }
+
+    public required string Title { get; set; }
+
+    public DateTimeOffset CreatedAt { get; set; }
+}
+
 /// <summary>The shared resume position for one session.</summary>
 public sealed class ResumePositionRow
 {

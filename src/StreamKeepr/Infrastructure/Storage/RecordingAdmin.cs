@@ -23,6 +23,30 @@ public interface IRecordingAdmin
     /// kept, open or complete. Keeping never blocks <see cref="DeleteAsync"/>.
     /// </summary>
     Task SetKeptAsync(string recordingId, bool kept, ClaimsPrincipal user, CancellationToken ct);
+
+    /// <summary>
+    /// Adds a custom chapter at <paramref name="positionSeconds"/>, floored to whole seconds, to
+    /// an open or complete session. The title is trimmed and must be 1 to
+    /// <see cref="CustomChapterInput.MaxTitleLength"/> characters. The recording's library entry
+    /// is refreshed, so open views get the chapter without reloading playback. Kept is untouched.
+    /// </summary>
+    /// <returns>The new chapter as it appears in the recording's chapter list.</returns>
+    /// <exception cref="ArgumentOutOfRangeException">The position is negative, not finite, or beyond <see cref="int.MaxValue"/> seconds.</exception>
+    /// <exception cref="ArgumentException">The title is blank or too long.</exception>
+    Task<Chapter> AddChapterAsync(
+        string recordingId, double positionSeconds, string title, ClaimsPrincipal user, CancellationToken ct);
+
+    /// <summary>
+    /// Renames a custom chapter (<see cref="Chapter.CustomId"/>) with the same title rules as
+    /// <see cref="AddChapterAsync"/>. Automatic chapters cannot be renamed.
+    /// </summary>
+    /// <exception cref="KeyNotFoundException">The recording has no custom chapter with that id.</exception>
+    Task RenameChapterAsync(
+        string recordingId, long chapterId, string title, ClaimsPrincipal user, CancellationToken ct);
+
+    /// <summary>Deletes a custom chapter (<see cref="Chapter.CustomId"/>). Automatic chapters cannot be deleted.</summary>
+    /// <exception cref="KeyNotFoundException">The recording has no custom chapter with that id.</exception>
+    Task DeleteChapterAsync(string recordingId, long chapterId, ClaimsPrincipal user, CancellationToken ct);
 }
 
 /// <summary>
@@ -68,9 +92,52 @@ public sealed class RecordingAdmin(
         CancellationToken ct)
     {
         Authorize(recordingId, user, "keep");
-        (_, string directory) = Locate(recordingId, "keep");
+        (_, string directory) = Locate(recordingId, "kept");
 
         await sessions.SetKeptAsync(directory, kept, ct).ConfigureAwait(false);
+    }
+
+    public async Task<Chapter> AddChapterAsync(
+        string recordingId,
+        double positionSeconds,
+        string title,
+        ClaimsPrincipal user,
+        CancellationToken ct)
+    {
+        Authorize(recordingId, user, "add chapters to");
+        int startSeconds = CustomChapterInput.Position(positionSeconds);
+        string trimmed = CustomChapterInput.Title(title);
+        (_, string directory) = Locate(recordingId, "changed");
+
+        CustomChapter added = await sessions
+            .AddCustomChapterAsync(directory, startSeconds, trimmed, ct).ConfigureAwait(false);
+        return Chapter.Custom(added);
+    }
+
+    public async Task RenameChapterAsync(
+        string recordingId,
+        long chapterId,
+        string title,
+        ClaimsPrincipal user,
+        CancellationToken ct)
+    {
+        Authorize(recordingId, user, "rename chapters of");
+        string trimmed = CustomChapterInput.Title(title);
+        (_, string directory) = Locate(recordingId, "changed");
+
+        await sessions.RenameCustomChapterAsync(directory, chapterId, trimmed, ct).ConfigureAwait(false);
+    }
+
+    public async Task DeleteChapterAsync(
+        string recordingId,
+        long chapterId,
+        ClaimsPrincipal user,
+        CancellationToken ct)
+    {
+        Authorize(recordingId, user, "delete chapters of");
+        (_, string directory) = Locate(recordingId, "changed");
+
+        await sessions.DeleteCustomChapterAsync(directory, chapterId, ct).ConfigureAwait(false);
     }
 
     public Task<bool> TryDeleteAsync(
@@ -94,7 +161,7 @@ public sealed class RecordingAdmin(
     public async Task<bool> TryDeleteAsync(
         string recordingId, CancellationToken ct, Func<RecordingSummary, bool>? stillEligible = null)
     {
-        (RecordingSummary summary, string directory) = Locate(recordingId, "delete");
+        (RecordingSummary summary, string directory) = Locate(recordingId, "deleted");
 
         // The guard closes the check-then-delete race with ExportService.Start: once it is
         // held, no new export can acquire the recording until the folder is gone.
@@ -174,7 +241,7 @@ public sealed class RecordingAdmin(
     }
 
     /// <summary>A recording in the library whose folder resolves inside the recordings root.</summary>
-    private (RecordingSummary Summary, string Directory) Locate(string recordingId, string verb)
+    private (RecordingSummary Summary, string Directory) Locate(string recordingId, string participle)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(recordingId);
 
@@ -184,8 +251,7 @@ public sealed class RecordingAdmin(
         if (!RecordingsPath.TryResolveSession(
                 storageOptions.Value.RecordingsRoot, summary.Channel, summary.Id, out string directory))
         {
-            throw new InvalidOperationException(
-                $"That recording cannot be {(verb == "keep" ? "kept" : "deleted")}.");
+            throw new InvalidOperationException($"That recording cannot be {participle}.");
         }
 
         return (summary, directory);

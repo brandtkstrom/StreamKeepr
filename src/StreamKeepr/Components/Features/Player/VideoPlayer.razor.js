@@ -232,13 +232,19 @@ export function createPlayer(
     return list
       .filter((c) => c && Number.isFinite(c.startSeconds) && c.startSeconds >= 0)
       .filter((c) => !Number.isFinite(total) || c.startSeconds < total)
-      .sort((a, b) => a.startSeconds - b.startSeconds);
+      .sort((a, b) => chapterSecond(a) - chapterSecond(b));
+  }
+
+  // The server orders chapters by whole second, automatic before custom within one second
+  // (#461); the stable sort keeps that order, and lookups use the same whole seconds.
+  function chapterSecond(chapter) {
+    return Math.floor(chapter.startSeconds);
   }
 
   function chapterAt(time) {
     let found = null;
     for (const chapter of chapters) {
-      if (chapter.startSeconds <= time) found = chapter;
+      if (chapterSecond(chapter) <= time) found = chapter;
       else break;
     }
     return found;

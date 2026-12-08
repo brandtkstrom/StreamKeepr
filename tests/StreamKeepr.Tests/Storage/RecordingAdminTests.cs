@@ -15,7 +15,7 @@ using StreamKeepr.Ui;
 
 namespace StreamKeepr.Tests.Storage;
 
-public sealed class RecordingAdminTests
+public sealed partial class RecordingAdminTests
 {
     private static readonly CancellationToken Ct = CancellationToken.None;
 
@@ -256,6 +256,13 @@ public sealed class RecordingAdminTests
                 SessionId = summary.Id,
                 PositionSeconds = 12,
                 UpdatedAt = context.Clock.GetUtcNow(),
+            });
+            seeded.CustomChapters.Add(new CustomChapterRow
+            {
+                SessionId = summary.Id,
+                StartSeconds = 3,
+                Title = "Custom",
+                CreatedAt = context.Clock.GetUtcNow(),
             });
             await seeded.SaveChangesAsync(Ct);
         }
@@ -601,6 +608,7 @@ public sealed class RecordingAdminTests
             ["ChatMessages"] = await db.ChatMessages.CountAsync(row => row.SessionId == id, Ct),
             ["ViewerSamples"] = await db.ViewerSamples.CountAsync(row => row.SessionId == id, Ct),
             ["ResumePositions"] = await db.ResumePositions.CountAsync(row => row.SessionId == id, Ct),
+            ["CustomChapters"] = await db.CustomChapters.CountAsync(row => row.SessionId == id, Ct),
         };
     }
 

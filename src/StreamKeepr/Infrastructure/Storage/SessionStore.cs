@@ -492,6 +492,87 @@ public sealed class SessionStore(
         }
     }
 
+    /// <summary>
+    /// Adds a custom chapter to an open or complete session and refreshes its library entry, so
+    /// the recording's live view picks it up. The Kept flag is untouched.
+    /// </summary>
+    /// <param name="startSeconds">A whole-second position (see <see cref="CustomChapterInput"/>).</param>
+    /// <param name="title">A validated, trimmed title (see <see cref="CustomChapterInput"/>).</param>
+    public Task<CustomChapter> AddCustomChapterAsync(
+        string sessionDir, int startSeconds, string title, CancellationToken ct) =>
+        ChangeCustomChaptersAsync(
+            sessionDir,
+            async record =>
+            {
+                CustomChapter added = await _records.AddCustomChapterAsync(
+                    record.Id, startSeconds, title, clock.GetUtcNow(), ct);
+                return (added, record.CustomChapters.Add(added));
+            },
+            ct);
+
+    /// <summary>Renames one of the session's custom chapters and refreshes its library entry.</summary>
+    /// <exception cref="KeyNotFoundException">The session has no custom chapter with that id.</exception>
+    public Task RenameCustomChapterAsync(string sessionDir, long chapterId, string title, CancellationToken ct) =>
+        ChangeCustomChaptersAsync(
+            sessionDir,
+            async record =>
+            {
+                RequireChapter(await _records.RenameCustomChapterAsync(record.Id, chapterId, title, ct));
+                return (true, record.CustomChapters
+                    .Select(chapter => chapter.Id == chapterId ? chapter with { Title = title } : chapter)
+                    .ToImmutableList());
+            },
+            ct);
+
+    /// <summary>Deletes one of the session's custom chapters and refreshes its library entry.</summary>
+    /// <exception cref="KeyNotFoundException">The session has no custom chapter with that id.</exception>
+    public Task DeleteCustomChapterAsync(string sessionDir, long chapterId, CancellationToken ct) =>
+        ChangeCustomChaptersAsync(
+            sessionDir,
+            async record =>
+            {
+                RequireChapter(await _records.DeleteCustomChapterAsync(record.Id, chapterId, ct));
+                return (true, record.CustomChapters.RemoveAll(chapter => chapter.Id == chapterId));
+            },
+            ct);
+
+    /// <summary>
+    /// Under the session lock: reads the record, applies <paramref name="change"/> (which stores
+    /// the change and returns the session's chapters after it), then projects the record with
+    /// those chapters. Nothing is read after the write commits, so a stored change is never
+    /// reported as a failure.
+    /// </summary>
+    /// <exception cref="KeyNotFoundException">The session has no record, e.g. it was just deleted.</exception>
+    private async Task<T> ChangeCustomChaptersAsync<T>(
+        string sessionDir,
+        Func<SessionRecord, Task<(T Result, ImmutableList<CustomChapter> Chapters)>> change,
+        CancellationToken ct)
+    {
+        string directory = Normalize(sessionDir);
+        var gate = LockFor(directory);
+        await gate.WaitAsync(ct);
+        try
+        {
+            string sessionId = SessionIdOf(directory);
+            SessionRecord record = await _records.FindAsync(sessionId, ct)
+                ?? throw new KeyNotFoundException($"Session {sessionId} has no record.");
+            (T result, ImmutableList<CustomChapter> chapters) = await change(record);
+            await UpsertLibraryAsync(directory, record with { CustomChapters = chapters }, ct);
+            return result;
+        }
+        finally
+        {
+            gate.Release();
+        }
+    }
+
+    // Automatic chapters have no id, so they can never match: only custom chapters change.
+    private static void RequireChapter(bool found)
+    {
+        if (!found)
+            throw new KeyNotFoundException("That chapter is not a custom chapter of this recording.");
+    }
+
     private async Task RecordThumbnailAsync(string directory, SessionRecord record, CancellationToken ct)
     {
         await _records.MarkThumbnailAsync(record.Id, ct);
@@ -557,7 +638,7 @@ public sealed class SessionStore(
             partCount,
             segmentCount,
             record.HasThumbnail,
-            chapters,
+            ChapterTimeline.Merge(chapters, record.CustomChapters),
             HasChat: record.HasChatSession,
             IsKept: record.IsKept);
     }
