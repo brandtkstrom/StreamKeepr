@@ -257,6 +257,26 @@ public sealed class HomePlayerTests
     }
 
     [Fact]
+    public async Task Below_md_the_chapters_section_follows_custom_chapters_between_zero_and_one()
+    {
+        await using BunitContext context = CreateContext(out _, out TestLibraryView view);
+        RecordingView recording = VideoPlayerTests.Recording("r1", "First") with { HasChat = true, Chapters = [] };
+        view.FindById["r1"] = recording;
+        IRenderedComponent<Home> home = RenderShell(context, compact: true);
+        Assert.Empty(home.FindAll("[data-chapters-tab]"));
+
+        // Adding the first custom chapter reveals the section; deleting it hides it again.
+        view.FindById["r1"] = recording with { Chapters = [new Chapter(0, "Start", "") { CustomId = 1 }] };
+        view.RaiseChanged();
+        home.WaitForAssertion(() =>
+            Assert.Contains("Start", home.Find("[data-chapters-tab] [data-chapter]").TextContent));
+
+        view.FindById["r1"] = recording;
+        view.RaiseChanged();
+        home.WaitForAssertion(() => Assert.Empty(home.FindAll("[data-chapters-tab]")));
+    }
+
+    [Fact]
     public async Task Below_md_a_recording_without_chat_opens_on_info_with_no_chat_tab_or_control()
     {
         await using BunitContext context = CreateContext(out _, out TestLibraryView view);

@@ -76,6 +76,7 @@ describe("player-keys.js", () => {
     expect(press("f")).toBe("fullscreen");
     expect(press("t")).toBe("theater");
     expect(press("i")).toBe("stats");
+    expect(press("b")).toBe("add-chapter");
     expect(press("x")).toBeNull();
   });
 

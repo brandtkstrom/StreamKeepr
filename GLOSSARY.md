@@ -279,3 +279,15 @@ _Avoid_: Live mode, auto-follow, catching up
 **Resume position**:
 The one saved playback position per recording, shared by every viewer of the app, where playback starts when the recording is opened. It exists only while the viewer is away from the live edge and short of the end: following, reaching the end, or a capture finishing within 30 s of it discards it.
 _Avoid_: Watch progress, bookmark, last position
+
+**Chapter**:
+A named point on a session's media timeline, shown in the chapter list, on the seek bar, and in the player's title strip. Chapters are either automatic chapters or custom chapters, ordered together by position.
+_Avoid_: Marker, bookmark, timestamp, segment
+
+**Automatic chapter**:
+A chapter derived from a Twitch title or game change observed during the broadcast. Automatic chapters are read-only and may carry a game name alongside their title.
+_Avoid_: Metadata chapter, stream chapter, Twitch chapter
+
+**Custom chapter**:
+A chapter created by a signed-in admin at a chosen playback position on an open or complete session. Custom chapters are shared by every viewer, carry a title with no game, and can be renamed or deleted.
+_Avoid_: User chapter, manual chapter, bookmark, pin

@@ -64,6 +64,8 @@ export const HOOKS = [
   "retry", "seek", "buffered", "played", "ticks", "knob", "hover-time", "play", "back",
   "forward", "mute", "volume", "volume-level", "current", "duration", "speed", "speed-menu",
   "stats", "chat", "edge", "live", "waiting", "pip", "theater", "fullscreen",
+  "add-chapter", "chapter-popover", "chapter-popover-time", "chapter-popover-input",
+  "chapter-popover-error", "chapter-popover-cancel", "chapter-popover-save",
 ];
 
 // Re-exported for the player's own callers and tests.
@@ -281,9 +283,12 @@ export function createPlayer(
     el.ticks.replaceChildren();
     if (!Number.isFinite(total)) return;
     for (const chapter of chapters) {
-      if (chapter.startSeconds <= 0) continue;
+      // Whole seconds, like every other chapter lookup: a chapter inside 0:00 gets no tick.
+      if (chapterSecond(chapter) <= 0) continue;
       const tick = doc.createElement("span");
-      tick.className = "tick";
+      // Custom chapters (#462) draw in the accent colour; the title strip and tooltip stay plain.
+      tick.className = chapter.custom === true ? "tick custom" : "tick";
+      if (chapter.custom === true) tick.dataset.chapterCustom = "";
       tick.style.left = percent(chapter.startSeconds / total);
       el.ticks.append(tick);
     }
@@ -427,6 +432,8 @@ export function createPlayer(
     if (view.thumbnailUrl) video.setAttribute("poster", view.thumbnailUrl);
     else video.removeAttribute("poster");
     renderTicks();
+    // A paused playhead gets no timeupdate, so a renamed or new chapter shows here at once.
+    renderChapter();
     syncMediaSession();
   }
 
@@ -764,7 +771,8 @@ export function createPlayer(
     if (!view) return;
     if (event.target instanceof Element && event.target.closest("[data-sk-chat], [data-chat-prefs]")) return;
     const action = playerAction(event, doc);
-    if (!action) return;
+    // B belongs to signed-in admins only; for anyone else it is not a player key at all.
+    if (!action || (action === "add-chapter" && !canAddChapter)) return;
     event.preventDefault();
     runAction(action);
     wake();
@@ -799,8 +807,126 @@ export function createPlayer(
       case "fullscreen": void toggleFullscreen(); break;
       case "theater": toggleTheater(); break;
       case "stats": toggleStats(); break;
+      case "add-chapter": openChapterPopover(); break;
     }
   }
+
+  // ----- add chapter (#462) -----
+  // Signed-in admins open a popover inside the player at the floored playhead. Opening pauses
+  // a playing video; saving or cancelling resumes it. The server answers AddChapter with null
+  // or the inline error, and the saved chapter returns through update() like any library change.
+
+  let canAddChapter = false;
+  let chapterDraft = null; // { recordingId, second, resume, returnFocus } while open
+  let chapterSaving = false;
+
+  function renderAddChapter() {
+    if (el["add-chapter"]) el["add-chapter"].hidden = !canAddChapter;
+    // Losing the right to add (sign-out) is not the viewer cancelling: playback stays paused.
+    if (!canAddChapter) closeChapterPopover({ resume: false });
+  }
+
+  function setCanAddChapter(allowed) {
+    canAddChapter = allowed === true;
+    renderAddChapter();
+  }
+
+  function renderChapterError(message) {
+    const error = el["chapter-popover-error"];
+    const input = el["chapter-popover-input"];
+    if (!error || !input) return;
+    error.textContent = message ?? "";
+    error.hidden = !message;
+    input.setAttribute("aria-invalid", message ? "true" : "false");
+  }
+
+  function setChapterSaving(saving) {
+    chapterSaving = saving;
+    for (const name of ["chapter-popover-input", "chapter-popover-cancel", "chapter-popover-save"])
+      if (el[name]) el[name].disabled = saving;
+  }
+
+  function openChapterPopover() {
+    const popover = el["chapter-popover"];
+    const input = el["chapter-popover-input"];
+    const timeLabel = el["chapter-popover-time"];
+    if (!view || !canAddChapter || chapterDraft || !popover || !input || !timeLabel) return;
+    const time = engine.getState().time;
+    if (!Number.isFinite(time) || time < 0) return;
+
+    const second = Math.floor(time);
+    const resume = !engine.getState().paused;
+    if (resume) engine.pause();
+    chapterDraft = { recordingId: view.recordingId, second, resume, returnFocus: doc.activeElement };
+    const timecode = formatTimecode(second);
+    timeLabel.textContent = timecode;
+    input.value = `Chapter at ${timecode}`;
+    renderChapterError(null);
+    setChapterSaving(false);
+    // role=dialog only while open: player-keys treats any dialog in the page as an open overlay.
+    popover.setAttribute("role", "dialog");
+    popover.hidden = false;
+    input.focus();
+    input.select();
+  }
+
+  /** Closes the popover; a cancel or save resumes playback, a recording change does not. */
+  function closeChapterPopover({ resume = true } = {}) {
+    const draft = chapterDraft;
+    if (!draft) return;
+    chapterDraft = null;
+    setChapterSaving(false);
+    const popover = el["chapter-popover"];
+    const hadFocus = popover.contains(doc.activeElement);
+    popover.hidden = true;
+    popover.removeAttribute("role");
+    renderChapterError(null);
+    if (hadFocus) {
+      const back = draft.returnFocus;
+      const target = back instanceof HTMLElement && back.isConnected && !back.hidden && root.contains(back) ? back : root;
+      target.focus({ preventScroll: true });
+    }
+    if (resume && draft.resume && view) engine.play();
+  }
+
+  async function saveChapter() {
+    const draft = chapterDraft;
+    if (!draft || chapterSaving) return;
+    const failed = el["chapter-popover-error"]?.dataset.failedMessage ?? "";
+    setChapterSaving(true);
+    let error;
+    try {
+      error = dotNet?.invokeMethodAsync
+        ? await callDotNet(dotNet, "AddChapter", draft.recordingId, draft.second, el["chapter-popover-input"].value)
+        : failed;
+    } catch (failure) {
+      console.debug("Stream Keepr: AddChapter was not delivered.", failure);
+      error = failed;
+    }
+    // Closed or replaced while the save was in flight: nothing left to update.
+    if (chapterDraft !== draft) return;
+    setChapterSaving(false);
+    if (error) {
+      renderChapterError(error);
+      el["chapter-popover-input"].focus();
+      return;
+    }
+    closeChapterPopover();
+  }
+
+  on(el["add-chapter"], "click", openChapterPopover);
+  on(el["chapter-popover"], "submit", (event) => {
+    event.preventDefault();
+    void saveChapter();
+  });
+  on(el["chapter-popover-cancel"], "click", () => closeChapterPopover());
+  on(el["chapter-popover"], "keydown", (event) => {
+    if (event.key !== "Escape") return;
+    // Esc belongs to the popover here, not to the page's Esc handling.
+    event.preventDefault();
+    event.stopPropagation();
+    if (!chapterSaving) closeChapterPopover();
+  });
 
   on(el.retry, "click", () => {
     if (!view) return;
@@ -987,6 +1113,8 @@ export function createPlayer(
       });
       stats.setView(next);
       stats.reset();
+      closeChapterPopover({ resume: false });
+      setCanAddChapter(next.canAddChapter);
       setStatsPressed(Boolean(next.statsOpen));
       theater = Boolean(next.theater);
       theaterAvailable = next.theaterAvailable !== false;
@@ -1015,6 +1143,7 @@ export function createPlayer(
       // Same recording: refresh what it shows, never the source or the position.
       view = { ...next, resumeSec: view.resumeSec };
       theaterAvailable = next.theaterAvailable !== false;
+      setCanAddChapter(next.canAddChapter);
       stats.setView(view);
       renderView();
       renderPosition();
@@ -1041,6 +1170,12 @@ export function createPlayer(
     /** Below Breakpoint.Md theater does not exist; the button and T are inert. */
     setTheaterAvailable(available) {
       theaterAvailable = Boolean(available);
+    },
+
+    /** The signed-in state changed: show or hide Add chapter (and B) without a reload. */
+    setCanAddChapter(allowed) {
+      if (disposed) return;
+      setCanAddChapter(allowed);
     },
 
     seek(time) {
@@ -1105,6 +1240,10 @@ export function setTheater(root, open) {
 
 export function setTheaterAvailable(root, available) {
   players.get(root)?.setTheaterAvailable(available);
+}
+
+export function setCanAddChapter(root, allowed) {
+  players.get(root)?.setCanAddChapter(allowed);
 }
 
 export function seek(root, seconds) {

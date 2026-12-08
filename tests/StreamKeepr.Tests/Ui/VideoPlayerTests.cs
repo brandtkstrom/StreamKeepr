@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Bunit;
+using Bunit.TestDoubles;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.JSInterop;
 using StreamKeepr.Components.Features.Player;
@@ -20,6 +21,8 @@ public sealed class VideoPlayerTests
         "retry", "seek", "buffered", "played", "ticks", "knob", "hover-time", "play", "back",
         "forward", "mute", "volume", "volume-level", "current", "duration", "speed", "speed-menu",
         "stats", "chat", "edge", "live", "waiting", "pip", "theater", "fullscreen",
+        "add-chapter", "chapter-popover", "chapter-popover-time", "chapter-popover-input",
+        "chapter-popover-error", "chapter-popover-cancel", "chapter-popover-save",
     ];
 
     [Fact]
@@ -71,6 +74,7 @@ public sealed class VideoPlayerTests
     [InlineData("forward", "Forward10")]
     [InlineData("mute", "VolumeUp")]
     [InlineData("stats", "QueryStats")]
+    [InlineData("add-chapter", "BookmarkAdd")]
     [InlineData("chat", "Chat")]
     [InlineData("pip", "PictureInPictureAlt")]
     [InlineData("theater", "WidthWide")]
@@ -215,6 +219,104 @@ public sealed class VideoPlayerTests
         Assert.Equal(
             ["Boss fight", "Main"],
             payload.GetProperty("chapters").EnumerateArray().Select(chapter => chapter.GetProperty("title").GetString()));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void The_payload_marks_custom_chapters_and_gates_adding_on_sign_in(bool signedIn)
+    {
+        using BunitContext context = CreateContext(out BunitJSModuleInterop module, signedIn);
+        RecordingView recording = Recording("r1", "First") with
+        {
+            Chapters = [new Chapter(60, "Main", "Food"), new Chapter(90, "Boss", "") { CustomId = 3 }],
+        };
+
+        context.Render<VideoPlayer>(p => p.Add(c => c.Recording, recording));
+
+        JSRuntimeInvocation init = Assert.Single(module.Invocations, call => call.Identifier == "init");
+        JsonElement payload = JsonSerializer.SerializeToElement(
+            init.Arguments[2], new JsonSerializerOptions(JsonSerializerDefaults.Web));
+        Assert.Equal(signedIn, payload.GetProperty("canAddChapter").GetBoolean());
+        Assert.Equal(
+            [false, true],
+            payload.GetProperty("chapters").EnumerateArray().Select(chapter => chapter.GetProperty("custom").GetBoolean()));
+    }
+
+    [Fact]
+    public void Signing_in_shows_add_chapter_without_a_reload()
+    {
+        using BunitContext context = CreateContext(out BunitJSModuleInterop module, out BunitAuthorizationContext auth);
+        RecordingView recording = Recording("r1", "First");
+        IRenderedComponent<VideoPlayer> cut = context.Render<VideoPlayer>(p => p.Add(c => c.Recording, recording));
+
+        auth.SetAuthorized("mock_admin");
+
+        cut.WaitForAssertion(() =>
+        {
+            JSRuntimeInvocation call = Assert.Single(
+                module.Invocations, invocation => invocation.Identifier == "setCanAddChapter");
+            Assert.True(Assert.IsType<bool>(call.Arguments[1]));
+        });
+        Assert.DoesNotContain(module.Invocations, invocation => invocation.Identifier is "load" or "update");
+    }
+
+    [Fact]
+    public void The_add_chapter_popover_starts_hidden_inside_the_player_frame()
+    {
+        using BunitContext context = CreateContext(out _, signedIn: true);
+
+        IRenderedComponent<VideoPlayer> cut = context.Render<VideoPlayer>(p => p.Add(c => c.Recording, Recording("r1", "First")));
+
+        // The module reveals the button for admins; it names the B shortcut and sits beside Statistics.
+        var button = cut.Find("[data-sk='add-chapter']");
+        Assert.True(button.HasAttribute("hidden"));
+        Assert.Equal("Add chapter", button.GetAttribute("aria-label"));
+        Assert.Equal("B", button.GetAttribute("aria-keyshortcuts"));
+        Assert.Equal("stats", button.NextElementSibling?.GetAttribute("data-sk"));
+
+        // Inside [data-sk-player], so theater and fullscreen (which show the player) keep it visible.
+        var popover = cut.Find("[data-sk-player] > form[data-sk='chapter-popover']");
+        Assert.True(popover.HasAttribute("hidden"));
+        Assert.False(popover.HasAttribute("role"));
+        var input = cut.Find("[data-sk='chapter-popover-input']");
+        Assert.Equal("Chapter title", input.GetAttribute("aria-label"));
+        Assert.Equal("120", input.GetAttribute("maxlength"));
+        var error = cut.Find("[data-sk='chapter-popover-error']");
+        Assert.Equal("alert", error.GetAttribute("role"));
+        Assert.Equal(ChapterEdits.Failed, error.GetAttribute("data-failed-message"));
+        Assert.Equal("submit", cut.Find("[data-sk='chapter-popover-save']").GetAttribute("type"));
+    }
+
+    [Fact]
+    public async Task AddChapter_saves_through_the_admin_seam_as_the_signed_in_user()
+    {
+        using BunitContext context = CreateContext(out _, signedIn: true);
+        var admin = (TestRecordingAdmin)context.Services.GetRequiredService<IRecordingAdmin>();
+        IRenderedComponent<VideoPlayer> cut = context.Render<VideoPlayer>(p => p.Add(c => c.Recording, Recording("r1", "First")));
+
+        string? error = await cut.InvokeAsync(() => cut.Instance.AddChapter("r1", 83, "Chapter at 1:23"));
+
+        Assert.Null(error);
+        var add = Assert.Single(admin.ChapterAdds);
+        Assert.Equal(("r1", 83d, "Chapter at 1:23"), (add.RecordingId, add.PositionSeconds, add.Title));
+        Assert.True(add.User.Identity?.IsAuthenticated);
+    }
+
+    [Fact]
+    public async Task AddChapter_answers_with_the_inline_error_and_never_stores_a_blank_title()
+    {
+        using BunitContext context = CreateContext(out _, signedIn: true);
+        var admin = (TestRecordingAdmin)context.Services.GetRequiredService<IRecordingAdmin>();
+        IRenderedComponent<VideoPlayer> cut = context.Render<VideoPlayer>(p => p.Add(c => c.Recording, Recording("r1", "First")));
+
+        Assert.Equal(ChapterEdits.TitleRule, await cut.InvokeAsync(() => cut.Instance.AddChapter("r1", 5, "   ")));
+        Assert.Empty(admin.ChapterAdds);
+
+        admin.ChapterFailure = new KeyNotFoundException("gone");
+        Assert.Equal(ChapterEdits.NotFound, await cut.InvokeAsync(() => cut.Instance.AddChapter("r1", 5, "Boss")));
+        admin.ChapterFailure = new InvalidOperationException("store down");
+        Assert.Equal(ChapterEdits.Failed, await cut.InvokeAsync(() => cut.Instance.AddChapter("r1", 5, "Boss")));
     }
 
     [Fact]
@@ -382,7 +484,13 @@ public sealed class VideoPlayerTests
         Assert.Contains(module.Invocations, call => call.Identifier == "dispose");
     }
 
-    private static BunitContext CreateContext(out BunitJSModuleInterop module)
+    private static BunitContext CreateContext(out BunitJSModuleInterop module, bool signedIn = false) =>
+        CreateContext(out module, out _, signedIn);
+
+    private static BunitContext CreateContext(
+        out BunitJSModuleInterop module,
+        out BunitAuthorizationContext auth,
+        bool signedIn = false)
     {
         var context = new BunitContext();
         context.JSInterop.Mode = JSRuntimeMode.Loose;
@@ -397,6 +505,12 @@ public sealed class VideoPlayerTests
         context.Services.AddScoped<ViewerPanelState>();
         context.Services.AddScoped<PlayerBridge>();
         context.Services.AddSingleton<IProgressStore>(new TestProgressStore());
+        context.Services.AddSingleton<IRecordingAdmin>(new TestRecordingAdmin());
+        auth = context.AddAuthorization();
+        if (signedIn)
+            auth.SetAuthorized("mock_admin");
+        else
+            auth.SetNotAuthorized();
         return context;
     }
 
