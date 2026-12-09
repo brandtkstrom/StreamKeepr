@@ -136,6 +136,10 @@ _Avoid_: Pending session, unfinished
 A media-producing part that ran at least `HealthyPartSeconds` and exited on its own.
 _Avoid_: Good part, successful part
 
+**Part health**:
+The verdict on one part's playlist: Healthy, Empty when it holds no complete segment line yet, Malformed when it is readable but not a whole playlist, or Unreadable when its file cannot be read. Every observed part has one, and each reader of the session reacts to the verdict rather than deciding it again.
+_Avoid_: Part status, part state (those are the recorder's Recording, Idle, Paused and CoolingDown)
+
 **Streak**:
 The count of consecutive short or failed parts since the last healthy part. It drives cooldown.
 _Avoid_: Retry count, failure count

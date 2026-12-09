@@ -774,6 +774,37 @@ public sealed class RecoveryServiceTests : IDisposable
         return Session.For(live, channel, _context.Root);
     }
 
+    [Fact]
+    public async Task A_session_with_an_unreadable_part_is_skipped_and_left_intact()
+    {
+        if (OperatingSystem.IsWindows())
+            return;
+
+        Session session = CreateSession("444", SessionStoreTestContext.StartedAt);
+        await WriteRecordingAsync(session, "444");
+        string part = Path.Combine(session.Directory, "p001.m3u8");
+        string media = Path.Combine(session.Directory, "p001_00000.m4s");
+        File.SetUnixFileMode(part, UnixFileMode.None);
+        try
+        {
+            IReadOnlyDictionary<string, RecoveredChannel> recovered =
+                await _recovery.RecoverAsync(Watched, CancellationToken.None);
+
+            RecoveredChannel channel = recovered[Channel];
+            Assert.Null(channel.Unfinished);
+            Assert.Null(channel.Finished);
+            // Recovery deletes unreferenced media only after a successful scan, so a session it
+            // could not read must still hold every file it started with.
+            Assert.True(File.Exists(media));
+            SessionRecord? manifest = await _context.Store.TryLoadAsync(session.Directory, CancellationToken.None);
+            Assert.Equal(SessionStatus.Recording, manifest!.Status);
+        }
+        finally
+        {
+            File.SetUnixFileMode(part, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+        }
+    }
+
     private async Task WriteRecordingAsync(
         Session session, string streamId, bool validPart = true)
     {

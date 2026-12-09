@@ -342,19 +342,29 @@ public sealed class RecoveryService(
     private async Task<List<ScannedPart>?> ScanPartsAsync(
         string directory, CancellationToken ct)
     {
-        var parts = new List<ScannedPart>();
+        SessionPartsRead read = await SessionParts.ReadAsync(
+            directory, FilePartPlaylistSource.Instance, logger, ct).ConfigureAwait(false);
+        var parts = new List<ScannedPart>(read.Parts.Count);
 
-        foreach ((int part, string path, _, _) in PartPlaylistScan.Observe(directory, logger))
+        foreach (PartRead part in read.Parts)
         {
+            if (part.Unreadable)
+            {
+                logger.LogWarning(
+                    part.Failure,
+                    "Skipping session with an unreadable part playlist at {Directory}.",
+                    directory);
+                return null;
+            }
+
             try
             {
-                string content = await PartPlaylistReader.ReadAllTextAsync(path, ct);
                 // The strict timeline parse validates the whole set before anything is
-                // deleted; whether the part has segments uses the one stitcher definition.
-                _ = PlaylistTimeline.Parse(content);
+                // deleted; whether the part has segments comes from the one classification.
+                _ = PlaylistTimeline.Parse(part.Text);
                 parts.Add(new ScannedPart(
-                    new PartPlaylist(part, content),
-                    PlaylistStitcher.ParsePart(part, content).HasSegments));
+                    new PartPlaylist(part.PartNumber, part.Text),
+                    part.Parsed.HasSegments));
             }
             catch (Exception ex) when (IsReadFailure(ex))
             {

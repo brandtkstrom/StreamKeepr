@@ -7,7 +7,17 @@ internal readonly record struct PartFileObservation(
     int PartNumber,
     string Path,
     long Length,
-    long LastWriteTicks);
+    long LastWriteTicks)
+{
+    /// <summary>
+    /// True when <paramref name="other"/> is the same part with the same length and last write, so
+    /// a read of it is still current. The folder is compared once by the caller, not here.
+    /// </summary>
+    public bool Matches(PartFileObservation other) =>
+        PartNumber == other.PartNumber
+        && Length == other.Length
+        && LastWriteTicks == other.LastWriteTicks;
+}
 
 /// <summary>
 /// Lists a session folder's part playlists in one pass. Shared by every reader of part files;

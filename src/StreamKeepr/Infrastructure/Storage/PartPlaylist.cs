@@ -10,10 +10,9 @@ public sealed record PartPlaylist(int PartNumber, string Content);
 /// One parsed part playlist plus the file metadata a live refresh compares before reading the
 /// file again.
 /// </summary>
-internal sealed record PartSnapshot(ParsedPart Parsed, long Length, long LastWriteTicks)
+internal sealed record PartSnapshot(ParsedPart Parsed, PartFileObservation Observation)
 {
     public int PartNumber => Parsed.PartNumber;
 
-    public bool Matches(long length, long lastWriteTicks) =>
-        Length == length && LastWriteTicks == lastWriteTicks;
+    public bool Matches(PartFileObservation observation) => Observation.Matches(observation);
 }

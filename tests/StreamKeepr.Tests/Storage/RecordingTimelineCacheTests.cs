@@ -212,6 +212,31 @@ public sealed class RecordingTimelineCacheTests : IDisposable
     }
 
     [Fact]
+    public async Task A_part_that_is_not_whole_yet_is_retried_rather_than_placed()
+    {
+        WritePart(1, Start, 10);
+        // FFmpeg renames a part into place only when whole, so a missing trailing line feed is a
+        // write in progress: its truncated tail must not reach the timeline.
+        File.WriteAllText(
+            PartPath(2),
+            LivePlaylist(10, "init.mp4", [Segment("seg.m4s", Start.AddSeconds(30).ToString("O"), 10)])[..^1]);
+        using RecordingTimelineCache cache = CreateCache();
+
+        RecordingTimeline first = await GetAsync(cache, DefaultId);
+        _source.Reset();
+        RecordingTimeline second = await GetAsync(cache, DefaultId);
+
+        Assert.Equal(10, first.MediaDuration);
+        Assert.Equal([PartPath(2)], _source.Reads);
+        Assert.Equal(10, second.MediaDuration);
+
+        WritePart(2, Start.AddSeconds(30), 10);
+        RecordingTimeline completed = await GetAsync(cache, DefaultId);
+
+        Assert.Equal(20, completed.MediaDuration);
+    }
+
+    [Fact]
     public async Task Malformed_part_is_left_out_and_not_reread_until_it_changes()
     {
         WritePart(1, Start, 10);

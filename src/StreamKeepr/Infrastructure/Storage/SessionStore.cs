@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Collections.Immutable;
+using System.Runtime.ExceptionServices;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 using StreamKeepr.Configuration;
@@ -713,13 +714,19 @@ public sealed class SessionStore(
 
     private async Task<List<PartPlaylist>> ReadPartsAsync(string directory, CancellationToken ct)
     {
-        var parts = new List<PartPlaylist>();
+        SessionPartsRead read = await SessionParts.ReadAsync(
+            directory, FilePartPlaylistSource.Instance, logger, ct).ConfigureAwait(false);
+        var parts = new List<PartPlaylist>(read.Parts.Count);
 
-        foreach (PartFileObservation file in PartPlaylistScan.Observe(directory, logger))
+        foreach (PartRead part in read.Parts)
         {
-            string content = await PartPlaylistReader.ReadAllTextAsync(file.Path, ct);
-            if (PlaylistStitcher.ParsePart(file.PartNumber, content).HasSegments)
-                parts.Add(new PartPlaylist(file.PartNumber, content));
+            // A part that cannot be read fails the caller: finalizing on a partial read would
+            // publish an index that skips media on disk.
+            if (part.Unreadable)
+                ExceptionDispatchInfo.Capture(part.Failure).Throw();
+
+            if (part.Parsed.HasSegments)
+                parts.Add(new PartPlaylist(part.PartNumber, part.Text));
         }
 
         return parts;
