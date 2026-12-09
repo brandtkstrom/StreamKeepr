@@ -417,7 +417,8 @@ public sealed class SessionStore(
         // Callers hold the session lock, so ElapsedMs times the finalize work, not the wait.
         long startedAt = clock.GetTimestamp();
         SessionRecord record = await RequireRecordAsync(sessionId, ct);
-        var parts = await ReadPartsAsync(directory, ct);
+        SessionPartsRead read = await ReadPartsAsync(directory, ct);
+        List<PartPlaylist> parts = StitchableParts(read, directory, refusePartsThatAreNotWhole: true);
 
         if (parts.Count == 0)
         {
@@ -590,7 +591,8 @@ public sealed class SessionStore(
     {
         if (record.Status == SessionStatus.Recording)
         {
-            var parts = await ReadPartsAsync(directory, ct);
+            SessionPartsRead read = await ReadPartsAsync(directory, ct);
+            var parts = StitchableParts(read, directory, refusePartsThatAreNotWhole: false);
             var live = PlaylistTimeline.Parse(PlaylistStitcher.Stitch(parts, MinTargetDuration, final: false));
             return ToSummary(
                 record, parts.Count, live.SegmentCount, MediaSize(directory),
@@ -712,21 +714,41 @@ public sealed class SessionStore(
         || (exception is IOException io
             && (io.HResult & 0xFFFF) is 32 or 33); // ERROR_SHARING_VIOLATION, ERROR_LOCK_VIOLATION
 
-    private async Task<List<PartPlaylist>> ReadPartsAsync(string directory, CancellationToken ct)
+    private async Task<SessionPartsRead> ReadPartsAsync(string directory, CancellationToken ct) =>
+        await SessionParts.ReadAsync(directory, FilePartPlaylistSource.Instance, logger, ct)
+            .ConfigureAwait(false);
+
+    /// <summary>
+    /// The parts a caller may publish. A part that cannot be read always fails the caller. A part
+    /// that is not whole fails a finalize that has something to publish — an index built over a
+    /// half-written part skips the media its unfinished tail still holds — while a live summary
+    /// tolerates one, because the recorder is still writing it.
+    /// </summary>
+    private static List<PartPlaylist> StitchableParts(
+        SessionPartsRead read, string directory, bool refusePartsThatAreNotWhole)
     {
-        SessionPartsRead read = await SessionParts.ReadAsync(
-            directory, FilePartPlaylistSource.Instance, logger, ct).ConfigureAwait(false);
         var parts = new List<PartPlaylist>(read.Parts.Count);
+        PartRead? notWhole = null;
 
         foreach (PartRead part in read.Parts)
         {
-            // A part that cannot be read fails the caller: finalizing on a partial read would
-            // publish an index that skips media on disk.
             if (part.Unreadable)
                 ExceptionDispatchInfo.Capture(part.Failure).Throw();
 
+            if (refusePartsThatAreNotWhole && part.Health == PartHealth.Malformed)
+                notWhole ??= part;
+
             if (part.Parsed.HasSegments)
                 parts.Add(new PartPlaylist(part.PartNumber, part.Text));
+        }
+
+        // A session with nothing to publish is deleted by the caller. Only a session that does
+        // have media to publish has media to lose.
+        if (notWhole is not null && parts.Count > 0)
+        {
+            throw new InvalidDataException(
+                $"Part playlist {notWhole.Observation.Path} in {directory} is not whole; " +
+                "refusing to publish an index that skips its media.");
         }
 
         return parts;

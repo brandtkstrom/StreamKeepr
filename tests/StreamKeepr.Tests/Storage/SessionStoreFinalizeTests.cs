@@ -250,4 +250,31 @@ public sealed class SessionStoreFinalizeTests
             ["Channel", "Directory", "ElapsedMs", "PartCount", "SessionId", "SizeBytes"],
             summary.Properties.Keys.Order(StringComparer.Ordinal));
     }
+
+    [Fact]
+    public async Task Finalize_refuses_a_part_that_is_not_whole()
+    {
+        using var context = new SessionStoreTestContext();
+        context.WritePart(
+            1,
+            PlaylistTestData.Segment("p001_00001.m4s", "2026-11-10T16:35:00Z", 1.5));
+        context.WriteSegment(1, 1, 10);
+
+        // A part whose last line is unterminated is a write in progress. Finalizing over it would
+        // publish an index that skips whatever the unfinished tail still holds.
+        string writing = PlaylistTestData.LivePlaylist(
+            6,
+            "init_002.mp4",
+            PlaylistTestData.Segment("p002_00001.m4s", "2026-11-10T16:35:03Z", 2.5));
+        await File.WriteAllTextAsync(context.PartPath(2), writing[..^1], CancellationToken.None);
+
+        await context.Store.OpenAsync(context.Session, context.Live, CancellationToken.None);
+
+        await Assert.ThrowsAsync<InvalidDataException>(
+            () => context.Store.FinalizeAsync(context.Session, CancellationToken.None));
+
+        Assert.False(File.Exists(context.IndexPath));
+        var manifest = await context.Store.TryLoadAsync(context.Directory, CancellationToken.None);
+        Assert.Equal(SessionStatus.Recording, manifest!.Status);
+    }
 }

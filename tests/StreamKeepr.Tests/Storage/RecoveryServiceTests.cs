@@ -805,6 +805,30 @@ public sealed class RecoveryServiceTests : IDisposable
         }
     }
 
+    [Fact]
+    public async Task A_session_with_a_part_that_is_not_whole_is_skipped_and_left_intact()
+    {
+        Session session = CreateSession("777", SessionStoreTestContext.StartedAt);
+        await WriteRecordingAsync(session, "777");
+        string part = Path.Combine(session.Directory, "p001.m3u8");
+        string whole = await File.ReadAllTextAsync(part, CancellationToken.None);
+        string media = Path.Combine(session.Directory, "p001_00000.m4s");
+        // Unterminated last line: the recorder is still appending to this part.
+        await File.WriteAllTextAsync(part, whole[..^1], CancellationToken.None);
+
+        IReadOnlyDictionary<string, RecoveredChannel> recovered =
+            await _recovery.RecoverAsync(Watched, CancellationToken.None);
+
+        RecoveredChannel channel = recovered[Channel];
+        Assert.Null(channel.Unfinished);
+        Assert.Null(channel.Finished);
+        // Cleanup deletes media the playlist does not list; a part still being written lists less
+        // than it holds, so the session has to keep every file it started with.
+        Assert.True(File.Exists(media));
+        SessionRecord? manifest = await _context.Store.TryLoadAsync(session.Directory, CancellationToken.None);
+        Assert.Equal(SessionStatus.Recording, manifest!.Status);
+    }
+
     private async Task WriteRecordingAsync(
         Session session, string streamId, bool validPart = true)
     {

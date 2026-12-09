@@ -357,6 +357,17 @@ public sealed class RecoveryService(
                 return null;
             }
 
+            if (part.Health == PartHealth.Malformed)
+            {
+                // Cleanup deletes media the playlist does not list. A part still being written
+                // lists less than it holds, so a session carrying one is left for the next pass.
+                logger.LogWarning(
+                    "Skipping session at {Directory}: part playlist {Path} is not whole yet.",
+                    directory,
+                    part.Observation.Path);
+                return null;
+            }
+
             try
             {
                 // The strict timeline parse validates the whole set before anything is
