@@ -87,15 +87,15 @@ public sealed class RecordingTimelineCache : IDisposable
     {
         ArgumentNullException.ThrowIfNull(summary);
 
-        if (!RecordingsPath.TryResolveSession(
-                _storage.Value.RecordingsRoot, summary.Channel, summary.Id, out string directory))
+        if (!SessionScope.TryCreate(
+                _storage.Value.RecordingsRoot, summary, out SessionScope? scope))
         {
             return new RecordingTimelineResult(
                 RecordingTimeline.Empty(summary.StartedAt, _chatOptions.Value.LeadInSeconds),
                 IsPathValid: false);
         }
 
-        TimelinePart[] parts = await GetPartsAsync(summary.Id, directory, summary.IsRecording, ct)
+        TimelinePart[] parts = await GetPartsAsync(summary.Id, scope.Folder, summary.IsRecording, ct)
             .ConfigureAwait(false);
 
         (int leadIn, IReadOnlyList<AdBreak> adBreaks) = await ReadSessionTimingAsync(

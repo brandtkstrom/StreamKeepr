@@ -508,14 +508,14 @@ public sealed class ExportService : BackgroundService, IExportService
     /// <summary>The session index of a recording, refusing a channel or id that is not a safe folder.</summary>
     private bool TryResolveIndex(RecordingSummary summary, out string index)
     {
-        if (!RecordingsPath.TryResolveSession(
-                _storage.Value.RecordingsRoot, summary.Channel, summary.Id, out string directory))
+        if (!SessionScope.TryCreate(
+                _storage.Value.RecordingsRoot, summary, out SessionScope? scope))
         {
             index = "";
             return false;
         }
 
-        index = Path.Combine(directory, SessionStore.IndexFileName);
+        index = Path.Combine(scope.Folder, SessionStore.IndexFileName);
         return true;
     }
 

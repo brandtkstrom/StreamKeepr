@@ -36,7 +36,7 @@ public sealed partial class RecordingAdminTests
         Chapter added = await admin.AddChapterAsync(context.Session.Id, 0, "Intro", Admin, Ct);
 
         RecordingSummary reloaded = Assert.Single(
-            await context.CreateStore(context.CreateLibrary()).SummarizeAllAsync(context.Root, Ct));
+            await context.CreateStore(context.CreateLibrary()).SummarizeAllAsync(Ct));
 
         Chapter stored = Assert.Single(reloaded.Chapters);
         Assert.Equal(added, stored);
@@ -110,7 +110,7 @@ public sealed partial class RecordingAdminTests
         Assert.Equal(first with { Title = "Renamed" }, remaining);
         Assert.Equal(2, changes);
 
-        RecordingSummary stored = (await context.Store.SummarizeAsync(context.Directory, Ct))!;
+        RecordingSummary stored = (await context.Store.SummarizeAsync(context.Scope, Ct))!;
         Assert.Equal([remaining], stored.Chapters);
     }
 
@@ -268,7 +268,7 @@ public sealed partial class RecordingAdminTests
         await admin.DeleteChapterAsync(context.Session.Id, chapter.CustomId!.Value, Admin, Ct);
         Assert.Equal(kept, context.Library.Find(context.Session.Id)!.IsKept);
 
-        Assert.Equal(kept, (await context.Store.SummarizeAsync(context.Directory, Ct))!.IsKept);
+        Assert.Equal(kept, (await context.Store.SummarizeAsync(context.Scope, Ct))!.IsKept);
     }
 
     [Fact]

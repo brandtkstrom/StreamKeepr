@@ -67,7 +67,7 @@ public sealed class SessionStoreLibraryTests
         await context.Store.AppendMetadataAsync(
             context.Session, context.Metadata("Changed", "New game"), CancellationToken.None);
 
-        var manifest = await context.Store.TryLoadAsync(context.Directory, CancellationToken.None);
+        var manifest = await context.Store.TryLoadAsync(context.Scope, CancellationToken.None);
         Assert.NotNull(manifest);
         Assert.Equal(2, manifest.Metadata.Count);
         Assert.Equal("Changed", manifest.Metadata[^1].Title);

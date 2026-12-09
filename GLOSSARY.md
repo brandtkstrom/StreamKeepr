@@ -64,6 +64,10 @@ _Avoid_: Chat setting, chat config
 One continuous recording of a stream, identified by the stream's start time and stream ID. A session owns one or more parts and a session record in the record store.
 _Avoid_: Recording (use “recording” for the product concept, not the domain object), capture
 
+**Session scope**:
+A session's channel and id together with the folder they resolve to. The folder is derived from the address and never stored, so one session cannot be reached under two spellings.
+_Avoid_: Session path (the folder is a derived fact, not the identity), session key
+
 **Open session**:
 A session that is still being written: its channel is Recording, or the session is reconnecting after its recorder stopped.
 _Avoid_: Active session, live session, in-progress session

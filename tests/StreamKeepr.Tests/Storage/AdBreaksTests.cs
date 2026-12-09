@@ -41,7 +41,7 @@ public sealed class AdBreaksTests
         await context.Store.AppendAdBreakAsync(
             context.Session, part: 1, SessionStoreTestContext.StartedAt.AddSeconds(30), 60, Ct);
 
-        await context.Store.DeleteRecordAsync(context.Session.Id, Ct);
+        await context.Store.DeleteRecordAsync(context.Scope, Ct);
 
         await using RecordStoreDbContext db = context.RecordStore.Contexts.CreateDbContext();
         Assert.Empty(await db.AdBreaks.ToListAsync(Ct));
@@ -53,7 +53,7 @@ public sealed class AdBreaksTests
         using var context = new SessionStoreTestContext();
         await context.Store.OpenAsync(context.Session, context.Live, Ct);
 
-        SemaphoreSlim gate = context.Store.LockFor(context.Directory);
+        SemaphoreSlim gate = context.Store.LockFor(context.Scope);
         await gate.WaitAsync(Ct);
         try
         {

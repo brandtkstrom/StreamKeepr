@@ -33,9 +33,9 @@ public sealed class SessionStoreSummaryTests
 
         string image = Path.Combine(context.Directory, "grab.jpg");
         await File.WriteAllBytesAsync(image, new byte[5], CancellationToken.None);
-        Assert.True(await context.Store.SaveThumbnailAsync(context.Directory, image, CancellationToken.None));
+        Assert.True(await context.Store.SaveThumbnailAsync(context.Scope, image, CancellationToken.None));
 
-        var live = await context.Store.SummarizeAsync(context.Directory, CancellationToken.None);
+        var live = await context.Store.SummarizeAsync(context.Scope, CancellationToken.None);
 
         Assert.NotNull(live);
         Assert.Equal("Title two", live.Title);
@@ -69,7 +69,7 @@ public sealed class SessionStoreSummaryTests
 
         context.Clock.Advance(TimeSpan.FromMinutes(1));
         await context.Store.FinalizeAsync(context.Session, CancellationToken.None);
-        var complete = await context.Store.SummarizeAsync(context.Directory, CancellationToken.None);
+        var complete = await context.Store.SummarizeAsync(context.Scope, CancellationToken.None);
 
         Assert.NotNull(complete);
         Assert.False(complete.IsRecording);
@@ -87,7 +87,7 @@ public sealed class SessionStoreSummaryTests
     {
         using var context = new SessionStoreTestContext();
 
-        Assert.Null(await context.Store.SummarizeAsync(context.Directory, CancellationToken.None));
+        Assert.Null(await context.Store.SummarizeAsync(context.Scope, CancellationToken.None));
     }
 
     [Fact]
@@ -99,7 +99,7 @@ public sealed class SessionStoreSummaryTests
             PlaylistTestData.Segment("p001_00001.m4s", "2026-11-10T16:35:00Z", 6));
         await context.Store.OpenAsync(context.Session, context.Live, CancellationToken.None);
 
-        var summary = await context.Store.SummarizeAsync(context.Directory, CancellationToken.None);
+        var summary = await context.Store.SummarizeAsync(context.Scope, CancellationToken.None);
 
         Assert.NotNull(summary);
         Assert.Empty(summary.Chapters);
@@ -119,7 +119,7 @@ public sealed class SessionStoreSummaryTests
         Directory.CreateDirectory(legacy);
         await File.WriteAllTextAsync(Path.Combine(legacy, "meta.json"), "{}", CancellationToken.None);
         await File.WriteAllTextAsync(Path.Combine(legacy, "20261110T1630Z.jsonl"), "{}\n", CancellationToken.None);
-        Assert.False((await context.Store.SummarizeAsync(context.Directory, CancellationToken.None))!.HasChat);
+        Assert.False((await context.Store.SummarizeAsync(context.Scope, CancellationToken.None))!.HasChat);
 
         await using (RecordStoreDbContext db = await context.RecordStore.Contexts.CreateDbContextAsync())
         {
@@ -134,6 +134,6 @@ public sealed class SessionStoreSummaryTests
             await db.SaveChangesAsync();
         }
 
-        Assert.True((await context.Store.SummarizeAsync(context.Directory, CancellationToken.None))!.HasChat);
+        Assert.True((await context.Store.SummarizeAsync(context.Scope, CancellationToken.None))!.HasChat);
     }
 }

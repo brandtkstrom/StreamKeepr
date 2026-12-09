@@ -37,11 +37,11 @@ public sealed class SessionStoreConcurrencyTests
         }
 
         for (int i = 0; i < 10; i++)
-            operations.Add(context.Store.SummarizeAsync(context.Directory, CancellationToken.None));
+            operations.Add(context.Store.SummarizeAsync(context.Scope, CancellationToken.None));
 
         await Task.WhenAll(operations).WaitAsync(TimeSpan.FromSeconds(15));
 
-        var manifest = await context.Store.TryLoadAsync(context.Directory, CancellationToken.None);
+        var manifest = await context.Store.TryLoadAsync(context.Scope, CancellationToken.None);
         Assert.NotNull(manifest);
         Assert.Equal(SessionStatus.Complete, manifest.Status);
         Assert.NotEmpty(manifest.Metadata);
@@ -57,7 +57,7 @@ public sealed class SessionStoreConcurrencyTests
         Assert.Equal(12.0, PlaylistTimeline.Parse(index).Duration);
 
         Assert.False(File.Exists(context.IndexPath + ".tmp"));
-        Assert.Equal(1, context.Store.LockFor(context.Directory).CurrentCount);
+        Assert.Equal(1, context.Store.LockFor(context.Scope).CurrentCount);
     }
 
     [Fact]
@@ -71,7 +71,7 @@ public sealed class SessionStoreConcurrencyTests
         context.Library.MarkLoaded();
         LiveIndex service = LiveIndexTests.NewIndex(context);
 
-        var gate = context.Store.LockFor(context.Directory);
+        var gate = context.Store.LockFor(context.Scope);
         await gate.WaitAsync();
         try
         {
@@ -248,8 +248,8 @@ public sealed class SessionStoreConcurrencyTests
             "987654321", "Other", "Other game", context.Session.StartedAt, null);
         var other = Session.For(otherLive, "other", context.Root);
 
-        var firstGate = context.Store.LockFor(context.Session.Directory);
-        var secondGate = context.Store.LockFor(other.Directory);
+        var firstGate = context.Store.LockFor(SessionScope.For(context.Session));
+        var secondGate = context.Store.LockFor(SessionScope.For(other));
 
         Assert.NotSame(firstGate, secondGate);
         await firstGate.WaitAsync();
@@ -262,6 +262,22 @@ public sealed class SessionStoreConcurrencyTests
         {
             firstGate.Release();
         }
+    }
+
+    [Fact]
+    public void One_session_gets_one_lock_however_its_scope_was_built()
+    {
+        using var context = new SessionStoreTestContext();
+        // The root is spelled with a relative segment, the way a configured path can be: the
+        // recorder's scope and an address-resolved scope must still be the same lock.
+        string messyRoot = Path.Combine(context.Root, "nested", "..");
+        Session session = Session.For(context.Live, context.Session.Channel, messyRoot);
+
+        Assert.True(SessionScope.TryCreate(
+            context.Root, context.Session.Channel, context.Session.Id, out SessionScope? resolved));
+
+        Assert.Same(
+            context.Store.LockFor(SessionScope.For(session)), context.Store.LockFor(resolved));
     }
 
     private static RecordingSummary RecordingSummary(SessionStoreTestContext context) =>

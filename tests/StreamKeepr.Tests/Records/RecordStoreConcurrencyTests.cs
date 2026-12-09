@@ -163,11 +163,11 @@ public sealed class RecordStoreConcurrencyTests
             return;
 
         // As RecordingAdmin does: the delete runs under the session lock.
-        SemaphoreSlim gate = context.Store.LockFor(session.Directory);
+        SemaphoreSlim gate = context.Store.LockFor(SessionScope.For(session));
         await gate.WaitAsync();
         try
         {
-            await TimedAsync(latencies, () => context.Store.DeleteRecordAsync(session.Id, CancellationToken.None));
+            await TimedAsync(latencies, () => context.Store.DeleteRecordAsync(SessionScope.For(session), CancellationToken.None));
         }
         finally
         {

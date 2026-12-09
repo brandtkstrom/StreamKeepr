@@ -92,8 +92,8 @@ public sealed class MockChatSource(
         if (summary is null)
             return;
 
-        if (!RecordingsPath.TryResolveSession(
-                storage.Value.RecordingsRoot, summary.Channel, summary.Id, out string directory))
+        if (!SessionScope.TryCreate(
+                storage.Value.RecordingsRoot, summary, out SessionScope? scope))
         {
             return;
         }
@@ -101,7 +101,7 @@ public sealed class MockChatSource(
         try
         {
             // The newest part holds the live edge; a reconnect starts a new part.
-            IReadOnlyList<PartFileObservation> parts = PartPlaylistScan.Observe(directory);
+            IReadOnlyList<PartFileObservation> parts = PartPlaylistScan.Observe(scope.Folder);
             if (parts.Count == 0)
                 return;
 

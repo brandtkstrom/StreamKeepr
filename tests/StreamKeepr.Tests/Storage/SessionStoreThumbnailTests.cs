@@ -23,7 +23,7 @@ public sealed class SessionStoreThumbnailTests : IDisposable
         Assert.False(_context.Library.Find(_context.Session.Id)!.HasThumbnail);
         string image = Image(1, 2, 3);
 
-        bool saved = await _context.Store.SaveThumbnailAsync(_context.Directory, image, CancellationToken.None);
+        bool saved = await _context.Store.SaveThumbnailAsync(_context.Scope, image, CancellationToken.None);
 
         Assert.True(saved);
         Assert.False(File.Exists(image));
@@ -40,7 +40,7 @@ public sealed class SessionStoreThumbnailTests : IDisposable
         await File.WriteAllBytesAsync(_context.ThumbnailPath, [9]);
         string image = Image(1, 2, 3);
 
-        bool saved = await _context.Store.SaveThumbnailAsync(_context.Directory, image, CancellationToken.None);
+        bool saved = await _context.Store.SaveThumbnailAsync(_context.Scope, image, CancellationToken.None);
 
         Assert.False(saved);
         Assert.False(File.Exists(image));
@@ -52,7 +52,7 @@ public sealed class SessionStoreThumbnailTests : IDisposable
     {
         string image = Image(1, 2, 3);
 
-        bool saved = await _context.Store.SaveThumbnailAsync(_context.Directory, image, CancellationToken.None);
+        bool saved = await _context.Store.SaveThumbnailAsync(_context.Scope, image, CancellationToken.None);
 
         Assert.False(saved);
         Assert.False(File.Exists(image));

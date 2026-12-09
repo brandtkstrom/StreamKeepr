@@ -1,4 +1,5 @@
 using System.Text.RegularExpressions;
+using System.Diagnostics.CodeAnalysis;
 
 namespace StreamKeepr.Configuration;
 
@@ -11,5 +12,5 @@ public static class TwitchLogin
     public static string Normalize(string? login) =>
         (login ?? "").Trim().ToLowerInvariant();
 
-    public static bool IsValid(string login) => Pattern.IsMatch(login);
+    public static bool IsValid([NotNullWhen(true)] string? login) => login is not null && Pattern.IsMatch(login);
 }

@@ -64,7 +64,7 @@ public sealed class RestartContinuityTests
                 Path.Combine(sessionDirectory, "p001.m3u8"));
             Assert.Contains("#EXT-X-ENDLIST", partPlaylist, StringComparison.Ordinal);
 
-            SessionRecord? record = await ReadRecordAsync(sessionDirectory);
+            SessionRecord? record = await ReadRecordAsync(root, Channel, sessionId);
             Assert.NotNull(record);
             Assert.Equal(SessionStatus.Recording, record!.Status);
 
@@ -258,17 +258,20 @@ public sealed class RestartContinuityTests
                 StringComparer.Ordinal);
     }
 
-    private static async Task<SessionRecord?> ReadRecordAsync(string sessionDirectory)
+    private static async Task<SessionRecord?> ReadRecordAsync(string root, string channel, string sessionId)
     {
-        string root = Path.GetDirectoryName(Path.GetDirectoryName(sessionDirectory)!)!;
         var store = new SessionStore(
             Options.Create(new RecorderOptions { SegmentSeconds = 2 }),
+            Options.Create(new StorageOptions { RecordingsRoot = root }),
             Records.TestRecordStore.ContextsIn(root),
             new RecordingLibrary(TimeProvider.System, NullLogger<RecordingLibrary>.Instance),
             TimeProvider.System,
             NullLogger<SessionStore>.Instance, TestRetry.Immediate);
 
-        return await store.TryLoadAsync(sessionDirectory, CancellationToken.None);
+        if (!SessionScope.TryCreate(root, channel, sessionId, out SessionScope? scope))
+            return null;
+
+        return await store.TryLoadAsync(scope, CancellationToken.None);
     }
 
     private static string RequireFfmpeg() => TestPaths.RequireExecutable(

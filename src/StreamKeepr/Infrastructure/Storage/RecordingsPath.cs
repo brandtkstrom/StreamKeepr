@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using StreamKeepr.Configuration;
 using StreamKeepr.Domain;
 
@@ -48,12 +49,13 @@ internal static class RecordingsPath
     /// enough to key per-session locks.
     /// </summary>
     public static bool TryResolveSession(
-        string recordingsRoot, string? channel, string? id, out string directory)
+        string recordingsRoot,
+        [NotNullWhen(true)] string? channel,
+        [NotNullWhen(true)] string? id,
+        out string directory)
     {
         directory = "";
-        if (string.IsNullOrEmpty(channel)
-            || string.IsNullOrEmpty(id)
-            || !TwitchLogin.IsValid(channel)
+        if (!TwitchLogin.IsValid(channel)
             || !Session.IsValidId(id)
             || !TryResolve(recordingsRoot, [channel, id], out string resolved))
         {
@@ -63,4 +65,12 @@ internal static class RecordingsPath
         directory = Path.TrimEndingDirectorySeparator(resolved);
         return true;
     }
+
+    /// <summary>
+    /// Canonicalises a folder that was built rather than resolved — absolute, no trailing
+    /// separator. Two spellings of one folder must produce one string, because it keys the
+    /// session's lock.
+    /// </summary>
+    public static string Canonical(string directory) =>
+        Path.TrimEndingDirectorySeparator(Path.GetFullPath(directory));
 }

@@ -90,7 +90,7 @@ The cap and the purge (ADR-0009 on these rows):
 
 Two per-session synchronisation primitives exist:
 
-- `SessionStore.LockFor(sessionDir)` — the record/lifecycle lock (still called the manifest lock below). It guards read-modify-write of the session record, lifecycle mutations, the append-only sidecars, and the final write of the index.
+- `SessionStore.LockFor(scope)` — the record/lifecycle lock (still called the manifest lock below). It guards read-modify-write of the session record, lifecycle mutations, the append-only sidecars, and the final write of the index. The key is `SessionScope.Folder`, which is why a scope must be canonical: `SessionScope.For(session)` and an address resolved by `SessionScope.TryCreate` produce the same string, so they produce the same lock.
 - The `LiveIndex` refresh gate — a per-session single-flight gate for background live-playlist builds. It guards no file; it only decides which refresh runs.
 
 | Operation | Lock | Notes |
@@ -104,7 +104,7 @@ Two per-session synchronisation primitives exist:
 | Recovery finalize | manifest | Calls `FinalizeAsync`. |
 | `LiveIndex.RefreshOneAsync` | refresh gate | `WaitAsync(0)` single-flight: a busy session skips the tick. The gate also serializes the session's `LiveComposition` build. Never takes `LockFor`. |
 | `ThumbnailService` live read | refresh gate, then manifest | `GetOrRefreshAsync` takes and releases the refresh gate; only then does `SaveThumbnailAsync` take the manifest lock. Never both. |
-| `TryLoadAsync` | none | Read-only record read by session folder; used by the refresher and recording admin. A record-store failure throws. |
+| `TryLoadAsync` | none | Read-only record read by `SessionScope`; used by the refresher and recording admin. A record-store failure throws. |
 | `SaveThumbnailAsync` | manifest | Checks the record still exists, renames the image to `thumb.jpg` without overwrite, sets `HasThumbnail`, updates the library. |
 
 Rules:

@@ -98,7 +98,7 @@ public sealed class RecoveryService(
 
             // FinalizeAsync deletes the record of a session that never produced media (then its
             // folder, which may outlive a failed delete), so the record decides.
-            if (await store.TryLoadAsync(candidate.Session.Directory, ct) is not null)
+            if (await store.TryLoadAsync(SessionScope.For(candidate.Session), ct) is not null)
             {
                 finished.Add(candidate with { Complete = true });
                 finalizedCount++;
@@ -158,11 +158,13 @@ public sealed class RecoveryService(
         HashSet<string> mediaWithoutSegments,
         CancellationToken ct)
     {
-        if (!store.TryResolveDirectory(root, record, out string directory))
+        if (store.ScopeOf(record) is not { } scope)
         {
             skipped.Add(record.Id);
             return Inspection.Skipped;
         }
+
+        string directory = scope.Folder;
 
         // A recorded session whose folder is gone keeps its record and stays out of the
         // library; recovery never recreates or deletes anything for it.

@@ -36,7 +36,7 @@ public sealed class SessionStoreFinalizeTests
             index.IndexOf("p001_00001.m4s", StringComparison.Ordinal)
             < index.IndexOf("p002_00001.m4s", StringComparison.Ordinal));
 
-        var manifest = await context.Store.TryLoadAsync(context.Directory, CancellationToken.None);
+        var manifest = await context.Store.TryLoadAsync(context.Scope, CancellationToken.None);
         Assert.NotNull(manifest);
         Assert.Equal(SessionStatus.Complete, manifest.Status);
         Assert.Equal(SessionStoreTestContext.Now.AddMinutes(2), manifest.EndedAt);
@@ -71,8 +71,8 @@ public sealed class SessionStoreFinalizeTests
         await context.Store.FinalizeAsync(context.Session, CancellationToken.None);
 
         Assert.False(Directory.Exists(context.Directory));
-        Assert.Null(await context.Store.TryLoadAsync(context.Directory, CancellationToken.None));
-        Assert.Null(await context.Store.SummarizeAsync(context.Directory, CancellationToken.None));
+        Assert.Null(await context.Store.TryLoadAsync(context.Scope, CancellationToken.None));
+        Assert.Null(await context.Store.SummarizeAsync(context.Scope, CancellationToken.None));
     }
 
     [Fact]
@@ -103,7 +103,7 @@ public sealed class SessionStoreFinalizeTests
         await context.Store.AppendMetadataAsync(
             context.Session, context.Metadata(), CancellationToken.None);
 
-        var unchanged = await context.Store.TryLoadAsync(context.Directory, CancellationToken.None);
+        var unchanged = await context.Store.TryLoadAsync(context.Scope, CancellationToken.None);
         Assert.NotNull(unchanged);
         Assert.Single(unchanged.Metadata);
 
@@ -115,7 +115,7 @@ public sealed class SessionStoreFinalizeTests
         await context.Store.AppendMetadataAsync(
             context.Session, context.Metadata("Title two", "Game three"), CancellationToken.None);
 
-        var manifest = await context.Store.TryLoadAsync(context.Directory, CancellationToken.None);
+        var manifest = await context.Store.TryLoadAsync(context.Scope, CancellationToken.None);
         Assert.NotNull(manifest);
         Assert.Collection(
             manifest.Metadata,
@@ -144,11 +144,11 @@ public sealed class SessionStoreFinalizeTests
 
         context.Clock.Advance(TimeSpan.FromMinutes(1));
         await context.Store.FinalizeAsync(context.Session, CancellationToken.None);
-        var first = await context.Store.TryLoadAsync(context.Directory, CancellationToken.None);
+        var first = await context.Store.TryLoadAsync(context.Scope, CancellationToken.None);
 
         context.Clock.Advance(TimeSpan.FromMinutes(10));
         await context.Store.FinalizeAsync(context.Session, CancellationToken.None);
-        var second = await context.Store.TryLoadAsync(context.Directory, CancellationToken.None);
+        var second = await context.Store.TryLoadAsync(context.Scope, CancellationToken.None);
 
         Assert.NotNull(first);
         Assert.NotNull(second);
@@ -180,7 +180,7 @@ public sealed class SessionStoreFinalizeTests
             context.Store.FinalizeAsync(context.Session, CancellationToken.None));
 
         Assert.Equal(previous, await File.ReadAllTextAsync(context.IndexPath));
-        var manifest = await context.Store.TryLoadAsync(context.Directory, CancellationToken.None);
+        var manifest = await context.Store.TryLoadAsync(context.Scope, CancellationToken.None);
         Assert.NotNull(manifest);
         Assert.Equal(SessionStatus.Complete, manifest.Status);
     }
@@ -209,7 +209,7 @@ public sealed class SessionStoreFinalizeTests
         Assert.DoesNotContain("p1000_00001.m4s", index, StringComparison.Ordinal);
         Assert.Equal(1, SessionStoreTestContext.Occurrences(index, "#EXT-X-ENDLIST"));
 
-        var manifest = await context.Store.TryLoadAsync(context.Directory, CancellationToken.None);
+        var manifest = await context.Store.TryLoadAsync(context.Scope, CancellationToken.None);
         Assert.NotNull(manifest);
         Assert.Equal(SessionStatus.Complete, manifest.Status);
     }
@@ -237,7 +237,7 @@ public sealed class SessionStoreFinalizeTests
 
         await context.Store.FinalizeAsync(context.Session, CancellationToken.None);
 
-        var manifest = await context.Store.TryLoadAsync(context.Directory, CancellationToken.None);
+        var manifest = await context.Store.TryLoadAsync(context.Scope, CancellationToken.None);
         CapturedLogEntry summary = Assert.Single(
             logs.Entries, entry => entry.Message.StartsWith("Finalized session", StringComparison.Ordinal));
         Assert.Equal(LogLevel.Information, summary.Level);
@@ -274,7 +274,7 @@ public sealed class SessionStoreFinalizeTests
             () => context.Store.FinalizeAsync(context.Session, CancellationToken.None));
 
         Assert.False(File.Exists(context.IndexPath));
-        var manifest = await context.Store.TryLoadAsync(context.Directory, CancellationToken.None);
+        var manifest = await context.Store.TryLoadAsync(context.Scope, CancellationToken.None);
         Assert.Equal(SessionStatus.Recording, manifest!.Status);
     }
 }
