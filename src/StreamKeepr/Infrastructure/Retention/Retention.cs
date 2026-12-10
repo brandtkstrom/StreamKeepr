@@ -41,6 +41,12 @@ public interface IRetention
     bool IsExpired(RecordingSummary session);
 
     /// <summary>
+    /// The same rule, asked of the stored record, so a delete decided under the session lock can
+    /// reach a verdict without a library entry. Kept means kept individually or by its channel.
+    /// </summary>
+    bool IsExpired(SessionRecord record);
+
+    /// <summary>
     /// How many complete sessions would already be expired now if the period were
     /// <paramref name="days"/> (null is Off, which expires nothing).
     /// </summary>
@@ -86,14 +92,23 @@ internal sealed class RetentionStore(
 
     Task IHostedService.StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
 
-    public TimeSpan? PeriodFor(RecordingSummary session) =>
-        Days is { } days ? TimeSpan.FromDays(days) : null;
+    public TimeSpan? PeriodFor(RecordingSummary session) => Period;
+
+    private TimeSpan? Period => Days is { } days ? TimeSpan.FromDays(days) : null;
 
     public DateTimeOffset? ExpiryOf(RecordingSummary session) =>
-        ExpiryOf(session, PeriodFor(session), channels.IsKept(session));
+        ExpiryOf(session.IsRecording, session.EndedAt, Period, channels.IsKept(session));
 
     public bool IsExpired(RecordingSummary session) =>
-        IsExpiredAt(session, PeriodFor(session), channels.IsKept(session), clock.GetUtcNow());
+        IsExpiredAt(session.IsRecording, session.EndedAt, Period, channels.IsKept(session), clock.GetUtcNow());
+
+    public bool IsExpired(SessionRecord record)
+    {
+        ArgumentNullException.ThrowIfNull(record);
+        bool kept = record.IsKept || channels.IsKept(record.Channel);
+        return IsExpiredAt(
+            record.Status is SessionStatus.Recording, record.EndedAt, Period, kept, clock.GetUtcNow());
+    }
 
     public int CountExpiredIfUnkept(string channel)
     {
@@ -101,7 +116,7 @@ internal sealed class RetentionStore(
         DateTimeOffset now = clock.GetUtcNow();
         return library.All.Count(session =>
             string.Equals(session.Channel, channel, StringComparison.OrdinalIgnoreCase) &&
-            IsExpiredAt(session, period, session.IsKept, now));
+            IsExpiredAt(session.IsRecording, session.EndedAt, period, session.IsKept, now));
     }
 
     public int CountExpiredUnder(int? days)
@@ -111,7 +126,8 @@ internal sealed class RetentionStore(
 
         TimeSpan period = TimeSpan.FromDays(value);
         DateTimeOffset now = clock.GetUtcNow();
-        return library.All.Count(session => IsExpiredAt(session, period, channels.IsKept(session), now));
+        return library.All.Count(session => IsExpiredAt(
+            session.IsRecording, session.EndedAt, period, channels.IsKept(session), now));
     }
 
     /// <summary>Reads the stored period, first writing it from configuration if there is none.</summary>
@@ -176,12 +192,15 @@ internal sealed class RetentionStore(
             Changed?.Invoke();
     }
 
-    // The one expiry rule: reaching the expiry instant counts as expired.
-    private static bool IsExpiredAt(RecordingSummary session, TimeSpan? period, bool kept, DateTimeOffset now) =>
-        ExpiryOf(session, period, kept) is { } expiry && now >= expiry;
+    // The one expiry rule: reaching the expiry instant counts as expired. Both the library entry
+    // and the stored record feed it, so there is one rule and no second copy to drift.
+    private static bool IsExpiredAt(
+        bool isRecording, DateTimeOffset? endedAt, TimeSpan? period, bool kept, DateTimeOffset now) =>
+        ExpiryOf(isRecording, endedAt, period, kept) is { } expiry && now >= expiry;
 
-    private static DateTimeOffset? ExpiryOf(RecordingSummary session, TimeSpan? period, bool kept) =>
-        period is { } span && !kept && !session.IsRecording && session.EndedAt is { } ended
+    private static DateTimeOffset? ExpiryOf(
+        bool isRecording, DateTimeOffset? endedAt, TimeSpan? period, bool kept) =>
+        period is { } span && !kept && !isRecording && endedAt is { } ended
             ? ended + span
             : null;
 }

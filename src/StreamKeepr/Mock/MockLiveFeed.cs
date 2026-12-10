@@ -195,19 +195,16 @@ public sealed class MockLiveFeed(
 
         var session = MockCatalog.SessionFor(target, root);
 
-        SemaphoreSlim gate = sessions.LockFor(SessionScope.For(session));
-        await gate.WaitAsync(ct);
-        try
-        {
-            library.Remove(session.Id);
-            await sessions.DeleteRecordAsync(SessionScope.For(session), ct);
-            if (Directory.Exists(session.Directory))
-                Directory.Delete(session.Directory, recursive: true);
-        }
-        finally
-        {
-            gate.Release();
-        }
+        // The store decides whether the session may go; the mock feed only cleans up its caches.
+        // A session with no record is still the mock's to clear away, as it always was.
+        SessionDeleteOutcome outcome = await sessions
+            .DeleteAsync(SessionScope.For(session), precondition: null, ct).ConfigureAwait(false);
+        if (outcome is not (SessionDeleteOutcome.Deleted or SessionDeleteOutcome.NotFound))
+            return;
+
+        library.Remove(session.Id);
+        if (Directory.Exists(session.Directory))
+            Directory.Delete(session.Directory, recursive: true);
 
         storage.Refresh();
         logger.LogInformation(

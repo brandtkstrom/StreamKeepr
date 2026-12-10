@@ -58,23 +58,22 @@ public interface IRecordingDeleter
     /// <summary>
     /// Permanently deletes a complete recording and its folder. Returns false, deleting nothing,
     /// while an export or another delete holds the recording, or when <paramref name="stillEligible"/>
-    /// says no; a later attempt can succeed. <paramref name="stillEligible"/> sees the library's
-    /// entry, with the kept flag taken from the stored record, once the session lock is held, so a
-    /// change made by another admin action (such as Keep) after the caller chose the recording
-    /// is honoured even if the library has not caught up.
+    /// says no; a later attempt can succeed. <paramref name="stillEligible"/> sees the stored
+    /// record once the session lock is held, so a change made by another admin action (such as
+    /// Keep) after the caller chose the recording is honoured even if the library has not caught up.
     /// </summary>
     /// <exception cref="KeyNotFoundException">The recording is not in the library, or was already deleted.</exception>
     /// <exception cref="InvalidOperationException">The recording is still being captured or cannot be resolved.</exception>
     Task<bool> TryDeleteAsync(
-        string recordingId, CancellationToken ct, Func<RecordingSummary, bool>? stillEligible = null);
+        string recordingId, CancellationToken ct, Func<SessionRecord, bool>? stillEligible = null);
 }
 
 /// <summary>
 /// Administers one session. A user's delete authorizes, then runs the shared delete core
-/// (<see cref="IRecordingDeleter"/>): it checks the export lease, holds the session lock,
-/// re-reads the session record, then removes the library entry, the record with every row that
-/// cascades from it, the folder (best effort), and the cached watch progress. Export files live
-/// outside the session folder and are kept.
+/// (<see cref="IRecordingDeleter"/>): it checks the export lease, then asks the store to delete the
+/// record, which takes the session lock, re-reads the record, and decides whether it may go. Once
+/// the store reports it gone, the admin removes the library entry, the folder (best effort), and
+/// the cached watch progress. Export files live outside the session folder and are kept.
 /// </summary>
 public sealed class RecordingAdmin(
     RecordingLibrary library,
@@ -159,75 +158,46 @@ public sealed class RecordingAdmin(
     }
 
     public async Task<bool> TryDeleteAsync(
-        string recordingId, CancellationToken ct, Func<RecordingSummary, bool>? stillEligible = null)
+        string recordingId, CancellationToken ct, Func<SessionRecord, bool>? stillEligible = null)
     {
-        (RecordingSummary summary, SessionScope scope) = Locate(recordingId, "deleted");
+        (_, SessionScope scope) = Locate(recordingId, "deleted");
 
         // The guard closes the check-then-delete race with ExportService.Start: once it is
-        // held, no new export can acquire the recording until the folder is gone.
+        // held, no new export can acquire the recording until the folder is gone. It also spans
+        // the cleanup below, which is why the session lock is not needed there.
         using IDisposable? delete = leases.TryBeginDelete(recordingId);
         if (delete is null)
             return false;
 
-        SemaphoreSlim gate = sessions.LockFor(scope);
-        await gate.WaitAsync(ct).ConfigureAwait(false);
-        bool deleted = false;
-        try
+        SessionDeleteOutcome outcome = await sessions
+            .DeleteAsync(scope, stillEligible, ct).ConfigureAwait(false);
+
+        // Every outcome but Deleted means nothing was deleted, so the cleanup below is reachable
+        // only through the one member that says it is. A new member cannot fall through to a delete.
+        switch (outcome)
         {
-            SessionRecord? record = await sessions.TryLoadAsync(scope, ct).ConfigureAwait(false);
-            if (record is null || !string.Equals(record.Id, recordingId, StringComparison.Ordinal))
+            case SessionDeleteOutcome.Deleted:
+                break;
+            case SessionDeleteOutcome.RefusedByPrecondition:
+                return false;
+            case SessionDeleteOutcome.NotFound:
                 throw new KeyNotFoundException("That recording was already deleted.");
-
-            if (!string.Equals(record.Channel, summary.Channel, StringComparison.Ordinal))
+            case SessionDeleteOutcome.ChannelMismatch:
                 throw new InvalidOperationException("That recording cannot be deleted.");
-
-            if (record.Status != SessionStatus.Complete)
+            case SessionDeleteOutcome.StillRecording:
                 throw new InvalidOperationException("That recording is still being captured.");
-
-            // Keep takes this same lock, so the record just read is current. The library entry can
-            // lag it (a failed projection is only logged), so the stored kept flag wins.
-            if (stillEligible is not null)
-            {
-                RecordingSummary current = library.Find(recordingId)
-                    ?? throw new KeyNotFoundException("That recording was already deleted.");
-                if (!stillEligible(current with { IsKept = record.IsKept }))
-                    return false;
-            }
-
-            // The library entry goes first so reads return 404 at once. The record goes before
-            // the folder so a deleted recording never returns on restart: the library is built
-            // from the record store only, and a folder without a record is never read.
-            // Removing the entry also drops the resume position, so keep it for a rollback.
-            double? resumePosition = progress.Get(recordingId);
-            library.Remove(recordingId);
-            try
-            {
-                await sessions.DeleteRecordAsync(scope, ct).ConfigureAwait(false);
-            }
-            catch
-            {
-                // Nothing was deleted: list the recording again rather than hide it until restart.
-                library.Upsert(summary);
-                await RestoreResumePositionAsync(recordingId, resumePosition).ConfigureAwait(false);
-                throw;
-            }
-
-            // The delete is committed: finish the cleanup even if the caller cancels now.
-            DeleteFolder(recordingId, scope.Folder);
-            await progress.ClearAsync(recordingId, CancellationToken.None).ConfigureAwait(false);
-            storage.Refresh();
-            deleted = true;
-            logger.LogInformation(
-                "Deleted recording {RecordingId} from {Directory}.", recordingId, scope.Folder);
-        }
-        finally
-        {
-            gate.Release();
+            default:
+                throw new InvalidOperationException($"Unexpected delete outcome {outcome}.");
         }
 
-        if (deleted)
-            sessions.ForgetLock(scope);
-
+        // The record is gone, so this half cannot fail back into a live recording.
+        // The library entry goes first so reads return 404 at once, and removing it also drops the
+        // resume position; the folder goes last, because a folder without a record is never read.
+        library.Remove(recordingId);
+        DeleteFolder(recordingId, scope.Folder);
+        await progress.ClearAsync(recordingId, CancellationToken.None).ConfigureAwait(false);
+        storage.Refresh();
+        logger.LogInformation("Deleted recording {RecordingId} from {Directory}.", recordingId, scope.Folder);
         return true;
     }
 
@@ -255,27 +225,6 @@ public sealed class RecordingAdmin(
         }
 
         return (summary, scope);
-    }
-
-    /// <summary>
-    /// Best effort, during a rollback: a failure is logged so the caller still sees why the
-    /// delete failed. The viewer then starts from the beginning, which loses nothing else.
-    /// </summary>
-    private async Task RestoreResumePositionAsync(string recordingId, double? position)
-    {
-        if (position is not double seconds)
-            return;
-
-        try
-        {
-            await progress.SetAsync(recordingId, seconds, CancellationToken.None).ConfigureAwait(false);
-        }
-        catch (Exception ex) when (RecordStoreFailures.IsStoreFailure(ex))
-        {
-            logger.LogWarning(ex,
-                "Could not restore the resume position of recording {RecordingId} after its delete failed.",
-                recordingId);
-        }
     }
 
     /// <summary>

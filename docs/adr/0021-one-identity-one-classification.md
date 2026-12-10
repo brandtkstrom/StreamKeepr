@@ -22,6 +22,7 @@ Session storage grew three answering points. A session is addressed by a folder-
 
 ## Consequences
 
-- Locking is untouched. `RecordingAdmin` still takes the store's lock and re-performs the load, status check and delete that the store already performs; consolidating that envelope is recorded separately.
+- Locking is consolidated. `RecordingAdmin` no longer takes the store's lock or re-loads the record: `SessionStore.DeleteAsync` acquires the lock, loads the record, checks that it names the scope's channel and is not still recording, and asks the caller's precondition with the stored record before deleting. The folder, the library projection and the resume position stay the caller's business, so the admin still decides whether an export lease or a stale library entry blocks the delete.
+- The expiry rule reports on both the library entry and the stored record, so a delete decided under the lock reaches its verdict from the same rule the sweep used to pick the session.
 - `SessionParts` classifies and never caches. A caller that already has a read reuses it without calling the module, and compares files through `PartFileObservation.Matches`, the one rule for whether a read is still current. `Empty` and `Malformed` are separate states because a whole playlist with no segment line yet must render in the live index while a partial write must fail it.
 - The three modules own identity, classification and timing, so a change to any of those rules has one place to land.

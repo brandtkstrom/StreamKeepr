@@ -61,7 +61,7 @@ public sealed class ExpiredRecordingSweep(
             ct.ThrowIfCancellationRequested();
             try
             {
-                if (await deleter.TryDeleteAsync(session.Id, ct, retention.IsExpired).ConfigureAwait(false))
+                if (await deleter.TryDeleteAsync(session.Id, ct, record => retention.IsExpired(record)).ConfigureAwait(false))
                 {
                     deleted++;
                     logger.LogInformation(
