@@ -46,9 +46,8 @@ public sealed class RecordStoreConcurrencyTests
         using var timelines = new RecordingTimelineCache(
             FilePartPlaylistSource.Instance,
             new RecordingLibrary(TimeProvider.System, loggers.CreateLogger<RecordingLibrary>()),
-            context.RecordStore.Contexts,
+            new RecordStoreSessionTiming(context.RecordStore.Contexts, Options.Create(chatOptions)),
             Options.Create(new StorageOptions { RecordingsRoot = context.Root }),
-            Options.Create(chatOptions),
             loggers.CreateLogger<RecordingTimelineCache>());
         var reader = new ChatReader(chat, timelines);
 

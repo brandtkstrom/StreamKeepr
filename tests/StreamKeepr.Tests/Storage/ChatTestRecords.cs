@@ -34,6 +34,36 @@ internal sealed class ChatTestRecords
     /// <summary>A second process start against the same database file.</summary>
     public ChatTestRecords Restart() => new(RecordingsRoot);
 
+    /// <summary>
+    /// Stores the lead-in the chat writer records on a session's first capture, so a test can ask
+    /// what a session that was chatted in answers.
+    /// </summary>
+    public async Task SetChatLeadInAsync(RecordingSummary summary, int leadInSeconds)
+    {
+        ArgumentNullException.ThrowIfNull(summary);
+
+        await using RecordStoreDbContext db = await Contexts.CreateDbContextAsync();
+        ChatSessionRow? row = await db.ChatSessions.FindAsync(summary.Id);
+        if (row is null)
+        {
+            db.ChatSessions.Add(new ChatSessionRow
+            {
+                SessionId = summary.Id,
+                Source = ChatSources.Anonymous,
+                Transport = "wss",
+                Status = ChatStates.Complete,
+                StartedAt = summary.StartedAt,
+                LeadInSeconds = leadInSeconds,
+            });
+        }
+        else
+        {
+            row.LeadInSeconds = leadInSeconds;
+        }
+
+        await db.SaveChangesAsync();
+    }
+
     public void AddSession(RecordingSummary summary)
     {
         using RecordStoreDbContext db = Contexts.CreateDbContext();
@@ -64,15 +94,14 @@ internal sealed class ChatTestRecords
         ChatOptions options,
         IPartPlaylistSource? source = null,
         RecordingLibrary? library = null,
-        IDbContextFactory<RecordStoreDbContext>? contexts = null,
+        ISessionTimingReader? timing = null,
         ILogger<RecordingTimelineCache>? logger = null,
         int maxEntries = RecordingTimelineCache.DefaultMaxEntries) =>
         new(
             source ?? FilePartPlaylistSource.Instance,
             library ?? new RecordingLibrary(TimeProvider.System, NullLogger<RecordingLibrary>.Instance),
-            contexts ?? Contexts,
+            timing ?? new InMemorySessionTiming { DefaultLeadInSeconds = options.LeadInSeconds },
             Options.Create(new StorageOptions { RecordingsRoot = RecordingsRoot }),
-            Options.Create(options),
             logger ?? NullLogger<RecordingTimelineCache>.Instance,
             maxEntries);
 
@@ -80,7 +109,9 @@ internal sealed class ChatTestRecords
         ChatLogStore store,
         ChatOptions options,
         IDbContextFactory<RecordStoreDbContext>? contexts = null) =>
-        new(store, CreateTimelineCache(options, contexts: contexts));
+        new(store, CreateTimelineCache(
+            options,
+            timing: new RecordStoreSessionTiming(contexts ?? Contexts, Options.Create(options))));
 
     public ChatSessionRow? ChatSession(string sessionId)
     {

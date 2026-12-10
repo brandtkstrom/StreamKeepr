@@ -128,6 +128,10 @@ _Avoid_: Ad, commercial, midroll
 The mapping between wall clock and media time for a session: its recorded pieces and its media gaps.
 _Avoid_: Timeline map, clock map
 
+**Chat lead-in**:
+How much media a session had already played, before recording started, to make chat from before the recording line up with it. A session may store its own; otherwise the configured value applies.
+_Avoid_: Lead time, chat offset
+
 **Job**:
 One recorder execution for one part, identified by `JobId` (session + part number).
 _Avoid_: Task, process (unless referring to the OS process)

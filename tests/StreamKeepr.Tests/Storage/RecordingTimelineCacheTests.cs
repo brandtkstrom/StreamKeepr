@@ -1,7 +1,7 @@
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
 using StreamKeepr.Configuration;
 using StreamKeepr.Infrastructure.Media;
-using StreamKeepr.Infrastructure.Records;
 using StreamKeepr.Infrastructure.Storage;
 using static StreamKeepr.Tests.Storage.PlaylistTestData;
 
@@ -15,13 +15,9 @@ public sealed class RecordingTimelineCacheTests : IDisposable
     private const int DefaultLeadIn = 5;
 
     private readonly TempDirectory _temp = new();
-    private readonly ChatTestRecords _records;
     private readonly ScriptedPartSource _source = new();
     private readonly RecordingLibrary _library =
         new(TimeProvider.System, NullLogger<RecordingLibrary>.Instance);
-    private readonly ChatOptions _chatOptions = new() { LeadInSeconds = DefaultLeadIn };
-
-    public RecordingTimelineCacheTests() => _records = new ChatTestRecords(_temp.Path);
 
     public void Dispose() => _temp.Dispose();
 
@@ -134,56 +130,51 @@ public sealed class RecordingTimelineCacheTests : IDisposable
     }
 
     [Fact]
-    public async Task Lead_in_changes_in_chat_session_or_options_rebuild_without_playlist_reads()
+    public async Task Lead_in_changes_rebuild_the_timeline_without_playlist_reads()
     {
         RecordingSummary summary = Summary(DefaultId, recording: false);
-        _records.AddSession(summary);
         WritePart(1, Start, 10);
-        using RecordingTimelineCache cache = CreateCache();
+        var timing = new InMemorySessionTiming { DefaultLeadInSeconds = DefaultLeadIn };
+        using RecordingTimelineCache cache = CreateCache(timing: timing);
 
         RecordingTimeline initial = (await cache.GetAsync(summary, CancellationToken.None)).Timeline;
         Assert.Equal(DefaultLeadIn, initial.LeadInSeconds);
 
         _source.Reset();
-        _chatOptions.LeadInSeconds = 8;
-        RecordingTimeline fromOption = (await cache.GetAsync(summary, CancellationToken.None)).Timeline;
+        timing.DefaultLeadInSeconds = 8;
+        RecordingTimeline fromReader = (await cache.GetAsync(summary, CancellationToken.None)).Timeline;
         Assert.Empty(_source.Reads);
-        Assert.Equal(8, fromOption.LeadInSeconds);
-        Assert.Equal(0, fromOption.MapToMedia(Start.AddSeconds(-8)));
+        Assert.Equal(8, fromReader.LeadInSeconds);
+        Assert.Equal(0, fromReader.MapToMedia(Start.AddSeconds(-8)));
 
-        // A stored chat session row overrides ChatOptions, including an explicit 0-second lead-in.
-        await SetChatLeadInAsync(summary.Id, 0);
+        // A stored lead-in overrides the reader's default, including an explicit 0-second lead-in.
+        timing.StoredLeadIn[summary.Id] = 0;
         RecordingTimeline zeroLeadIn = (await cache.GetAsync(summary, CancellationToken.None)).Timeline;
         Assert.Empty(_source.Reads);
         Assert.Equal(0, zeroLeadIn.LeadInSeconds);
         Assert.Equal(0, zeroLeadIn.MapToMedia(Start));
 
-        await SetChatLeadInAsync(summary.Id, 15);
-        RecordingTimeline fromChatRow = (await cache.GetAsync(summary, CancellationToken.None)).Timeline;
+        timing.StoredLeadIn[summary.Id] = 15;
+        RecordingTimeline stored = (await cache.GetAsync(summary, CancellationToken.None)).Timeline;
         Assert.Empty(_source.Reads);
-        Assert.Equal(15, fromChatRow.LeadInSeconds);
-        Assert.Equal(0, fromChatRow.MapToMedia(Start.AddSeconds(-15)));
+        Assert.Equal(15, stored.LeadInSeconds);
+        Assert.Equal(0, stored.MapToMedia(Start.AddSeconds(-15)));
+        Assert.Equal(4, timing.Reads);
     }
 
     [Fact]
     public async Task Appended_ad_breaks_appear_immediately_without_rereading_playlists()
     {
         RecordingSummary summary = Summary(DefaultId, recording: true);
-        _records.AddSession(summary);
         WritePart(1, Start.AddSeconds(DefaultLeadIn), 100, live: true);
-        using RecordingTimelineCache cache = CreateCache();
+        var timing = new InMemorySessionTiming { DefaultLeadInSeconds = DefaultLeadIn };
+        using RecordingTimelineCache cache = CreateCache(timing: timing);
 
         RecordingTimeline before = (await cache.GetAsync(summary, CancellationToken.None)).Timeline;
         Assert.Empty(before.MediaGaps);
 
         _source.Reset();
-        await AdBreaks.AppendAsync(
-            _records.Contexts,
-            summary.Id,
-            part: 1,
-            Start.AddSeconds(DefaultLeadIn + 30),
-            announcedSeconds: 60,
-            CancellationToken.None);
+        timing.AdBreaks.Add(new AdBreak(1, Start.AddSeconds(DefaultLeadIn + 30), 60));
 
         RecordingTimeline after = (await cache.GetAsync(summary, CancellationToken.None)).Timeline;
         Assert.Empty(_source.Reads);
@@ -259,12 +250,12 @@ public sealed class RecordingTimelineCacheTests : IDisposable
     }
 
     [Fact]
-    public async Task Missing_directory_gives_empty_timeline_preserves_chat_lead_in_and_evicts_entry()
+    public async Task Missing_directory_gives_empty_timeline_preserves_lead_in_and_evicts_entry()
     {
         RecordingSummary summary = Summary(DefaultId, recording: false);
-        _records.AddSession(summary);
-        await SetChatLeadInAsync(summary.Id, 14);
-        using RecordingTimelineCache cache = CreateCache();
+        var timing = new InMemorySessionTiming { DefaultLeadInSeconds = DefaultLeadIn };
+        timing.StoredLeadIn[summary.Id] = 14;
+        using RecordingTimelineCache cache = CreateCache(timing: timing);
 
         RecordingTimelineResult missing = await cache.GetAsync(summary, CancellationToken.None);
         Assert.True(missing.IsPathValid);
@@ -289,7 +280,8 @@ public sealed class RecordingTimelineCacheTests : IDisposable
     public async Task Unsafe_channel_or_session_id_marks_path_invalid_without_reads_or_entry(
         string channel, string sessionId)
     {
-        using RecordingTimelineCache cache = CreateCache();
+        var timing = new InMemorySessionTiming { DefaultLeadInSeconds = DefaultLeadIn };
+        using RecordingTimelineCache cache = CreateCache(timing: timing);
         RecordingSummary unsafeSummary = Summary(sessionId, recording: false) with { Channel = channel };
 
         RecordingTimelineResult result = await cache.GetAsync(unsafeSummary, CancellationToken.None);
@@ -299,7 +291,25 @@ public sealed class RecordingTimelineCacheTests : IDisposable
         Assert.Equal(0, result.Timeline.MediaDuration);
         Assert.Equal(DefaultLeadIn, result.Timeline.LeadInSeconds);
         Assert.Empty(_source.Reads);
+        Assert.Equal(0, timing.Reads);
         Assert.Equal(0, cache.EntryCount);
+    }
+
+    [Fact]
+    public async Task A_query_without_parts_still_reads_timing_once()
+    {
+        RecordingSummary summary = Summary(DefaultId, recording: false);
+        Directory.CreateDirectory(SessionDirectory(DefaultId));
+        var timing = new InMemorySessionTiming { DefaultLeadInSeconds = DefaultLeadIn };
+        timing.StoredLeadIn[summary.Id] = 9;
+        using RecordingTimelineCache cache = CreateCache(timing: timing);
+
+        RecordingTimeline timeline = (await cache.GetAsync(summary, CancellationToken.None)).Timeline;
+
+        Assert.False(timeline.HasParts);
+        Assert.Equal(9, timeline.LeadInSeconds);
+        Assert.Equal(1, timing.Reads);
+        Assert.Equal(SessionDirectory(DefaultId), timing.LastScope?.Folder);
     }
 
     [Fact]
@@ -394,8 +404,16 @@ public sealed class RecordingTimelineCacheTests : IDisposable
         Assert.All(results, timeline => AssertSame(results[0], timeline));
     }
 
-    private RecordingTimelineCache CreateCache(int maxEntries = RecordingTimelineCache.DefaultMaxEntries) =>
-        _records.CreateTimelineCache(_chatOptions, _source, _library, maxEntries: maxEntries);
+    private RecordingTimelineCache CreateCache(
+        int maxEntries = RecordingTimelineCache.DefaultMaxEntries,
+        ISessionTimingReader? timing = null) =>
+        new(
+            _source,
+            _library,
+            timing ?? new InMemorySessionTiming { DefaultLeadInSeconds = DefaultLeadIn },
+            Options.Create(new StorageOptions { RecordingsRoot = _temp.Path }),
+            NullLogger<RecordingTimelineCache>.Instance,
+            maxEntries);
 
     private async Task<RecordingTimeline> GetAsync(
         RecordingTimelineCache cache, string id, bool recording = false)
@@ -425,30 +443,6 @@ public sealed class RecordingTimelineCacheTests : IDisposable
             ? LivePlaylist(10, "init.mp4", segments)
             : Playlist(10, "init.mp4", segments);
         File.WriteAllText(PartPath(part, id), text);
-    }
-
-    private async Task SetChatLeadInAsync(string sessionId, int leadInSeconds)
-    {
-        await using RecordStoreDbContext db = await _records.Contexts.CreateDbContextAsync();
-        ChatSessionRow? row = await db.ChatSessions.FindAsync(sessionId);
-        if (row is null)
-        {
-            db.ChatSessions.Add(new ChatSessionRow
-            {
-                SessionId = sessionId,
-                Source = ChatSources.Anonymous,
-                Transport = "wss",
-                Status = ChatStates.Complete,
-                StartedAt = Start,
-                LeadInSeconds = leadInSeconds,
-            });
-        }
-        else
-        {
-            row.LeadInSeconds = leadInSeconds;
-        }
-
-        await db.SaveChangesAsync();
     }
 
     private static RecordingSummary Summary(string id, bool recording) =>

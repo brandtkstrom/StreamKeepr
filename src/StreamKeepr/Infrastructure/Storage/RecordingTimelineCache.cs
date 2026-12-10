@@ -1,9 +1,7 @@
 using System.Collections.Concurrent;
-using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 using StreamKeepr.Configuration;
 using StreamKeepr.Infrastructure.Media;
-using StreamKeepr.Infrastructure.Records;
 
 namespace StreamKeepr.Infrastructure.Storage;
 
@@ -30,11 +28,11 @@ public readonly record struct RecordingTimelineResult(RecordingTimeline Timeline
 /// and <see cref="Sweep"/> drops sessions that left the library or finished recording after being
 /// read while recording.
 ///
-/// The session's chat lead-in (<c>ChatSessions.LeadInSeconds</c>, falling back to
-/// <see cref="ChatOptions.LeadInSeconds"/>) and captured ad breaks are read fresh per query in one
-/// short-lived record-store context so they never go stale without write-path invalidation. An
-/// unsafe channel or session id returns <see cref="RecordingTimelineResult.IsPathValid"/> false
-/// with an empty timeline without touching disk, cache, or store.
+/// The session's chat lead-in and captured ad breaks come from one <see cref="ISessionTimingReader"/>,
+/// read fresh per query so they never go stale without write-path invalidation; the reader also
+/// supplies the default lead-in a session without a stored value gets. An unsafe channel or session
+/// id returns <see cref="RecordingTimelineResult.IsPathValid"/> false with an empty timeline without
+/// touching disk, cache, or reader.
 ///
 /// The "part unchanged" rule (length and last-write time) is <see cref="PartFileObservation.Matches"/>,
 /// the same rule the live index and the store apply — not a second copy of it.
@@ -46,9 +44,8 @@ public sealed class RecordingTimelineCache : IDisposable
     private readonly ConcurrentDictionary<string, Entry> _entries = new(StringComparer.Ordinal);
     private readonly IPartPlaylistSource _source;
     private readonly RecordingLibrary _library;
-    private readonly IDbContextFactory<RecordStoreDbContext> _contexts;
+    private readonly ISessionTimingReader _timing;
     private readonly IOptions<StorageOptions> _storage;
-    private readonly IOptions<ChatOptions> _chatOptions;
     private readonly ILogger<RecordingTimelineCache> _logger;
     private readonly int _maxEntries;
     private long _accessClock;
@@ -56,18 +53,16 @@ public sealed class RecordingTimelineCache : IDisposable
     public RecordingTimelineCache(
         IPartPlaylistSource source,
         RecordingLibrary library,
-        IDbContextFactory<RecordStoreDbContext> contexts,
+        ISessionTimingReader timing,
         IOptions<StorageOptions> storage,
-        IOptions<ChatOptions> chatOptions,
         ILogger<RecordingTimelineCache> logger,
         int maxEntries = DefaultMaxEntries)
     {
         ArgumentOutOfRangeException.ThrowIfLessThan(maxEntries, 1);
         _source = source ?? throw new ArgumentNullException(nameof(source));
         _library = library ?? throw new ArgumentNullException(nameof(library));
-        _contexts = contexts ?? throw new ArgumentNullException(nameof(contexts));
+        _timing = timing ?? throw new ArgumentNullException(nameof(timing));
         _storage = storage ?? throw new ArgumentNullException(nameof(storage));
-        _chatOptions = chatOptions ?? throw new ArgumentNullException(nameof(chatOptions));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
         _maxEntries = maxEntries;
         _library.Changed += Sweep;
@@ -91,20 +86,18 @@ public sealed class RecordingTimelineCache : IDisposable
                 _storage.Value.RecordingsRoot, summary, out SessionScope? scope))
         {
             return new RecordingTimelineResult(
-                RecordingTimeline.Empty(summary.StartedAt, _chatOptions.Value.LeadInSeconds),
+                RecordingTimeline.Empty(summary.StartedAt, _timing.DefaultLeadInSeconds),
                 IsPathValid: false);
         }
 
         TimelinePart[] parts = await GetPartsAsync(summary.Id, scope.Folder, summary.IsRecording, ct)
             .ConfigureAwait(false);
-
-        (int leadIn, IReadOnlyList<AdBreak> adBreaks) = await ReadSessionTimingAsync(
-                summary.Id, readAdBreaks: parts.Length > 0, ct)
-            .ConfigureAwait(false);
+        SessionTiming timing = await _timing.ReadAsync(scope, ct).ConfigureAwait(false);
 
         RecordingTimeline timeline = parts.Length == 0
-            ? RecordingTimeline.Empty(summary.StartedAt, leadIn)
-            : RecordingTimeline.Create(summary.StartedAt, leadIn, parts, adBreaks);
+            ? RecordingTimeline.Empty(summary.StartedAt, timing.LeadInSeconds)
+            : RecordingTimeline.Create(
+                summary.StartedAt, timing.LeadInSeconds, parts, timing.AdBreaks);
         return new RecordingTimelineResult(timeline, IsPathValid: true);
     }
 
@@ -168,23 +161,6 @@ public sealed class RecordingTimelineCache : IDisposable
         {
             entry.Gate.Release();
         }
-    }
-
-    private async Task<(int LeadInSeconds, IReadOnlyList<AdBreak> AdBreaks)> ReadSessionTimingAsync(
-        string sessionId, bool readAdBreaks, CancellationToken ct)
-    {
-        await using RecordStoreDbContext db = await _contexts.CreateDbContextAsync(ct)
-            .ConfigureAwait(false);
-        int? storedLeadIn = await db.ChatSessions.AsNoTracking()
-            .Where(row => row.SessionId == sessionId)
-            .Select(row => (int?)row.LeadInSeconds)
-            .SingleOrDefaultAsync(ct)
-            .ConfigureAwait(false);
-        int leadIn = storedLeadIn ?? _chatOptions.Value.LeadInSeconds;
-        IReadOnlyList<AdBreak> adBreaks = readAdBreaks
-            ? await AdBreaks.ReadAsync(db, sessionId, ct).ConfigureAwait(false)
-            : [];
-        return (leadIn, adBreaks);
     }
 
     private async Task<PartSnapshot> BuildAsync(
