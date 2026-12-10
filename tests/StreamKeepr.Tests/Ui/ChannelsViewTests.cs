@@ -294,6 +294,8 @@ public sealed class ChannelsViewTests : IDisposable
 
         public bool IsExpired(RecordingSummary session) => throw new NotSupportedException();
 
+        public bool IsExpired(SessionRecord record) => throw new NotSupportedException();
+
         public int CountExpiredUnder(int? days) => throw new NotSupportedException();
 
         public int CountExpiredIfUnkept(string channel) => ExpiredIfUnkept.GetValueOrDefault(channel);
