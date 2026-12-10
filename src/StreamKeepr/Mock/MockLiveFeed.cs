@@ -150,14 +150,14 @@ public sealed class MockLiveFeed(
         foreach (RecordingSummary summary in library.All)
         {
             if (!summary.IsRecording
-                || !RecordingsPath.TryResolveSession(root, summary.Channel, summary.Id, out string directory))
+                || !SessionScope.TryCreate(root, summary, out SessionScope? scope))
             {
                 continue;
             }
 
             try
             {
-                if (await sessions.SummarizeAsync(directory, ct) is { } updated)
+                if (await sessions.SummarizeAsync(scope, ct) is { } updated)
                     library.Upsert(updated);
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException
@@ -165,7 +165,7 @@ public sealed class MockLiveFeed(
             {
                 // The recorder can be mid-write; the next tick retries.
                 logger.LogDebug(
-                    ex, "Mock feed could not summarize the active session at {Directory}.", directory);
+                    ex, "Mock feed could not summarize the active session at {Directory}.", scope.Folder);
             }
         }
     }
@@ -195,12 +195,12 @@ public sealed class MockLiveFeed(
 
         var session = MockCatalog.SessionFor(target, root);
 
-        SemaphoreSlim gate = sessions.LockFor(session.Directory);
+        SemaphoreSlim gate = sessions.LockFor(SessionScope.For(session));
         await gate.WaitAsync(ct);
         try
         {
             library.Remove(session.Id);
-            await sessions.DeleteRecordAsync(session.Id, ct);
+            await sessions.DeleteRecordAsync(SessionScope.For(session), ct);
             if (Directory.Exists(session.Directory))
                 Directory.Delete(session.Directory, recursive: true);
         }

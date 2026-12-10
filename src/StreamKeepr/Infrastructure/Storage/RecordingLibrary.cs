@@ -91,6 +91,10 @@ public sealed class RecordingLibrary(TimeProvider clock, ILogger<RecordingLibrar
     /// change notification. Ends with one Information summary of the recording count and
     /// elapsed time.
     /// </summary>
+    /// <remarks>
+    /// <paramref name="recordingsRoot"/> is only what the load reports: the store resolves every
+    /// session against its configured root, which is the one source of truth (ADR-0021).
+    /// </remarks>
     public async Task LoadAsync(
         string recordingsRoot, SessionStore store, CancellationToken ct)
     {
@@ -99,7 +103,7 @@ public sealed class RecordingLibrary(TimeProvider clock, ILogger<RecordingLibrar
 
         long startedAt = clock.GetTimestamp();
         string root = Path.GetFullPath(recordingsRoot);
-        IReadOnlyList<RecordingSummary> summaries = await store.SummarizeAllAsync(root, ct);
+        IReadOnlyList<RecordingSummary> summaries = await store.SummarizeAllAsync(ct);
 
         int recordingCount;
         lock (_gate)

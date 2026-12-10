@@ -247,7 +247,7 @@ public sealed class MockSeeder(
         }
 
         if (thumbnailImage is not null)
-            await sessions.SaveThumbnailAsync(session.Directory, thumbnailImage, ct);
+            await sessions.SaveThumbnailAsync(SessionScope.For(session), thumbnailImage, ct);
         if (recording.Complete)
             await sessions.FinalizeAsync(session, ct);
     }

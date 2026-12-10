@@ -40,7 +40,7 @@ public sealed partial class RecordingAdminTests
         RecordingAdmin admin = CreateAdmin(
             context, out TestStorageMonitor storage, out TestProgress progress, out _);
         await SeedCompleteAsync(context);
-        SemaphoreSlim gateBefore = context.Store.LockFor(context.Directory);
+        SemaphoreSlim gateBefore = context.Store.LockFor(context.Scope);
         int libraryChanges = 0;
         context.Library.Changed += () => libraryChanges++;
         await progress.SetAsync(context.Session.Id, 1, Ct);
@@ -54,7 +54,7 @@ public sealed partial class RecordingAdminTests
         Assert.Contains(context.Session.Id, progress.Cleared);
         Assert.Equal(1, storage.Refreshes);
         Assert.Equal(1, libraryChanges);
-        Assert.NotSame(gateBefore, context.Store.LockFor(context.Directory));
+        Assert.NotSame(gateBefore, context.Store.LockFor(context.Scope));
     }
 
     [Fact]
@@ -197,7 +197,7 @@ public sealed partial class RecordingAdminTests
         Assert.Equal(1, progress.Get(context.Session.Id));
         Assert.Equal(0, storage.Refreshes);
         context.Records.WritesFailing = false;
-        Assert.NotNull(await context.Store.TryLoadAsync(context.Directory, Ct));
+        Assert.NotNull(await context.Store.TryLoadAsync(context.Scope, Ct));
     }
 
     [Fact]
@@ -315,7 +315,7 @@ public sealed partial class RecordingAdminTests
         using var context = new SessionStoreTestContext();
         RecordingAdmin admin = CreateAdmin(context, out _, out _, out _);
         await SeedCompleteAsync(context);
-        SemaphoreSlim gate = context.Store.LockFor(context.Directory);
+        SemaphoreSlim gate = context.Store.LockFor(context.Scope);
 
         await gate.WaitAsync();
         Task delete;
@@ -516,7 +516,7 @@ public sealed partial class RecordingAdminTests
 
         await admin.SetKeptAsync(context.Session.Id, true, Admin, Ct);
 
-        RecordingSummary? stored = await context.Store.SummarizeAsync(context.Directory, Ct);
+        RecordingSummary? stored = await context.Store.SummarizeAsync(context.Scope, Ct);
         Assert.True(stored!.IsKept);
     }
 
@@ -545,7 +545,7 @@ public sealed partial class RecordingAdminTests
         await context.Store.FinalizeAsync(context.Session, Ct);
         Assert.False(context.Library.Find(context.Session.Id)!.IsRecording);
         Assert.True(context.Library.Find(context.Session.Id)!.IsKept);
-        Assert.True((await context.Store.SummarizeAsync(context.Directory, Ct))!.IsKept);
+        Assert.True((await context.Store.SummarizeAsync(context.Scope, Ct))!.IsKept);
     }
 
     [Fact]

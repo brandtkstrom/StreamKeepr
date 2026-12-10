@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Diagnostics.CodeAnalysis;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using StreamKeepr.Configuration;
@@ -90,10 +91,10 @@ public sealed class LiveIndex
 
         if (!summary.IsRecording)
         {
-            if (!TryResolveDirectory(summary, out string directory))
+            if (!TryResolveScope(summary, out SessionScope? scope))
                 return new LiveIndexLookup.NotFound();
 
-            string indexPath = Path.Combine(directory, SessionStore.IndexFileName);
+            string indexPath = Path.Combine(scope.Folder, SessionStore.IndexFileName);
             return File.Exists(indexPath)
                 ? new LiveIndexLookup.SessionIndex(indexPath)
                 : new LiveIndexLookup.NotFound();
@@ -236,19 +237,19 @@ public sealed class LiveIndex
     private async Task<SessionRead> ReadAsync(
         RecordingSummary summary, Entry? entry, CancellationToken ct)
     {
-        if (!TryResolveDirectory(summary, out string directory) || !Directory.Exists(directory))
+        if (!TryResolveScope(summary, out SessionScope? scope) || !Directory.Exists(scope.Folder))
             return SessionRead.Missing;
 
         // A record-store failure throws: the refresh fails and the last-known-good body stays
         // live instead of being dropped as a deleted session.
-        SessionRecord? record = await _store.TryLoadAsync(directory, ct).ConfigureAwait(false);
+        SessionRecord? record = await _store.TryLoadAsync(scope, ct).ConfigureAwait(false);
         if (record is null)
             return SessionRead.Missing;
 
         if (record.Status == SessionStatus.Complete)
         {
             string? index = await PartPlaylistReader
-                .TryReadAllTextAsync(Path.Combine(directory, SessionStore.IndexFileName), ct)
+                .TryReadAllTextAsync(Path.Combine(scope.Folder, SessionStore.IndexFileName), ct)
                 .ConfigureAwait(false);
             return index is null ? SessionRead.Missing : new SessionRead(SessionReadKind.Complete, index);
         }
@@ -260,7 +261,7 @@ public sealed class LiveIndex
         LiveComposition built = await LiveIndexComposer
             .BuildAsync(
                 entry.Composition,
-                PartPlaylistScan.Observe(directory),
+                PartPlaylistScan.Observe(scope.Folder),
                 _store.MinTargetDuration,
                 _source,
                 ct)
@@ -269,10 +270,10 @@ public sealed class LiveIndex
         return new SessionRead(SessionReadKind.Live, built.Body);
     }
 
-    /// <summary>The session's folder under the recordings root, refusing ids that would leave it.</summary>
-    private bool TryResolveDirectory(RecordingSummary summary, out string directory) =>
-        RecordingsPath.TryResolveSession(
-            _storage.Value.RecordingsRoot, summary.Channel, summary.Id, out directory);
+    /// <summary>The scope of the session's folder, refusing ids that would leave the recordings root.</summary>
+    private bool TryResolveScope(RecordingSummary summary, [NotNullWhen(true)] out SessionScope? scope) =>
+        SessionScope.TryCreate(
+            _storage.Value.RecordingsRoot, summary, out scope);
 
     /// <summary>Removes the entry only if it is still the one this refresh used.</summary>
     private void Remove(string id, Entry entry) =>

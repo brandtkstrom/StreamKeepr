@@ -45,13 +45,11 @@ public sealed class RecoveryServiceTests : IDisposable
         Assert.Equal(older.Id, channel.Finished.Session.Id);
         Assert.True(channel.Finished.Complete);
 
-        SessionRecord? olderManifest = await _context.Store.TryLoadAsync(
-            older.Directory, CancellationToken.None);
+        SessionRecord? olderManifest = await _context.Store.TryLoadAsync(SessionScope.For(older), CancellationToken.None);
         Assert.Equal(SessionStatus.Complete, olderManifest!.Status);
         Assert.True(File.Exists(Path.Combine(older.Directory, SessionStore.IndexFileName)));
 
-        SessionRecord? newerManifest = await _context.Store.TryLoadAsync(
-            newer.Directory, CancellationToken.None);
+        SessionRecord? newerManifest = await _context.Store.TryLoadAsync(SessionScope.For(newer), CancellationToken.None);
         Assert.Equal(SessionStatus.Recording, newerManifest!.Status);
 
         Assert.True(_context.Library.IsLoaded);
@@ -77,8 +75,7 @@ public sealed class RecoveryServiceTests : IDisposable
         Assert.True(channel.Finished.Complete);
         Assert.True(File.Exists(Path.Combine(session.Directory, SessionStore.IndexFileName)));
 
-        SessionRecord? manifest = await _context.Store.TryLoadAsync(
-            session.Directory, CancellationToken.None);
+        SessionRecord? manifest = await _context.Store.TryLoadAsync(SessionScope.For(session), CancellationToken.None);
         Assert.Equal(SessionStatus.Complete, manifest!.Status);
         Assert.True(_context.Library.IsLoaded);
     }
@@ -139,7 +136,7 @@ public sealed class RecoveryServiceTests : IDisposable
         Assert.Null(_context.Library.Find(legacy.Id));
         Assert.False(File.Exists(badTemp));
         Assert.True(File.Exists(Path.Combine(badPart.Directory, "p001_00000.m4s")));
-        Assert.NotNull(await _context.Store.TryLoadAsync(badPart.Directory, CancellationToken.None));
+        Assert.NotNull(await _context.Store.TryLoadAsync(SessionScope.For(badPart), CancellationToken.None));
         Assert.True(_context.Library.IsLoaded);
     }
 
@@ -157,7 +154,7 @@ public sealed class RecoveryServiceTests : IDisposable
         Assert.Null(recovered[Channel].Finished);
         Assert.Null(_context.Library.Find(session.Id));
         Assert.False(Directory.Exists(session.Directory));
-        Assert.NotNull(await _context.Store.TryLoadAsync(session.Directory, CancellationToken.None));
+        Assert.NotNull(await _context.Store.TryLoadAsync(SessionScope.For(session), CancellationToken.None));
     }
 
     [Fact]
@@ -175,8 +172,7 @@ public sealed class RecoveryServiceTests : IDisposable
             new LiveStream("560", "Second title", "Second game", complete.StartedAt, null),
             CancellationToken.None);
         await _context.Store.FinalizeAsync(complete, CancellationToken.None);
-        await _context.Store.SaveThumbnailAsync(
-            complete.Directory, await WriteImageAsync(complete), CancellationToken.None);
+        await _context.Store.SaveThumbnailAsync(SessionScope.For(complete), await WriteImageAsync(complete), CancellationToken.None);
         RecordingSummary before = _context.Library.Find(complete.Id)!;
 
         Session live = CreateSession("561", SessionStoreTestContext.StartedAt.AddHours(1));
@@ -226,7 +222,7 @@ public sealed class RecoveryServiceTests : IDisposable
             [new ChannelEntry(Channel, Paused: true)], CancellationToken.None);
 
         Assert.Equal(session.Id, recovered[Channel].Finished!.Session.Id);
-        SessionRecord? record = await _context.Store.TryLoadAsync(session.Directory, CancellationToken.None);
+        SessionRecord? record = await _context.Store.TryLoadAsync(SessionScope.For(session), CancellationToken.None);
         Assert.Equal(SessionStatus.Complete, record!.Status);
         Assert.Equal(6.0, record.DurationSeconds);
         Assert.False(library.Find(session.Id)!.IsRecording);
@@ -274,7 +270,7 @@ public sealed class RecoveryServiceTests : IDisposable
         Assert.Null(recovered[Channel].Finished);
         Assert.Null(_context.Library.Find(session.Id));
         Assert.True(File.Exists(Path.Combine(session.Directory, "p001_00000.m4s")));
-        Assert.NotNull(await _context.Store.TryLoadAsync(session.Directory, CancellationToken.None));
+        Assert.NotNull(await _context.Store.TryLoadAsync(SessionScope.For(session), CancellationToken.None));
     }
 
     [Fact]
@@ -309,7 +305,7 @@ public sealed class RecoveryServiceTests : IDisposable
         Assert.Null(recovered[Channel].Finished);
         Assert.Null(_context.Library.Find(session.Id));
         Assert.True(_context.Library.IsLoaded);
-        Assert.NotNull(await _context.Store.TryLoadAsync(session.Directory, CancellationToken.None));
+        Assert.NotNull(await _context.Store.TryLoadAsync(SessionScope.For(session), CancellationToken.None));
     }
 
     [Fact]
@@ -349,7 +345,7 @@ public sealed class RecoveryServiceTests : IDisposable
         Assert.False(recovered.ContainsKey(Channel) && recovered[Channel].Finished is not null);
         Assert.Null(_context.Library.Find(session.Id));
         Assert.True(File.Exists(Path.Combine(session.Directory, SessionStore.IndexFileName)));
-        Assert.NotNull(await _context.Store.TryLoadAsync(session.Directory, CancellationToken.None));
+        Assert.NotNull(await _context.Store.TryLoadAsync(SessionScope.For(session), CancellationToken.None));
     }
 
     [Fact]
@@ -447,7 +443,7 @@ public sealed class RecoveryServiceTests : IDisposable
         Assert.Equal(1, channel.Unfinished.NextPart);
         Assert.Equal(older.Id, channel.Finished!.Session.Id);
         Assert.True(Directory.Exists(newest.Directory));
-        Assert.NotNull(await _context.Store.TryLoadAsync(newest.Directory, CancellationToken.None));
+        Assert.NotNull(await _context.Store.TryLoadAsync(SessionScope.For(newest), CancellationToken.None));
     }
 
     [Fact]
@@ -481,8 +477,7 @@ public sealed class RecoveryServiceTests : IDisposable
         Assert.Null(recovered[Channel].Unfinished);
         Assert.NotNull(recovered[Channel].Finished);
         Assert.True(recovered[Channel].Finished!.Complete);
-        SessionRecord? manifest = await _context.Store.TryLoadAsync(
-            session.Directory, CancellationToken.None);
+        SessionRecord? manifest = await _context.Store.TryLoadAsync(SessionScope.For(session), CancellationToken.None);
         Assert.Equal(SessionStatus.Complete, manifest!.Status);
         Assert.False(_context.Library.Find(session.Id)!.IsRecording);
     }
@@ -500,8 +495,7 @@ public sealed class RecoveryServiceTests : IDisposable
         Assert.Null(recovered[Channel].Unfinished);
         Assert.Null(recovered[Channel].Finished);
 
-        SessionRecord? manifest = await _context.Store.TryLoadAsync(
-            session.Directory, CancellationToken.None);
+        SessionRecord? manifest = await _context.Store.TryLoadAsync(SessionScope.For(session), CancellationToken.None);
         Assert.Equal(SessionStatus.Complete, manifest!.Status);
         Assert.True(File.Exists(Path.Combine(session.Directory, SessionStore.IndexFileName)));
     }
@@ -588,7 +582,7 @@ public sealed class RecoveryServiceTests : IDisposable
         Assert.True(finished.Complete);
         Assert.Equal(2, finished.NextPart);
 
-        SessionRecord record = (await _context.Store.TryLoadAsync(session.Directory, CancellationToken.None))!;
+        SessionRecord record = (await _context.Store.TryLoadAsync(SessionScope.For(session), CancellationToken.None))!;
         Assert.Equal(SessionStatus.Complete, record.Status);
         Assert.Equal(6.0, record.DurationSeconds);
         Assert.Equal(1, record.PartCount);
@@ -616,7 +610,7 @@ public sealed class RecoveryServiceTests : IDisposable
         Assert.Null(recovered[Channel].Unfinished);
         Assert.Equal(session.Id, recovered[Channel].Finished!.Session.Id);
         Assert.Equal(2, recovered[Channel].Finished!.NextPart);
-        SessionRecord record = (await _context.Store.TryLoadAsync(session.Directory, CancellationToken.None))!;
+        SessionRecord record = (await _context.Store.TryLoadAsync(SessionScope.For(session), CancellationToken.None))!;
         Assert.Equal(SessionStatus.Complete, record.Status);
         Assert.Equal(6.0, record.DurationSeconds);
         Assert.False(library.Find(session.Id)!.IsRecording);
@@ -641,7 +635,7 @@ public sealed class RecoveryServiceTests : IDisposable
             await recovery.RecoverAsync(Watched, CancellationToken.None);
 
         Assert.Equal(3, recovered[Channel].Finished!.NextPart);
-        SessionRecord record = (await _context.Store.TryLoadAsync(session.Directory, CancellationToken.None))!;
+        SessionRecord record = (await _context.Store.TryLoadAsync(SessionScope.For(session), CancellationToken.None))!;
         Assert.Equal(SessionStatus.Complete, record.Status);
         Assert.Equal(12.0, record.DurationSeconds);
         Assert.Equal(2, record.PartCount);
@@ -669,7 +663,7 @@ public sealed class RecoveryServiceTests : IDisposable
         Assert.Null(recovered[Channel].Finished);
         Assert.Null(library.Find(session.Id));
         Assert.False(Directory.Exists(session.Directory));
-        SessionRecord? record = await _context.Store.TryLoadAsync(session.Directory, CancellationToken.None);
+        SessionRecord? record = await _context.Store.TryLoadAsync(SessionScope.For(session), CancellationToken.None);
         Assert.Equal(SessionStatus.Recording, record!.Status);
     }
 
@@ -686,7 +680,7 @@ public sealed class RecoveryServiceTests : IDisposable
 
         await _recovery.RecoverAsync(Watched, CancellationToken.None);
 
-        Assert.Null(await _context.Store.TryLoadAsync(empty.Directory, CancellationToken.None));
+        Assert.Null(await _context.Store.TryLoadAsync(SessionScope.For(empty), CancellationToken.None));
         await using (var db = await _context.RecordStore.Contexts.CreateDbContextAsync())
         {
             Assert.Equal(0, db.SessionMetadataChanges.Count(change => change.SessionId == empty.Id));
@@ -712,7 +706,7 @@ public sealed class RecoveryServiceTests : IDisposable
         await _recovery.RecoverAsync(Watched, CancellationToken.None);
 
         Assert.True(File.Exists(Path.Combine(older.Directory, "p001_00000.m4s")));
-        Assert.NotNull(await _context.Store.TryLoadAsync(older.Directory, CancellationToken.None));
+        Assert.NotNull(await _context.Store.TryLoadAsync(SessionScope.For(older), CancellationToken.None));
         Assert.Null(_context.Library.Find(older.Id));
     }
 
@@ -734,7 +728,7 @@ public sealed class RecoveryServiceTests : IDisposable
         Assert.Null(recovered[Channel].Finished);
         Assert.True(File.Exists(Path.Combine(session.Directory, "p001_00000.m4s")));
         Assert.True(File.Exists(Path.Combine(session.Directory, "init_001.mp4")));
-        Assert.NotNull(await _context.Store.TryLoadAsync(session.Directory, CancellationToken.None));
+        Assert.NotNull(await _context.Store.TryLoadAsync(SessionScope.For(session), CancellationToken.None));
         Assert.Null(_context.Library.Find(session.Id));
     }
 
@@ -772,6 +766,61 @@ public sealed class RecoveryServiceTests : IDisposable
     {
         LiveStream live = new(streamId, $"Title {streamId}", "Just Chatting", startedAt, null);
         return Session.For(live, channel, _context.Root);
+    }
+
+    [Fact]
+    public async Task A_session_with_an_unreadable_part_is_skipped_and_left_intact()
+    {
+        if (OperatingSystem.IsWindows())
+            return;
+
+        Session session = CreateSession("444", SessionStoreTestContext.StartedAt);
+        await WriteRecordingAsync(session, "444");
+        string part = Path.Combine(session.Directory, "p001.m3u8");
+        string media = Path.Combine(session.Directory, "p001_00000.m4s");
+        File.SetUnixFileMode(part, UnixFileMode.None);
+        try
+        {
+            IReadOnlyDictionary<string, RecoveredChannel> recovered =
+                await _recovery.RecoverAsync(Watched, CancellationToken.None);
+
+            RecoveredChannel channel = recovered[Channel];
+            Assert.Null(channel.Unfinished);
+            Assert.Null(channel.Finished);
+            // Recovery deletes unreferenced media only after a successful scan, so a session it
+            // could not read must still hold every file it started with.
+            Assert.True(File.Exists(media));
+            SessionRecord? manifest = await _context.Store.TryLoadAsync(SessionScope.For(session), CancellationToken.None);
+            Assert.Equal(SessionStatus.Recording, manifest!.Status);
+        }
+        finally
+        {
+            File.SetUnixFileMode(part, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+        }
+    }
+
+    [Fact]
+    public async Task A_session_with_a_part_that_is_not_whole_is_skipped_and_left_intact()
+    {
+        Session session = CreateSession("777", SessionStoreTestContext.StartedAt);
+        await WriteRecordingAsync(session, "777");
+        string part = Path.Combine(session.Directory, "p001.m3u8");
+        string whole = await File.ReadAllTextAsync(part, CancellationToken.None);
+        string media = Path.Combine(session.Directory, "p001_00000.m4s");
+        // Unterminated last line: the recorder is still appending to this part.
+        await File.WriteAllTextAsync(part, whole[..^1], CancellationToken.None);
+
+        IReadOnlyDictionary<string, RecoveredChannel> recovered =
+            await _recovery.RecoverAsync(Watched, CancellationToken.None);
+
+        RecoveredChannel channel = recovered[Channel];
+        Assert.Null(channel.Unfinished);
+        Assert.Null(channel.Finished);
+        // Cleanup deletes media the playlist does not list; a part still being written lists less
+        // than it holds, so the session has to keep every file it started with.
+        Assert.True(File.Exists(media));
+        SessionRecord? manifest = await _context.Store.TryLoadAsync(SessionScope.For(session), CancellationToken.None);
+        Assert.Equal(SessionStatus.Recording, manifest!.Status);
     }
 
     private async Task WriteRecordingAsync(

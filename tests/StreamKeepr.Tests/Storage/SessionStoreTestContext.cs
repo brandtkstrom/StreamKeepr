@@ -74,11 +74,15 @@ internal sealed class SessionStoreTestContext : IDisposable
     public SessionStore CreateStore(RecordingLibrary library) =>
         new(
             Options.Create(new RecorderOptions { SegmentSeconds = _segmentSeconds }),
+            Options.Create(new StorageOptions { RecordingsRoot = Root }),
             Records,
             library,
             Clock,
             _loggers.CreateLogger<SessionStore>(),
             _retryDelay);
+
+    /// <summary>The session's identity, for the store's path-addressed methods.</summary>
+    public SessionScope Scope => SessionScope.For(Session);
 
     public RecordingLibrary CreateLibrary() =>
         new(Clock, _loggers.CreateLogger<RecordingLibrary>());

@@ -26,7 +26,7 @@ public sealed class RecordingLibraryLoadTests
             context.Session, context.Metadata("Changed", "New game"), CancellationToken.None);
         string image = Path.Combine(context.Directory, "grab.jpg");
         await File.WriteAllBytesAsync(image, new byte[5]);
-        await context.Store.SaveThumbnailAsync(context.Directory, image, CancellationToken.None);
+        await context.Store.SaveThumbnailAsync(context.Scope, image, CancellationToken.None);
         context.Clock.Advance(TimeSpan.FromMinutes(1));
         await context.Store.FinalizeAsync(context.Session, CancellationToken.None);
 
@@ -144,7 +144,7 @@ public sealed class RecordingLibraryLoadTests
 
         Assert.True(library.IsLoaded);
         Assert.Null(library.Find(context.Session.Id));
-        Assert.NotNull(await context.Store.TryLoadAsync(context.Directory, CancellationToken.None));
+        Assert.NotNull(await context.Store.TryLoadAsync(context.Scope, CancellationToken.None));
     }
 
     [Fact]

@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using System.Text.RegularExpressions;
 
 namespace StreamKeepr.Domain;
@@ -13,7 +14,7 @@ public sealed record Session(
         @"^\d{8}T\d{6}Z_\d+$", RegexOptions.CultureInvariant);
 
     /// <summary>True for the <see cref="For"/> id shape; used to reject unsafe public request ids.</summary>
-    public static bool IsValidId(string id) => IdPattern.IsMatch(id);
+    public static bool IsValidId([NotNullWhen(true)] string? id) => id is not null && IdPattern.IsMatch(id);
 
     /// <summary>
     /// Creates the session for a live stream. <paramref name="channel"/> is a validated Twitch

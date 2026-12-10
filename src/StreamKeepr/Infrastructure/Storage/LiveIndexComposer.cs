@@ -1,4 +1,6 @@
 using System.Collections.Immutable;
+using System.Runtime.ExceptionServices;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace StreamKeepr.Infrastructure.Storage;
 
@@ -48,7 +50,7 @@ internal static class LiveIndexComposer
 
             if (known is not null)
             {
-                if (known.Matches(file.Length, file.LastWriteTicks))
+                if (known.Matches(file))
                 {
                     next.Add(known);
                     continue;
@@ -60,18 +62,17 @@ internal static class LiveIndexComposer
                 bool mayHaveGrown = isLast || file.PartNumber == previousLastPart;
                 if (!mayHaveGrown)
                 {
-                    next.Add(known with
-                    {
-                        Length = file.Length,
-                        LastWriteTicks = file.LastWriteTicks,
-                    });
+                    next.Add(known with { Observation = file });
                     changed = true;
                     continue;
                 }
             }
 
-            string content = await source.ReadAsync(file.Path, ct).ConfigureAwait(false);
-            if (!PlaylistStitcher.IsCompletePart(content))
+            PartRead read = await SessionParts.ReadOneAsync(file, source, ct).ConfigureAwait(false);
+            if (read.Unreadable)
+                ExceptionDispatchInfo.Capture(read.Failure).Throw();
+
+            if (read.Health == PartHealth.Malformed)
             {
                 // FFmpeg renames whole part playlists into place, so a partial or malformed one
                 // breaks the recorder contract. Fail the build: the caller keeps its last good
@@ -80,10 +81,7 @@ internal static class LiveIndexComposer
                     $"Part playlist {file.Path} is incomplete or is not an HLS playlist.");
             }
 
-            next.Add(new PartSnapshot(
-                PlaylistStitcher.ParsePart(file.PartNumber, content),
-                file.Length,
-                file.LastWriteTicks));
+            next.Add(new PartSnapshot(read.Parsed, file));
             changed = true;
         }
 

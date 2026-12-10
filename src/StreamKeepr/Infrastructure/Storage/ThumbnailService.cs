@@ -94,8 +94,8 @@ public sealed class ThumbnailService(
 
     private async Task TryGrabAsync(RecordingSummary summary, CancellationToken stoppingToken)
     {
-        if (!RecordingsPath.TryResolveSession(
-                storage.Value.RecordingsRoot, summary.Channel, summary.Id, out string directory))
+        if (!SessionScope.TryCreate(
+                storage.Value.RecordingsRoot, summary, out SessionScope? scope))
         {
             return;
         }
@@ -118,10 +118,10 @@ public sealed class ThumbnailService(
             using (var timeout = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken))
             {
                 timeout.CancelAfter(GrabTimeout);
-                await FrameGrab.RunAsync(recorder.Value.FfmpegPath, directory, files, temp, timeout.Token);
+                await FrameGrab.RunAsync(recorder.Value.FfmpegPath, scope.Folder, files, temp, timeout.Token);
             }
 
-            if (await store.SaveThumbnailAsync(directory, temp, stoppingToken))
+            if (await store.SaveThumbnailAsync(scope, temp, stoppingToken))
                 logger.LogInformation("Saved a thumbnail for {RecordingId} from {Segment}.", summary.Id, files.Media);
 
             _failures.Remove(summary.Id);

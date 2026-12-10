@@ -90,7 +90,7 @@ The cap and the purge (ADR-0009 on these rows):
 
 Two per-session synchronisation primitives exist:
 
-- `SessionStore.LockFor(sessionDir)` — the record/lifecycle lock (still called the manifest lock below). It guards read-modify-write of the session record, lifecycle mutations, the append-only sidecars, and the final write of the index.
+- `SessionStore.LockFor(scope)` — the record/lifecycle lock (still called the manifest lock below). It guards read-modify-write of the session record, lifecycle mutations, the append-only sidecars, and the final write of the index. The key is `SessionScope.Folder`, which is why a scope must be canonical: `SessionScope.For(session)` and an address resolved by `SessionScope.TryCreate` produce the same string, so they produce the same lock.
 - The `LiveIndex` refresh gate — a per-session single-flight gate for background live-playlist builds. It guards no file; it only decides which refresh runs.
 
 | Operation | Lock | Notes |
@@ -104,7 +104,7 @@ Two per-session synchronisation primitives exist:
 | Recovery finalize | manifest | Calls `FinalizeAsync`. |
 | `LiveIndex.RefreshOneAsync` | refresh gate | `WaitAsync(0)` single-flight: a busy session skips the tick. The gate also serializes the session's `LiveComposition` build. Never takes `LockFor`. |
 | `ThumbnailService` live read | refresh gate, then manifest | `GetOrRefreshAsync` takes and releases the refresh gate; only then does `SaveThumbnailAsync` take the manifest lock. Never both. |
-| `TryLoadAsync` | none | Read-only record read by session folder; used by the refresher and recording admin. A record-store failure throws. |
+| `TryLoadAsync` | none | Read-only record read by `SessionScope`; used by the refresher and recording admin. A record-store failure throws. |
 | `SaveThumbnailAsync` | manifest | Checks the record still exists, renames the image to `thumb.jpg` without overwrite, sets `HasThumbnail`, updates the library. |
 
 Rules:
@@ -125,7 +125,7 @@ Rules:
 
 - Header: `#EXTM3U`, `#EXT-X-VERSION:7`, `#EXT-X-TARGETDURATION`, `#EXT-X-MEDIA-SEQUENCE:0`, `#EXT-X-PLAYLIST-TYPE:EVENT`, `#EXT-X-INDEPENDENT-SEGMENTS`.
 - For each part in ascending numeric part order, strip the part header tags (`#EXTM3U`, version, target duration, media sequence, playlist type, independent segments, ENDLIST) and keep the body, including the part's `#EXT-X-MAP` and `#EXT-X-PROGRAM-DATE-TIME`.
-- A part has segments only when `PlaylistStitcher.ParsePart` finds at least one complete segment line (`ParsedPart.HasSegments`); this is the one definition the store, finalize, recovery, and the live index use. Insert `#EXT-X-DISCONTINUITY` between parts that have segments; a part without segments adds no body and no discontinuity.
+- A part has segments only when `PlaylistStitcher.ParsePart` finds at least one complete segment line (`ParsedPart.HasSegments`). Session parts are observed, opened and classified in one place, `SessionParts`, which gives each part a Part health (`Healthy`, `Empty`, `Malformed`, `Unreadable`) and never writes a log line about one; the store, finalize, recovery, the live index and the recording timeline each read that verdict and keep their own reaction. A part that is not whole is never published: finalize refuses one when it has parts to publish, and recovery leaves such a session for the next pass, because both would otherwise drop media the unfinished tail still holds. Insert `#EXT-X-DISCONTINUITY` between parts that have segments; a part without segments adds no body and no discontinuity.
 - Keep every line through the last segment URI; drop a trailing `#EXTINF` without a URI.
 - Append `#EXT-X-ENDLIST` only when `final` is true.
 - Use `\n` line endings and invariant formatting.
@@ -152,14 +152,14 @@ Live snapshot:
 - `LiveIndex` is a singleton with one entry per live session id: a single-flight refresh gate, the `LiveComposition` the last build produced, the published immutable `LiveIndexSnapshot` (`Id`, `Body`, pre-encoded UTF-8 `Utf8`, `PublishedAt`), and the refresh backoff. Publishing swaps the snapshot reference atomically; a reader never observes a partial body.
 - `LiveIndexRefresher` is a hosted `BackgroundService`. After the supervisor's recovery has loaded the library, it calls `LiveIndex.RefreshAllAsync` immediately and then every `LivePlaylist:RefreshSeconds` (default 1). A busy session skips the tick rather than queueing.
 - `IPartPlaylistSource` (one part's text) is the module's only internal seam; production reads through `PartPlaylistReader`, and tests count, fail, or hold reads with one shared double. Everything else is tested against real session folders.
-- A refresh reads the session record, then the part playlists through `PartPlaylistReader` (read/write/delete sharing, `FileOptions.Asynchronous`, `StreamReader` and the token) without the manifest lock. `SessionStore.StitchLiveAsync` no longer exists.
+- A refresh reads the session record, then the part playlists through `PartPlaylistReader` (read/write/delete sharing, `FileOptions.Asynchronous`, `StreamReader` and the token) without the manifest lock, classifying each part through `SessionParts`. `SessionStore.StitchLiveAsync` no longer exists.
 - Per session, the entry keeps an immutable `LiveComposition(ImmutableArray<PartSnapshot> Parts, string Body)`. A `PartSnapshot` holds the `ParsedPart` plus the file length and last-write ticks. The refresh gate serializes builds.
 - A refresh enumerates only `pNNN.m3u8` (never `*.tmp`) and stats every part. When every `(length, lastWriteUtc)` matches the snapshot, it returns the cached `Body` with zero part-content reads and without taking `LockFor`.
 - Only the active last part may still grow. It is read through `PartPlaylistReader`; once a new part appears, the previous last part is read once more in case it received its final segments. Every other closed part is served from the snapshot and is never re-read, even if its file changes.
 - Any change (a grown, truncated, or rewritten last part, a new, deleted, or inserted part, or a target-duration change) renders `Body` from the parsed parts in memory with `PlaylistStitcher.Render`, the same renderer the session index uses, never by re-reading closed parts. The live index therefore equals a full stitch of the same parts by construction. Rendering the whole body is cheap next to publishing it, which already encodes the whole body; #243's cost was disk I/O and the session lock, which these read rules avoid.
 - A new last part with segments adds exactly one `#EXT-X-DISCONTINUITY` before its `#EXT-X-MAP`/body. A header-only new part adds nothing and contributes no discontinuity.
 - `PlaylistStitcher.ParsePart` is the single part parser used by both `Stitch` and the live index. It requires a terminating line feed before accepting the last line, so a trailing `#EXTINF` or an unterminated URI is never exposed.
-- A changed part that is unreadable or is not a complete playlist (`PlaylistStitcher.IsCompletePart`: `#EXTM3U` plus a terminating line feed) fails the build with `InvalidDataException`. FFmpeg renames whole part playlists into place, so this is a recorder-contract violation: `LiveIndex` treats it as a refresh failure (logged, backed off) and keeps its last-known-good body; no partial or corrupt body is published.
+- A changed part is read once through `SessionParts.ReadOneAsync`, which returns its Part health and parse. A `Malformed` part (not `#EXTM3U` plus a terminating line feed) fails the build with `InvalidDataException`; an `Unreadable` one propagates its read failure unchanged. FFmpeg renames whole part playlists into place, so a malformed one is a recorder-contract violation: `LiveIndex` treats it as a refresh failure (logged, backed off) and keeps its last-known-good body; no partial or corrupt body is published.
 - A target-duration raise changes the header of the next rendered body.
 - When a session leaves the live set (finalize or delete), its entry is removed, including its failure backoff. Reopen starts a new entry from a Recording summary and rebuilds from disk.
 - A refresh constructs the new composition and snapshot off to the side and publishes the snapshot atomically. A failed or timed-out read publishes nothing and keeps the last-known-good body.

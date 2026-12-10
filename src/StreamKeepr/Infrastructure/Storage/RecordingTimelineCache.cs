@@ -36,8 +36,8 @@ public readonly record struct RecordingTimelineResult(RecordingTimeline Timeline
 /// unsafe channel or session id returns <see cref="RecordingTimelineResult.IsPathValid"/> false
 /// with an empty timeline without touching disk, cache, or store.
 ///
-/// The "part unchanged" rule (length and last-write time) mirrors <see cref="LiveIndexComposer"/>;
-/// change both together.
+/// The "part unchanged" rule (length and last-write time) is <see cref="PartFileObservation.Matches"/>,
+/// the same rule the live index and the store apply — not a second copy of it.
 /// </remarks>
 public sealed class RecordingTimelineCache : IDisposable
 {
@@ -87,15 +87,15 @@ public sealed class RecordingTimelineCache : IDisposable
     {
         ArgumentNullException.ThrowIfNull(summary);
 
-        if (!RecordingsPath.TryResolveSession(
-                _storage.Value.RecordingsRoot, summary.Channel, summary.Id, out string directory))
+        if (!SessionScope.TryCreate(
+                _storage.Value.RecordingsRoot, summary, out SessionScope? scope))
         {
             return new RecordingTimelineResult(
                 RecordingTimeline.Empty(summary.StartedAt, _chatOptions.Value.LeadInSeconds),
                 IsPathValid: false);
         }
 
-        TimelinePart[] parts = await GetPartsAsync(summary.Id, directory, summary.IsRecording, ct)
+        TimelinePart[] parts = await GetPartsAsync(summary.Id, scope.Folder, summary.IsRecording, ct)
             .ConfigureAwait(false);
 
         (int leadIn, IReadOnlyList<AdBreak> adBreaks) = await ReadSessionTimingAsync(
@@ -224,20 +224,29 @@ public sealed class RecordingTimelineCache : IDisposable
 
     private async Task<ParseOutcome> TryParseAsync(PartFileObservation observation, CancellationToken ct)
     {
-        string text;
-        try
+        PartRead read = await SessionParts.ReadOneAsync(observation, _source, ct).ConfigureAwait(false);
+        if (read.Unreadable)
         {
-            text = await _source.ReadAsync(observation.Path, ct).ConfigureAwait(false);
+            _logger.LogWarning(
+                read.Failure,
+                "Part playlist {Path} could not be read; omitted from timeline.",
+                observation.Path);
+            return ParseOutcome.Retry;
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+
+        if (read.Health == PartHealth.Malformed)
         {
-            _logger.LogWarning(ex, "Part playlist {Path} could not be read; omitted from timeline.", observation.Path);
+            // FFmpeg renames a part into place only when whole, so a part that is not whole is
+            // still being written: retry it instead of contributing a truncated tail.
+            _logger.LogWarning(
+                "Part playlist {Path} is not whole yet; omitted from timeline.",
+                observation.Path);
             return ParseOutcome.Retry;
         }
 
         try
         {
-            PlaylistTimeline timeline = PlaylistTimeline.Parse(text);
+            PlaylistTimeline timeline = PlaylistTimeline.Parse(read.Text);
             return new ParseOutcome(
                 false, new TimelinePart(observation.PartNumber, timeline.FirstProgramDateTime, timeline.Duration));
         }
@@ -298,7 +307,7 @@ public sealed class RecordingTimelineCache : IDisposable
 
             for (int i = 0; i < Observed.Count; i++)
             {
-                if (!SameFile(Observed[i], now[i]))
+                if (!Observed[i].Matches(now[i]))
                     return false;
             }
 
@@ -306,13 +315,7 @@ public sealed class RecordingTimelineCache : IDisposable
         }
 
         public CachedPart? Reusable(PartFileObservation observation) =>
-            Parts.FirstOrDefault(part => SameFile(part.Observation, observation));
-
-        /// <summary>Same part with the same length and last write; the folder is compared once.</summary>
-        private static bool SameFile(PartFileObservation left, PartFileObservation right) =>
-            left.PartNumber == right.PartNumber
-            && left.Length == right.Length
-            && left.LastWriteTicks == right.LastWriteTicks;
+            Parts.FirstOrDefault(part => part.Observation.Matches(observation));
     }
 
     private sealed class Entry

@@ -16,7 +16,7 @@ public sealed class SessionStoreRecordTests
         Assert.True(Directory.Exists(context.Directory));
         Assert.False(File.Exists(Path.Combine(context.Directory, "session.json")));
 
-        SessionRecord? record = await context.Store.TryLoadAsync(context.Directory, CancellationToken.None);
+        SessionRecord? record = await context.Store.TryLoadAsync(context.Scope, CancellationToken.None);
         Assert.NotNull(record);
         Assert.Equal(SessionStatus.Recording, record.Status);
         Assert.Equal(context.Session.Id, record.Id);
@@ -45,7 +45,7 @@ public sealed class SessionStoreRecordTests
         await context.Store.AppendMetadataAsync(
             context.Session, context.Metadata("New title", "New game"), CancellationToken.None);
 
-        SessionRecord? record = await context.Store.TryLoadAsync(context.Directory, CancellationToken.None);
+        SessionRecord? record = await context.Store.TryLoadAsync(context.Scope, CancellationToken.None);
 
         Assert.NotNull(record);
         Assert.Collection(
@@ -68,12 +68,12 @@ public sealed class SessionStoreRecordTests
     {
         using var context = new SessionStoreTestContext();
 
-        Assert.Null(await context.Store.TryLoadAsync(context.Directory, CancellationToken.None));
+        Assert.Null(await context.Store.TryLoadAsync(context.Scope, CancellationToken.None));
 
         // A folder alone, such as a legacy recording, is not a session.
         Directory.CreateDirectory(context.Directory);
         await File.WriteAllTextAsync(Path.Combine(context.Directory, "session.json"), "{}");
-        Assert.Null(await context.Store.TryLoadAsync(context.Directory, CancellationToken.None));
+        Assert.Null(await context.Store.TryLoadAsync(context.Scope, CancellationToken.None));
     }
 
     [Fact]
@@ -95,7 +95,7 @@ public sealed class SessionStoreRecordTests
         await context.Store.OpenAsync(
             context.Session, context.Metadata("Ignored on reopen", "Ignored"), CancellationToken.None);
 
-        SessionRecord? record = await context.Store.TryLoadAsync(context.Directory, CancellationToken.None);
+        SessionRecord? record = await context.Store.TryLoadAsync(context.Scope, CancellationToken.None);
         Assert.NotNull(record);
         Assert.Equal(SessionStatus.Recording, record.Status);
         Assert.Null(record.EndedAt);
@@ -117,7 +117,7 @@ public sealed class SessionStoreRecordTests
 
         // Open on an existing session must call the lock-free reopen core. If it called the
         // public ReopenAsync after taking the lock, this second open would wait forever.
-        var gate = context.Store.LockFor(context.Directory);
+        var gate = context.Store.LockFor(context.Scope);
         await gate.WaitAsync();
         try
         {
@@ -134,7 +134,7 @@ public sealed class SessionStoreRecordTests
                 gate.Release();
         }
 
-        SessionRecord? record = await context.Store.TryLoadAsync(context.Directory, CancellationToken.None);
+        SessionRecord? record = await context.Store.TryLoadAsync(context.Scope, CancellationToken.None);
         Assert.NotNull(record);
         Assert.Single(record.Metadata);
     }
@@ -149,12 +149,12 @@ public sealed class SessionStoreRecordTests
             context.Store.OpenAsync(context.Session, context.Live, CancellationToken.None));
 
         context.Records.WritesFailing = false;
-        Assert.Null(await context.Store.TryLoadAsync(context.Directory, CancellationToken.None));
+        Assert.Null(await context.Store.TryLoadAsync(context.Scope, CancellationToken.None));
         Assert.Empty(context.Library.All);
 
         // The next attempt opens normally over the folder the failed one left.
         await context.Store.OpenAsync(context.Session, context.Live, CancellationToken.None);
-        Assert.NotNull(await context.Store.TryLoadAsync(context.Directory, CancellationToken.None));
+        Assert.NotNull(await context.Store.TryLoadAsync(context.Scope, CancellationToken.None));
     }
 
     [Fact]
@@ -169,7 +169,7 @@ public sealed class SessionStoreRecordTests
                 context.Session, context.Metadata("Never written", "Never"), CancellationToken.None));
 
         context.Records.WritesFailing = false;
-        SessionRecord? record = await context.Store.TryLoadAsync(context.Directory, CancellationToken.None);
+        SessionRecord? record = await context.Store.TryLoadAsync(context.Scope, CancellationToken.None);
         Assert.NotNull(record);
         Assert.Equal("A stream", Assert.Single(record.Metadata).Title);
         Assert.Equal("A stream", Assert.Single(context.Library.All).Title);
@@ -187,7 +187,7 @@ public sealed class SessionStoreRecordTests
             context.Store.FinalizeAsync(context.Session, CancellationToken.None));
 
         context.Records.WritesFailing = false;
-        SessionRecord? record = await context.Store.TryLoadAsync(context.Directory, CancellationToken.None);
+        SessionRecord? record = await context.Store.TryLoadAsync(context.Scope, CancellationToken.None);
         Assert.NotNull(record);
         Assert.Equal(SessionStatus.Recording, record.Status);
         Assert.Null(record.DurationSeconds);
@@ -207,7 +207,7 @@ public sealed class SessionStoreRecordTests
             context.Store.ReopenAsync(context.Session, CancellationToken.None));
 
         context.Records.WritesFailing = false;
-        SessionRecord? record = await context.Store.TryLoadAsync(context.Directory, CancellationToken.None);
+        SessionRecord? record = await context.Store.TryLoadAsync(context.Scope, CancellationToken.None);
         Assert.NotNull(record);
         Assert.Equal(SessionStatus.Complete, record.Status);
         Assert.Equal(6.0, record.DurationSeconds);
@@ -224,7 +224,7 @@ public sealed class SessionStoreRecordTests
             context.Store.OpenAsync(context.Session, context.Live, CancellationToken.None)))
             .WaitAsync(TimeSpan.FromSeconds(10));
 
-        SessionRecord? record = await context.Store.TryLoadAsync(context.Directory, CancellationToken.None);
+        SessionRecord? record = await context.Store.TryLoadAsync(context.Scope, CancellationToken.None);
         Assert.NotNull(record);
         var entry = Assert.Single(record.Metadata);
         Assert.Equal("A stream", entry.Title);

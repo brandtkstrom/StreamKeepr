@@ -52,7 +52,7 @@ public sealed class ChannelCoordinatorTests
             context.Status, Channel, status => status.State is DvrState.Recording);
 
         // StartRecorder is only reachable after OpenSession records the session.
-        Assert.NotNull(await context.Store.TryLoadAsync(context.SessionDirectory, CancellationToken.None));
+        Assert.NotNull(await context.Store.TryLoadAsync(context.Scope, CancellationToken.None));
         Assert.Equal(call.Job, snapshot.ActiveJob);
 
         call.ReportProgress?.Invoke(call.Job, 4096, TimeSpan.FromSeconds(2));
@@ -143,7 +143,7 @@ public sealed class ChannelCoordinatorTests
         Assert.False(string.IsNullOrEmpty(snapshot.LastError));
         Assert.False(context.Recorder.Started.TryRead(out _));
         context.Records.WritesFailing = false;
-        Assert.Null(await context.Store.TryLoadAsync(context.SessionDirectory, CancellationToken.None));
+        Assert.Null(await context.Store.TryLoadAsync(context.Scope, CancellationToken.None));
     }
 
     [Fact]
@@ -171,8 +171,7 @@ public sealed class ChannelCoordinatorTests
         await context.Coordinator.PublishAsync(new DvrEvent.StopRequested());
         await context.StopAsync();
         context.Records.WritesFailing = false;
-        SessionRecord? record = await context.Store.TryLoadAsync(
-            context.SessionDirectory, CancellationToken.None);
+        SessionRecord? record = await context.Store.TryLoadAsync(context.Scope, CancellationToken.None);
         Assert.Equal("A stream", Assert.Single(record!.Metadata).Title);
     }
 
@@ -387,8 +386,7 @@ public sealed class ChannelCoordinatorTests
             context.Status, Channel, status => !string.IsNullOrEmpty(status.LastError));
 
         Assert.IsType<DvrState.Idle>(snapshot.State);
-        SessionRecord? manifest = await context.Store.TryLoadAsync(
-            context.SessionDirectory, CancellationToken.None);
+        SessionRecord? manifest = await context.Store.TryLoadAsync(context.Scope, CancellationToken.None);
         Assert.NotNull(manifest);
         Assert.Equal(SessionStatus.Recording, manifest!.Status);
         Assert.False(File.Exists(
@@ -727,6 +725,9 @@ public sealed class ChannelCoordinatorTests
         public static readonly DateTimeOffset StartedAt =
             new(2026, 11, 10, 16, 30, 0, TimeSpan.Zero);
 
+        /// <summary>The session this channel records into, for the store's path-addressed calls.</summary>
+        public SessionScope Scope => SessionScope.For(Session.For(Live, Channel, Root));
+
         public Context(
             IRetryJitter? jitter = null,
             IDiskSpace? diskSpace = null,
@@ -741,6 +742,7 @@ public sealed class ChannelCoordinatorTests
                 TestRecordStore.ContextsIn(Root), TestRecordStore.DatabasePathIn(Root));
             Store = new SessionStore(
                 Options.Create(new RecorderOptions { SegmentSeconds = 2 }),
+                Options.Create(new StorageOptions { RecordingsRoot = Root }),
                 Records,
                 Library,
                 Clock,

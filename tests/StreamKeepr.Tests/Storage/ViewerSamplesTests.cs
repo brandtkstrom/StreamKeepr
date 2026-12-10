@@ -81,7 +81,7 @@ public sealed class ViewerSamplesTests
         await context.Store.AppendViewerSampleAsync(
             context.Session, SessionStoreTestContext.StartedAt.AddSeconds(30), 9, Ct);
 
-        await context.Store.DeleteRecordAsync(context.Session.Id, Ct);
+        await context.Store.DeleteRecordAsync(context.Scope, Ct);
 
         await using RecordStoreDbContext db = context.RecordStore.Contexts.CreateDbContext();
         Assert.Empty(await db.ViewerSamples.ToListAsync(Ct));

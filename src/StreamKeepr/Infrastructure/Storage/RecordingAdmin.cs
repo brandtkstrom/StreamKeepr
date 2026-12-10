@@ -92,9 +92,9 @@ public sealed class RecordingAdmin(
         CancellationToken ct)
     {
         Authorize(recordingId, user, "keep");
-        (_, string directory) = Locate(recordingId, "kept");
+        (_, SessionScope scope) = Locate(recordingId, "kept");
 
-        await sessions.SetKeptAsync(directory, kept, ct).ConfigureAwait(false);
+        await sessions.SetKeptAsync(scope, kept, ct).ConfigureAwait(false);
     }
 
     public async Task<Chapter> AddChapterAsync(
@@ -107,10 +107,10 @@ public sealed class RecordingAdmin(
         Authorize(recordingId, user, "add chapters to");
         int startSeconds = CustomChapterInput.Position(positionSeconds);
         string trimmed = CustomChapterInput.Title(title);
-        (_, string directory) = Locate(recordingId, "changed");
+        (_, SessionScope scope) = Locate(recordingId, "changed");
 
         CustomChapter added = await sessions
-            .AddCustomChapterAsync(directory, startSeconds, trimmed, ct).ConfigureAwait(false);
+            .AddCustomChapterAsync(scope, startSeconds, trimmed, ct).ConfigureAwait(false);
         return Chapter.Custom(added);
     }
 
@@ -123,9 +123,9 @@ public sealed class RecordingAdmin(
     {
         Authorize(recordingId, user, "rename chapters of");
         string trimmed = CustomChapterInput.Title(title);
-        (_, string directory) = Locate(recordingId, "changed");
+        (_, SessionScope scope) = Locate(recordingId, "changed");
 
-        await sessions.RenameCustomChapterAsync(directory, chapterId, trimmed, ct).ConfigureAwait(false);
+        await sessions.RenameCustomChapterAsync(scope, chapterId, trimmed, ct).ConfigureAwait(false);
     }
 
     public async Task DeleteChapterAsync(
@@ -135,9 +135,9 @@ public sealed class RecordingAdmin(
         CancellationToken ct)
     {
         Authorize(recordingId, user, "delete chapters of");
-        (_, string directory) = Locate(recordingId, "changed");
+        (_, SessionScope scope) = Locate(recordingId, "changed");
 
-        await sessions.DeleteCustomChapterAsync(directory, chapterId, ct).ConfigureAwait(false);
+        await sessions.DeleteCustomChapterAsync(scope, chapterId, ct).ConfigureAwait(false);
     }
 
     public Task<bool> TryDeleteAsync(
@@ -161,7 +161,7 @@ public sealed class RecordingAdmin(
     public async Task<bool> TryDeleteAsync(
         string recordingId, CancellationToken ct, Func<RecordingSummary, bool>? stillEligible = null)
     {
-        (RecordingSummary summary, string directory) = Locate(recordingId, "deleted");
+        (RecordingSummary summary, SessionScope scope) = Locate(recordingId, "deleted");
 
         // The guard closes the check-then-delete race with ExportService.Start: once it is
         // held, no new export can acquire the recording until the folder is gone.
@@ -169,12 +169,12 @@ public sealed class RecordingAdmin(
         if (delete is null)
             return false;
 
-        SemaphoreSlim gate = sessions.LockFor(directory);
+        SemaphoreSlim gate = sessions.LockFor(scope);
         await gate.WaitAsync(ct).ConfigureAwait(false);
         bool deleted = false;
         try
         {
-            SessionRecord? record = await sessions.TryLoadAsync(directory, ct).ConfigureAwait(false);
+            SessionRecord? record = await sessions.TryLoadAsync(scope, ct).ConfigureAwait(false);
             if (record is null || !string.Equals(record.Id, recordingId, StringComparison.Ordinal))
                 throw new KeyNotFoundException("That recording was already deleted.");
 
@@ -202,7 +202,7 @@ public sealed class RecordingAdmin(
             library.Remove(recordingId);
             try
             {
-                await sessions.DeleteRecordAsync(recordingId, ct).ConfigureAwait(false);
+                await sessions.DeleteRecordAsync(scope, ct).ConfigureAwait(false);
             }
             catch
             {
@@ -213,12 +213,12 @@ public sealed class RecordingAdmin(
             }
 
             // The delete is committed: finish the cleanup even if the caller cancels now.
-            DeleteFolder(recordingId, directory);
+            DeleteFolder(recordingId, scope.Folder);
             await progress.ClearAsync(recordingId, CancellationToken.None).ConfigureAwait(false);
             storage.Refresh();
             deleted = true;
             logger.LogInformation(
-                "Deleted recording {RecordingId} from {Directory}.", recordingId, directory);
+                "Deleted recording {RecordingId} from {Directory}.", recordingId, scope.Folder);
         }
         finally
         {
@@ -226,7 +226,7 @@ public sealed class RecordingAdmin(
         }
 
         if (deleted)
-            sessions.ForgetLock(directory);
+            sessions.ForgetLock(scope);
 
         return true;
     }
@@ -240,21 +240,21 @@ public sealed class RecordingAdmin(
             throw new UnauthorizedAccessException($"Connect Twitch to {verb} recordings.");
     }
 
-    /// <summary>A recording in the library whose folder resolves inside the recordings root.</summary>
-    private (RecordingSummary Summary, string Directory) Locate(string recordingId, string participle)
+    /// <summary>A recording in the library, with the scope of the folder it was recorded in.</summary>
+    private (RecordingSummary Summary, SessionScope Scope) Locate(string recordingId, string participle)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(recordingId);
 
         RecordingSummary summary = library.Find(recordingId)
             ?? throw new KeyNotFoundException("That recording is not in the library.");
 
-        if (!RecordingsPath.TryResolveSession(
-                storageOptions.Value.RecordingsRoot, summary.Channel, summary.Id, out string directory))
+        if (!SessionScope.TryCreate(
+                storageOptions.Value.RecordingsRoot, summary, out SessionScope? scope))
         {
             throw new InvalidOperationException($"That recording cannot be {participle}.");
         }
 
-        return (summary, directory);
+        return (summary, scope);
     }
 
     /// <summary>

@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Collections.Immutable;
+using System.Runtime.ExceptionServices;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 using StreamKeepr.Configuration;
@@ -23,6 +24,7 @@ namespace StreamKeepr.Infrastructure.Storage;
 /// </remarks>
 public sealed class SessionStore(
     IOptions<RecorderOptions> recorder,
+    IOptions<StorageOptions> storage,
     IDbContextFactory<RecordStoreDbContext> contexts,
     RecordingLibrary library,
     TimeProvider clock,
@@ -36,18 +38,23 @@ public sealed class SessionStore(
     private readonly IDbContextFactory<RecordStoreDbContext> _contexts = contexts;
     private readonly SessionRecords _records = new(contexts, logger);
 
+    private string RecordingsRoot => storage.Value.RecordingsRoot;
+
     internal int MinTargetDuration => 2 * recorder.Value.SegmentSeconds;
 
-    /// <summary>The one lock for a session folder. Keep the entry after finalize; delete it on delete.</summary>
-    public SemaphoreSlim LockFor(string sessionDir)
+    /// <summary>The one lock for a session. Keep the entry after finalize; delete it on delete.</summary>
+    public SemaphoreSlim LockFor(SessionScope scope)
     {
-        string directory = Normalize(sessionDir);
-        return _locks.GetOrAdd(directory, _ => new SemaphoreSlim(1, 1));
+        ArgumentNullException.ThrowIfNull(scope);
+        return _locks.GetOrAdd(scope.Folder, _ => new SemaphoreSlim(1, 1));
     }
 
     /// <summary>Removes the lock entry once its session folder has been deleted.</summary>
-    public void ForgetLock(string sessionDir) =>
-        _locks.TryRemove(Normalize(sessionDir), out _);
+    public void ForgetLock(SessionScope scope)
+    {
+        ArgumentNullException.ThrowIfNull(scope);
+        _locks.TryRemove(scope.Folder, out _);
+    }
 
     /// <summary>
     /// Creates a session, or reopens the existing one. Never overwrites an existing record or
@@ -55,14 +62,15 @@ public sealed class SessionStore(
     /// </summary>
     public async Task OpenAsync(Session session, LiveStream live, CancellationToken ct)
     {
-        string directory = Normalize(session.Directory);
-        var gate = LockFor(directory);
+        SessionScope scope = SessionScope.For(session);
+        string directory = scope.Folder;
+        var gate = LockFor(scope);
         await gate.WaitAsync(ct);
         try
         {
             if (await _records.FindAsync(session.Id, ct) is { } existing)
             {
-                await ReopenCoreAsync(directory, existing, ct);
+                await ReopenCoreAsync(scope, existing, ct);
                 return;
             }
 
@@ -101,8 +109,9 @@ public sealed class SessionStore(
         ArgumentNullException.ThrowIfNull(session);
         ArgumentNullException.ThrowIfNull(metadata);
 
-        string directory = Normalize(session.Directory);
-        var gate = LockFor(directory);
+        SessionScope scope = SessionScope.For(session);
+        string directory = scope.Folder;
+        var gate = LockFor(scope);
         await gate.WaitAsync(ct);
         try
         {
@@ -128,13 +137,14 @@ public sealed class SessionStore(
     /// <summary>Returns a finalized session to Recording without touching its part files.</summary>
     public async Task ReopenAsync(Session session, CancellationToken ct)
     {
-        string directory = Normalize(session.Directory);
-        var gate = LockFor(directory);
+        SessionScope scope = SessionScope.For(session);
+        string directory = scope.Folder;
+        var gate = LockFor(scope);
         await gate.WaitAsync(ct);
         try
         {
             SessionRecord record = await RequireRecordAsync(session.Id, ct);
-            await ReopenCoreAsync(directory, record, ct);
+            await ReopenCoreAsync(scope, record, ct);
         }
         finally
         {
@@ -149,8 +159,9 @@ public sealed class SessionStore(
     /// </summary>
     public async Task AppendMetadataAsync(Session session, LiveStream live, CancellationToken ct)
     {
-        string directory = Normalize(session.Directory);
-        var gate = LockFor(directory);
+        SessionScope scope = SessionScope.For(session);
+        string directory = scope.Folder;
+        var gate = LockFor(scope);
         await gate.WaitAsync(ct);
         try
         {
@@ -226,12 +237,13 @@ public sealed class SessionStore(
     /// </summary>
     public async Task FinalizeAsync(Session session, CancellationToken ct)
     {
-        string directory = Normalize(session.Directory);
-        var gate = LockFor(directory);
+        SessionScope scope = SessionScope.For(session);
+        string directory = scope.Folder;
+        var gate = LockFor(scope);
         await gate.WaitAsync(ct);
         try
         {
-            await FinalizeCoreAsync(directory, session.Id, ct);
+            await FinalizeCoreAsync(scope, ct);
         }
         finally
         {
@@ -246,17 +258,19 @@ public sealed class SessionStore(
     /// recordings volume so the move is a rename. The image is consumed either way: returns
     /// false (and deletes it) when the session no longer exists or already has a thumbnail.
     /// </summary>
-    public async Task<bool> SaveThumbnailAsync(string sessionDir, string imagePath, CancellationToken ct)
+    public async Task<bool> SaveThumbnailAsync(
+        SessionScope scope, string imagePath, CancellationToken ct)
     {
+        ArgumentNullException.ThrowIfNull(scope);
         ArgumentException.ThrowIfNullOrWhiteSpace(imagePath);
-        string directory = Normalize(sessionDir);
+        string directory = scope.Folder;
         string target = Path.Combine(directory, ThumbnailFileName);
-        var gate = LockFor(directory);
+        var gate = LockFor(scope);
         await gate.WaitAsync(ct);
         try
         {
             // A delete holds this lock while it removes the record, so the check is race-free.
-            SessionRecord? record = await _records.FindAsync(SessionIdOf(directory), ct);
+            SessionRecord? record = await _records.FindAsync(scope.Id, ct);
             if (record is null || File.Exists(target))
             {
                 File.Delete(imagePath);
@@ -284,28 +298,29 @@ public sealed class SessionStore(
     /// has no record. A Recording session's counts, size, and chapters come from its part
     /// playlists; a Complete session's come from its record, positioned on its index.
     /// </summary>
-    public async Task<RecordingSummary?> SummarizeAsync(string sessionDir, CancellationToken ct)
+    public async Task<RecordingSummary?> SummarizeAsync(SessionScope scope, CancellationToken ct)
     {
-        string directory = Normalize(sessionDir);
-        SessionRecord? record = await TryLoadAsync(directory, ct);
-        return record is null ? null : await ProjectAsync(directory, record, ct);
+        ArgumentNullException.ThrowIfNull(scope);
+        SessionRecord? record = await TryLoadAsync(scope, ct);
+        return record is null ? null : await ProjectAsync(scope.Folder, record, ct);
     }
 
     /// <summary>
-    /// Derives the summary of every recorded session under <paramref name="recordingsRoot"/> for
-    /// a library load. A session whose folder name is unsafe, whose folder is missing, or whose
-    /// media cannot be read is logged and left out; its record is kept.
+    /// Derives the summary of every recorded session under the recordings root for a library load.
+    /// A session whose folder name is unsafe, whose folder is missing, or whose media cannot be
+    /// read is logged and left out; its record is kept.
     /// </summary>
-    public async Task<IReadOnlyList<RecordingSummary>> SummarizeAllAsync(
-        string recordingsRoot, CancellationToken ct)
+    public async Task<IReadOnlyList<RecordingSummary>> SummarizeAllAsync(CancellationToken ct)
     {
         IReadOnlyList<SessionRecord> records = await _records.AllAsync(ct);
         var summaries = new List<RecordingSummary>(records.Count);
         foreach (SessionRecord record in records)
         {
             ct.ThrowIfCancellationRequested();
-            if (!TryResolveDirectory(recordingsRoot, record, out string directory))
+            if (ScopeOf(record) is not { } scope)
                 continue;
+
+            string directory = scope.Folder;
 
             // A Recording projection reads no file when its folder is gone, so check first:
             // a session whose folder is missing is never listed.
@@ -336,27 +351,30 @@ public sealed class SessionStore(
         _records.AllAsync(ct);
 
     /// <summary>
-    /// The session folder for a record, refusing a record whose channel or id would leave the
-    /// recordings root.
+    /// The scope of a record, or null when its channel or id would leave the recordings root. The
+    /// unsafe case is logged here, once, where the identity is built.
     /// </summary>
-    public bool TryResolveDirectory(string recordingsRoot, SessionRecord record, out string directory)
+    public SessionScope? ScopeOf(SessionRecord record)
     {
-        if (RecordingsPath.TryResolveSession(recordingsRoot, record.Channel, record.Id, out directory))
-            return true;
+        ArgumentNullException.ThrowIfNull(record);
+
+        if (SessionScope.TryCreate(RecordingsRoot, record.Channel, record.Id, out SessionScope? scope))
+            return scope;
 
         logger.LogWarning(
             "Skipping session {SessionId}: its channel or id is not a safe folder name.", record.Id);
-        directory = "";
-        return false;
+        return null;
     }
 
     /// <summary>
-    /// Reads the record of the session in <paramref name="sessionDir"/> (the folder is named for
-    /// the session id) without taking the lock. Returns null when the session has no record; a
-    /// record-store failure throws.
+    /// Reads the session's record without taking the lock. Returns null when the session has no
+    /// record; a record-store failure throws.
     /// </summary>
-    public Task<SessionRecord?> TryLoadAsync(string sessionDir, CancellationToken ct) =>
-        _records.FindAsync(SessionIdOf(Normalize(sessionDir)), ct);
+    public Task<SessionRecord?> TryLoadAsync(SessionScope scope, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(scope);
+        return _records.FindAsync(scope.Id, ct);
+    }
 
     /// <summary>
     /// Deletes a session's record and, in the same statement, every row that cascades from it:
@@ -366,9 +384,10 @@ public sealed class SessionStore(
     /// <see cref="LockFor"/> and removes the library entry and folder itself. A failed delete
     /// throws; a failed checkpoint only logs, because the delete is already committed.
     /// </summary>
-    public async Task DeleteRecordAsync(string sessionId, CancellationToken ct)
+    public async Task DeleteRecordAsync(SessionScope scope, CancellationToken ct)
     {
-        await _records.DeleteAsync(sessionId, ct);
+        ArgumentNullException.ThrowIfNull(scope);
+        await _records.DeleteAsync(scope.Id, ct);
 
         try
         {
@@ -376,19 +395,20 @@ public sealed class SessionStore(
             {
                 logger.LogWarning(
                     "Deleted session {SessionId}, but an open reader or another checkpoint kept the write-ahead log from being emptied; its old rows stay in it until later writes reuse it.",
-                    sessionId);
+                    scope.Id);
             }
         }
         catch (Exception ex) when (RecordStoreFailures.IsStoreFailure(ex))
         {
             logger.LogWarning(ex,
                 "Deleted session {SessionId}, but the write-ahead log could not be emptied; its old rows stay in it until later writes reuse it.",
-                sessionId);
+                scope.Id);
         }
     }
 
-    private async Task ReopenCoreAsync(string directory, SessionRecord record, CancellationToken ct)
+    private async Task ReopenCoreAsync(SessionScope scope, SessionRecord record, CancellationToken ct)
     {
+        string directory = scope.Folder;
         // The record changes first: a failed write leaves the session Complete with its index,
         // and a failed index delete afterwards leaves a Recording session that the next
         // finalize re-stitches.
@@ -411,12 +431,15 @@ public sealed class SessionStore(
         logger.LogInformation("Reopened session {SessionId} in {Directory}.", reopened.Id, directory);
     }
 
-    private async Task FinalizeCoreAsync(string directory, string sessionId, CancellationToken ct)
+    private async Task FinalizeCoreAsync(SessionScope scope, CancellationToken ct)
     {
+        string directory = scope.Folder;
+
         // Callers hold the session lock, so ElapsedMs times the finalize work, not the wait.
         long startedAt = clock.GetTimestamp();
-        SessionRecord record = await RequireRecordAsync(sessionId, ct);
-        var parts = await ReadPartsAsync(directory, ct);
+        SessionRecord record = await RequireRecordAsync(scope.Id, ct);
+        SessionPartsRead read = await ReadPartsAsync(directory, ct);
+        List<PartPlaylist> parts = StitchableParts(read, directory, refusePartsThatAreNotWhole: true);
 
         if (parts.Count == 0)
         {
@@ -472,14 +495,15 @@ public sealed class SessionStore(
     /// flag already has that value. Open sessions can be kept too; the flag is not part of the
     /// reopen or finalize writes, so it survives both.
     /// </summary>
-    public async Task SetKeptAsync(string sessionDir, bool kept, CancellationToken ct)
+    public async Task SetKeptAsync(SessionScope scope, bool kept, CancellationToken ct)
     {
-        string directory = Normalize(sessionDir);
-        var gate = LockFor(directory);
+        ArgumentNullException.ThrowIfNull(scope);
+        string directory = scope.Folder;
+        var gate = LockFor(scope);
         await gate.WaitAsync(ct);
         try
         {
-            SessionRecord record = await RequireRecordAsync(SessionIdOf(directory), ct);
+            SessionRecord record = await RequireRecordAsync(scope.Id, ct);
             if (record.IsKept == kept)
                 return;
 
@@ -499,9 +523,9 @@ public sealed class SessionStore(
     /// <param name="startSeconds">A whole-second position (see <see cref="CustomChapterInput"/>).</param>
     /// <param name="title">A validated, trimmed title (see <see cref="CustomChapterInput"/>).</param>
     public Task<CustomChapter> AddCustomChapterAsync(
-        string sessionDir, int startSeconds, string title, CancellationToken ct) =>
+        SessionScope scope, int startSeconds, string title, CancellationToken ct) =>
         ChangeCustomChaptersAsync(
-            sessionDir,
+            scope,
             async record =>
             {
                 CustomChapter added = await _records.AddCustomChapterAsync(
@@ -512,9 +536,10 @@ public sealed class SessionStore(
 
     /// <summary>Renames one of the session's custom chapters and refreshes its library entry.</summary>
     /// <exception cref="KeyNotFoundException">The session has no custom chapter with that id.</exception>
-    public Task RenameCustomChapterAsync(string sessionDir, long chapterId, string title, CancellationToken ct) =>
+    public Task RenameCustomChapterAsync(
+        SessionScope scope, long chapterId, string title, CancellationToken ct) =>
         ChangeCustomChaptersAsync(
-            sessionDir,
+            scope,
             async record =>
             {
                 RequireChapter(await _records.RenameCustomChapterAsync(record.Id, chapterId, title, ct));
@@ -526,9 +551,9 @@ public sealed class SessionStore(
 
     /// <summary>Deletes one of the session's custom chapters and refreshes its library entry.</summary>
     /// <exception cref="KeyNotFoundException">The session has no custom chapter with that id.</exception>
-    public Task DeleteCustomChapterAsync(string sessionDir, long chapterId, CancellationToken ct) =>
+    public Task DeleteCustomChapterAsync(SessionScope scope, long chapterId, CancellationToken ct) =>
         ChangeCustomChaptersAsync(
-            sessionDir,
+            scope,
             async record =>
             {
                 RequireChapter(await _records.DeleteCustomChapterAsync(record.Id, chapterId, ct));
@@ -544,18 +569,18 @@ public sealed class SessionStore(
     /// </summary>
     /// <exception cref="KeyNotFoundException">The session has no record, e.g. it was just deleted.</exception>
     private async Task<T> ChangeCustomChaptersAsync<T>(
-        string sessionDir,
+        SessionScope scope,
         Func<SessionRecord, Task<(T Result, ImmutableList<CustomChapter> Chapters)>> change,
         CancellationToken ct)
     {
-        string directory = Normalize(sessionDir);
-        var gate = LockFor(directory);
+        ArgumentNullException.ThrowIfNull(scope);
+        string directory = scope.Folder;
+        var gate = LockFor(scope);
         await gate.WaitAsync(ct);
         try
         {
-            string sessionId = SessionIdOf(directory);
-            SessionRecord record = await _records.FindAsync(sessionId, ct)
-                ?? throw new KeyNotFoundException($"Session {sessionId} has no record.");
+            SessionRecord record = await _records.FindAsync(scope.Id, ct)
+                ?? throw new KeyNotFoundException($"Session {scope.Id} has no record.");
             (T result, ImmutableList<CustomChapter> chapters) = await change(record);
             await UpsertLibraryAsync(directory, record with { CustomChapters = chapters }, ct);
             return result;
@@ -589,7 +614,8 @@ public sealed class SessionStore(
     {
         if (record.Status == SessionStatus.Recording)
         {
-            var parts = await ReadPartsAsync(directory, ct);
+            SessionPartsRead read = await ReadPartsAsync(directory, ct);
+            var parts = StitchableParts(read, directory, refusePartsThatAreNotWhole: false);
             var live = PlaylistTimeline.Parse(PlaylistStitcher.Stitch(parts, MinTargetDuration, final: false));
             return ToSummary(
                 record, parts.Count, live.SegmentCount, MediaSize(directory),
@@ -678,9 +704,6 @@ public sealed class SessionStore(
         ex is FormatException or IOException or InvalidDataException
             or UnauthorizedAccessException or NotSupportedException;
 
-    /// <summary>A session folder is named for its session id (<see cref="Session.For"/>).</summary>
-    private static string SessionIdOf(string directory) => Path.GetFileName(directory);
-
     private async Task WriteAtomicAsync(string path, string content, CancellationToken ct)
     {
         string temp = path + ".tmp";
@@ -711,15 +734,41 @@ public sealed class SessionStore(
         || (exception is IOException io
             && (io.HResult & 0xFFFF) is 32 or 33); // ERROR_SHARING_VIOLATION, ERROR_LOCK_VIOLATION
 
-    private async Task<List<PartPlaylist>> ReadPartsAsync(string directory, CancellationToken ct)
-    {
-        var parts = new List<PartPlaylist>();
+    private async Task<SessionPartsRead> ReadPartsAsync(string directory, CancellationToken ct) =>
+        await SessionParts.ReadAsync(directory, FilePartPlaylistSource.Instance, logger, ct)
+            .ConfigureAwait(false);
 
-        foreach (PartFileObservation file in PartPlaylistScan.Observe(directory, logger))
+    /// <summary>
+    /// The parts a caller may publish. A part that cannot be read always fails the caller. A part
+    /// that is not whole fails a finalize that has something to publish — an index built over a
+    /// half-written part skips the media its unfinished tail still holds — while a live summary
+    /// tolerates one, because the recorder is still writing it.
+    /// </summary>
+    private static List<PartPlaylist> StitchableParts(
+        SessionPartsRead read, string directory, bool refusePartsThatAreNotWhole)
+    {
+        var parts = new List<PartPlaylist>(read.Parts.Count);
+        PartRead? notWhole = null;
+
+        foreach (PartRead part in read.Parts)
         {
-            string content = await PartPlaylistReader.ReadAllTextAsync(file.Path, ct);
-            if (PlaylistStitcher.ParsePart(file.PartNumber, content).HasSegments)
-                parts.Add(new PartPlaylist(file.PartNumber, content));
+            if (part.Unreadable)
+                ExceptionDispatchInfo.Capture(part.Failure).Throw();
+
+            if (refusePartsThatAreNotWhole && part.Health == PartHealth.Malformed)
+                notWhole ??= part;
+
+            if (part.Parsed.HasSegments)
+                parts.Add(new PartPlaylist(part.PartNumber, part.Text));
+        }
+
+        // A session with nothing to publish is deleted by the caller. Only a session that does
+        // have media to publish has media to lose.
+        if (notWhole is not null && parts.Count > 0)
+        {
+            throw new InvalidDataException(
+                $"Part playlist {notWhole.Observation.Path} in {directory} is not whole; " +
+                "refusing to publish an index that skips its media.");
         }
 
         return parts;
@@ -748,8 +797,4 @@ public sealed class SessionStore(
 
         return total;
     }
-
-    private static string Normalize(string sessionDir) =>
-        Path.TrimEndingDirectorySeparator(Path.GetFullPath(sessionDir));
-
 }

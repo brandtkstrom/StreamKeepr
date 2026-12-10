@@ -174,7 +174,7 @@ public sealed class LiveIndexTests
         await OpenAndLoadAsync(context);
         LiveIndex index = NewIndex(context);
 
-        var gate = context.Store.LockFor(context.Directory);
+        var gate = context.Store.LockFor(context.Scope);
         await gate.WaitAsync();
         try
         {

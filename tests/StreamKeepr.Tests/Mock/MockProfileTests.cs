@@ -422,6 +422,7 @@ public sealed class MockLiveFeedTests : IDisposable
             var recorder = Options.Create(new RecorderOptions { SegmentSeconds = 2 });
             var sessions = new SessionStore(
                 recorder,
+                Options.Create(new StorageOptions { RecordingsRoot = root }),
                 TestRecordStore.ContextsIn(root),
                 Library,
                 Clock,
@@ -678,7 +679,9 @@ public sealed class MockSeederTests : IDisposable
             new FakeTimeProvider(MockCatalog.T0),
             Microsoft.Extensions.Logging.Abstractions.NullLogger<RecordingLibrary>.Instance);
         var store = new SessionStore(
-            Options.Create(new RecorderOptions()), _records[^1].Contexts, library,
+            Options.Create(new RecorderOptions()),
+            Options.Create(new StorageOptions { RecordingsRoot = _root }),
+            _records[^1].Contexts, library,
             new FakeTimeProvider(MockCatalog.T0),
             Microsoft.Extensions.Logging.Abstractions.NullLogger<SessionStore>.Instance, TestRetry.Immediate);
         var recovery = new RecoveryService(
@@ -770,7 +773,7 @@ public sealed class MockSeederTests : IDisposable
             new FakeTimeProvider(MockCatalog.T0),
             Microsoft.Extensions.Logging.Abstractions.NullLogger<RecordingLibrary>.Instance);
         var sessions = new SessionStore(
-            recorder, records.Contexts, library, new FakeTimeProvider(MockCatalog.T0),
+            recorder, storage, records.Contexts, library, new FakeTimeProvider(MockCatalog.T0),
             Microsoft.Extensions.Logging.Abstractions.NullLogger<SessionStore>.Instance, TestRetry.Immediate);
 
         var seeder = new MockSeeder(

@@ -64,6 +64,10 @@ _Avoid_: Chat setting, chat config
 One continuous recording of a stream, identified by the stream's start time and stream ID. A session owns one or more parts and a session record in the record store.
 _Avoid_: Recording (use “recording” for the product concept, not the domain object), capture
 
+**Session scope**:
+A session's channel and id together with the folder they resolve to. The folder is derived from the address and never stored, so one session cannot be reached under two spellings.
+_Avoid_: Session path (the folder is a derived fact, not the identity), session key
+
 **Open session**:
 A session that is still being written: its channel is Recording, or the session is reconnecting after its recorder stopped.
 _Avoid_: Active session, live session, in-progress session
@@ -135,6 +139,10 @@ _Avoid_: Pending session, unfinished
 **Healthy part**:
 A media-producing part that ran at least `HealthyPartSeconds` and exited on its own.
 _Avoid_: Good part, successful part
+
+**Part health**:
+The verdict on one part's playlist: Healthy, Empty when it holds no complete segment line yet, Malformed when it is readable but not a whole playlist, or Unreadable when its file cannot be read. Every observed part has one, and each reader of the session reacts to the verdict rather than deciding it again.
+_Avoid_: Part status, part state (those are the recorder's Recording, Idle, Paused and CoolingDown)
 
 **Streak**:
 The count of consecutive short or failed parts since the last healthy part. It drives cooldown.
