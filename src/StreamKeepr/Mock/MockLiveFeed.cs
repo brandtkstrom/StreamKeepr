@@ -195,19 +195,20 @@ public sealed class MockLiveFeed(
 
         var session = MockCatalog.SessionFor(target, root);
 
-        SemaphoreSlim gate = sessions.LockFor(SessionScope.For(session));
-        await gate.WaitAsync(ct);
-        try
-        {
-            library.Remove(session.Id);
-            await sessions.DeleteRecordAsync(SessionScope.For(session), ct);
-            if (Directory.Exists(session.Directory))
-                Directory.Delete(session.Directory, recursive: true);
-        }
-        finally
-        {
-            gate.Release();
-        }
+        // The store decides whether the session may go; the mock feed only cleans up its caches.
+        // A session with no record is still the mock's to clear away, as it always was.
+        SessionDeleteOutcome outcome = await sessions
+            .DeleteAsync(SessionScope.For(session), precondition: null, ct).ConfigureAwait(false);
+        if (outcome is not (SessionDeleteOutcome.Deleted or SessionDeleteOutcome.NotFound))
+            return;
+
+        library.Remove(session.Id);
+        // Mirrors the tail of RecordingAdmin.TryDeleteAsync (entry, then folder, then refresh), the
+        // shape that never leaves a folder without a record. The error policy differs on purpose:
+        // the admin logs an orphan because nobody retries a delete, while a mock tick that throws is
+        // retried by the next tick.
+        if (Directory.Exists(session.Directory))
+            Directory.Delete(session.Directory, recursive: true);
 
         storage.Refresh();
         logger.LogInformation(

@@ -42,18 +42,12 @@ public sealed class SessionStore(
 
     internal int MinTargetDuration => 2 * recorder.Value.SegmentSeconds;
 
-    /// <summary>The one lock for a session. Keep the entry after finalize; delete it on delete.</summary>
+    /// <summary>The one lock for a session. Entries stay for the life of the process: a lock cannot
+    /// be removed safely while another caller may already hold a reference to it.</summary>
     public SemaphoreSlim LockFor(SessionScope scope)
     {
         ArgumentNullException.ThrowIfNull(scope);
         return _locks.GetOrAdd(scope.Folder, _ => new SemaphoreSlim(1, 1));
-    }
-
-    /// <summary>Removes the lock entry once its session folder has been deleted.</summary>
-    public void ForgetLock(SessionScope scope)
-    {
-        ArgumentNullException.ThrowIfNull(scope);
-        _locks.TryRemove(scope.Folder, out _);
     }
 
     /// <summary>
@@ -377,6 +371,60 @@ public sealed class SessionStore(
     }
 
     /// <summary>
+    /// Deletes a complete session's record, deciding under the session lock whether it may go: the
+    /// record must exist, name the scope's channel, be complete, and pass <paramref name="precondition"/>.
+    /// The caller removes the folder, the library entry and the resume position, because those are
+    /// not the store's.
+    /// </summary>
+    /// <param name="precondition">
+    /// An extra rule about the stored record, evaluated once the lock is held; null accepts every
+    /// complete session. It sees the record itself, never a projection of it, so a rule cannot act
+    /// on a stale copy of a flag another action has already changed.
+    /// </param>
+    public async Task<SessionDeleteOutcome> DeleteAsync(
+        SessionScope scope, Func<SessionRecord, bool>? precondition, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(scope);
+
+        SessionDeleteOutcome outcome;
+        SemaphoreSlim gate = LockFor(scope);
+        await gate.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            outcome = await DeleteLockedAsync(scope, precondition, ct).ConfigureAwait(false);
+        }
+        finally
+        {
+            gate.Release();
+        }
+
+        return outcome;
+    }
+
+    private async Task<SessionDeleteOutcome> DeleteLockedAsync(
+        SessionScope scope, Func<SessionRecord, bool>? precondition, CancellationToken ct)
+    {
+        SessionRecord? record = await TryLoadAsync(scope, ct).ConfigureAwait(false);
+        if (record is null)
+            return SessionDeleteOutcome.NotFound;
+
+        // Ordinal on purpose: this compares the scope's folder name with the record's channel to
+        // prove they address the same session. Loosening it would let a request delete the folder
+        // named by its own path while the record it just deleted belongs to another channel.
+        if (!string.Equals(record.Channel, scope.Channel, StringComparison.Ordinal))
+            return SessionDeleteOutcome.ChannelMismatch;
+
+        if (record.Status is not SessionStatus.Complete)
+            return SessionDeleteOutcome.StillRecording;
+
+        if (precondition is not null && !precondition(record))
+            return SessionDeleteOutcome.RefusedByPrecondition;
+
+        await DeleteRecordAsync(scope, ct).ConfigureAwait(false);
+        return SessionDeleteOutcome.Deleted;
+    }
+
+    /// <summary>
     /// Deletes a session's record and, in the same statement, every row that cascades from it:
     /// metadata changes, chat, viewer samples, and the resume position. Then empties the
     /// write-ahead log so the deleted rows' earlier page images leave the disk
@@ -384,7 +432,13 @@ public sealed class SessionStore(
     /// <see cref="LockFor"/> and removes the library entry and folder itself. A failed delete
     /// throws; a failed checkpoint only logs, because the delete is already committed.
     /// </summary>
-    public async Task DeleteRecordAsync(SessionScope scope, CancellationToken ct)
+    /// <remarks>
+    /// This is the mechanism inside <see cref="DeleteAsync"/>, not a public entry point: calling
+    /// it skips the channel, status and precondition refusals that make a delete safe. Internal so
+    /// a test can delete an incomplete session to exercise the cascade; nothing in production has
+    /// a reason to reach past <see cref="DeleteAsync"/>.
+    /// </remarks>
+    internal async Task DeleteRecordAsync(SessionScope scope, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(scope);
         await _records.DeleteAsync(scope.Id, ct);

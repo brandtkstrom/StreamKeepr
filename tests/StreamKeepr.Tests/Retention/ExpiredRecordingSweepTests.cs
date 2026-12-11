@@ -60,6 +60,23 @@ public sealed class ExpiredRecordingSweepTests : IDisposable
     }
 
     [Fact]
+    public async Task A_record_that_says_kept_survives_even_when_its_library_entry_does_not()
+    {
+        ExpiredRecordingSweep sweep = await CreateAsync(retentionDays: 5);
+        RecordingSummary stale = Complete("kept-behind", endedDaysAgo: 30);
+        _library.Upsert(stale);
+        // A Keep that reached the record but not the library entry: the snapshot the sweep chose
+        // from still says expired, so only the record's own answer can save the session.
+        _deleter.StoredRecords["kept-behind"] = FakeDeleter.Stored(stale) with { IsKept = true };
+
+        SweepResult result = await sweep.SweepAsync(default);
+
+        Assert.Empty(_deleter.Deleted);
+        Assert.Equal(new SweepResult(Deleted: 0, Skipped: 1, Failed: 0), result);
+        Assert.NotNull(_library.Find("kept-behind"));
+    }
+
+    [Fact]
     public async Task A_session_is_deleted_at_exactly_its_expiry_and_not_a_tick_before()
     {
         ExpiredRecordingSweep sweep = await CreateAsync(retentionDays: 5);
@@ -257,16 +274,20 @@ public sealed class ExpiredRecordingSweepTests : IDisposable
 
         public HashSet<string> Missing { get; } = [];
 
+        /// <summary>Stored records that disagree with their library entry, as a Keep that has not reached the library would.</summary>
+        public Dictionary<string, SessionRecord> StoredRecords { get; } = [];
+
         /// <summary>Runs just before a delete is decided, as another admin action could between the snapshot and the lock.</summary>
         public Action<string>? BeforeDecision { get; set; }
 
         public Task<bool> TryDeleteAsync(
-            string recordingId, CancellationToken ct, Func<RecordingSummary, bool>? stillEligible = null)
+            string recordingId, CancellationToken ct, Func<SessionRecord, bool>? stillEligible = null)
         {
             BeforeDecision?.Invoke(recordingId);
             if (Busy.Contains(recordingId))
                 return Task.FromResult(false);
-            if (stillEligible is not null && library.Find(recordingId) is { } current && !stillEligible(current))
+            if (stillEligible is not null && library.Find(recordingId) is { } current
+                && !stillEligible(StoredRecords.TryGetValue(recordingId, out SessionRecord? stored) ? stored : Stored(current)))
                 return Task.FromResult(false);
             if (Missing.Contains(recordingId))
                 throw new KeyNotFoundException("That recording was already deleted.");
@@ -279,6 +300,17 @@ public sealed class ExpiredRecordingSweepTests : IDisposable
             _signal.Release();
             return Task.FromResult(true);
         }
+
+        /// <summary>The library entry as the record a real store would hand the eligibility rule.</summary>
+        public static SessionRecord Stored(RecordingSummary summary) => new(
+            summary.Id,
+            summary.Channel,
+            summary.Id,
+            summary.StartedAt,
+            summary.IsRecording ? SessionStatus.Recording : SessionStatus.Complete,
+            [],
+            summary.EndedAt,
+            IsKept: summary.IsKept);
 
         public async Task WaitForDeletesAsync(int count)
         {

@@ -54,7 +54,9 @@ public sealed partial class RecordingAdminTests
         Assert.Contains(context.Session.Id, progress.Cleared);
         Assert.Equal(1, storage.Refreshes);
         Assert.Equal(1, libraryChanges);
-        Assert.NotSame(gateBefore, context.Store.LockFor(context.Scope));
+        // The lock entry survives the delete: removing it would let a caller that already holds a
+        // reference share the folder with one that takes a fresh entry.
+        Assert.Same(gateBefore, context.Store.LockFor(context.Scope));
     }
 
     [Fact]
@@ -303,9 +305,11 @@ public sealed partial class RecordingAdminTests
         await context.Store.OpenAsync(context.Session, context.Live, Ct);
         Assert.NotNull(context.Library.Find(context.Session.Id));
 
-        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+        InvalidOperationException refused = await Assert.ThrowsAsync<InvalidOperationException>(() =>
             admin.DeleteAsync(context.Session.Id, Admin, Ct));
 
+        // The user-facing wording is part of the contract: the store took over the check, not the message.
+        Assert.Equal("That recording is still being captured.", refused.Message);
         Assert.True(Directory.Exists(context.Directory));
     }
 
@@ -345,6 +349,8 @@ public sealed partial class RecordingAdminTests
             await Assert.ThrowsAsync<InvalidOperationException>(() =>
                 admin.DeleteAsync(context.Session.Id, Admin, Ct));
             Assert.True(Directory.Exists(context.Directory));
+            Assert.NotNull(await context.Store.TryLoadAsync(context.Scope, Ct));
+            Assert.NotNull(context.Library.Find(context.Session.Id));
         }
     }
 
@@ -364,6 +370,7 @@ public sealed partial class RecordingAdminTests
         {
             Assert.False(await admin.TryDeleteAsync(context.Session.Id, Admin, Ct));
             Assert.NotNull(context.Library.Find(context.Session.Id));
+            Assert.NotNull(await context.Store.TryLoadAsync(context.Scope, Ct));
             Assert.True(Directory.Exists(context.Directory));
         }
 
@@ -380,6 +387,25 @@ public sealed partial class RecordingAdminTests
 
         await Assert.ThrowsAsync<KeyNotFoundException>(() =>
             admin.DeleteAsync("20260101T000000Z_1", Admin, Ct));
+    }
+
+    [Fact]
+    public async Task Delete_refuses_when_the_record_vanished_under_a_live_library_entry()
+    {
+        using var context = new SessionStoreTestContext();
+        RecordingAdmin admin = CreateAdmin(context, out _, out _, out _);
+        await SeedCompleteAsync(context);
+        // The library entry outlives the record here, which is what a delete racing a finalize or a
+        // recovery prune looks like. 'No record' must not read as 'deleted': the folder would go
+        // while nothing authorized it.
+        await context.Store.DeleteRecordAsync(context.Scope, Ct);
+
+        KeyNotFoundException error = await Assert.ThrowsAsync<KeyNotFoundException>(() =>
+            admin.TryDeleteAsync(context.Session.Id, Admin, Ct));
+
+        Assert.Equal("That recording was already deleted.", error.Message);
+        Assert.NotNull(context.Library.Find(context.Session.Id));
+        Assert.True(Directory.Exists(context.Directory));
     }
 
     [Fact]
@@ -431,6 +457,25 @@ public sealed partial class RecordingAdminTests
     }
 
     [Fact]
+    public async Task Delete_refuses_a_recording_whose_address_names_another_channel()
+    {
+        using var context = new SessionStoreTestContext();
+        RecordingAdmin admin = CreateAdmin(context, out _, out _, out _);
+        await SeedCompleteAsync(context);
+        // A library entry that disagrees with the record about the channel, so the two addresses
+        // describe different sessions and the store cannot tell which one was meant.
+        context.Library.Upsert(
+            context.Library.Find(context.Session.Id)! with { Channel = "beta" });
+
+        InvalidOperationException refused = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            admin.DeleteAsync(context.Session.Id, Admin, Ct));
+
+        Assert.Equal("That recording cannot be deleted.", refused.Message);
+        Assert.True(Directory.Exists(context.Directory));
+        Assert.NotNull(context.Library.Find(context.Session.Id));
+    }
+
+    [Fact]
     public async Task The_delete_core_declines_when_the_recording_is_no_longer_eligible_under_the_lock()
     {
         using var context = new SessionStoreTestContext();
@@ -439,7 +484,7 @@ public sealed partial class RecordingAdminTests
         var deleter = (IRecordingDeleter)admin;
         await admin.SetKeptAsync(context.Session.Id, true, Admin, Ct);
 
-        Assert.False(await deleter.TryDeleteAsync(context.Session.Id, Ct, summary => !summary.IsKept));
+        Assert.False(await deleter.TryDeleteAsync(context.Session.Id, Ct, record => !record.IsKept));
         Assert.NotNull(context.Library.Find(context.Session.Id));
         Assert.True(Directory.Exists(context.Directory));
 
@@ -461,7 +506,7 @@ public sealed partial class RecordingAdminTests
 
         Assert.False(context.Library.Find(context.Session.Id)!.IsKept);
         Assert.False(await ((IRecordingDeleter)admin).TryDeleteAsync(
-            context.Session.Id, Ct, summary => !summary.IsKept));
+            context.Session.Id, Ct, record => !record.IsKept));
         Assert.NotNull(context.Library.Find(context.Session.Id));
         Assert.True(Directory.Exists(context.Directory));
     }
