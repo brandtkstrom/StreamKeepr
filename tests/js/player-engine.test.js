@@ -3,6 +3,7 @@ import {
   createPlayerEngine,
   HLS_CONFIG,
 } from "../../src/StreamKeepr/wwwroot/js/player-engine.js";
+import { LIVE_EDGE } from "../../src/StreamKeepr/wwwroot/js/watch-session.js";
 
 /** Headless fake <video> backed by EventTarget — zero DOM chrome. */
 function createFakeVideo() {
@@ -164,6 +165,33 @@ describe("player-engine.js", () => {
     expect(onDetach).toHaveBeenCalled();
   });
 
+  it("opens at the start when the plan's startAt is not a resume position", async () => {
+    // The session validates the resume position, but the engine is its own boundary: a zero, a
+    // negative, or a non-number opens at the start rather than being queued as a seek. The open
+    // is applied before metadata, so an unguarded negative shows up in the emitted time here —
+    // after `loadedmetadata` the clamp to zero would hide it.
+    for (const startAt of [0, -5, NaN, "60"]) {
+      const { video, state } = createFakeVideo();
+      const times = [];
+      const engine = createPlayerEngine(video, {
+        loadHls: async () => createFakeHlsClass().FakeHls,
+        hasMediaSource: () => true,
+        onTime: (metrics) => times.push(metrics.time),
+      });
+
+      await engine.load({ playlistUrl: "/media/rec-1/index.m3u8", live: false, startAt });
+
+      // The first frame is announced at load; an unguarded negative reaches the UI here, where
+      // the post-metadata clamp to zero would hide it.
+      expect(times[0]).toBe(0);
+
+      state.duration = 300;
+      video.dispatchEvent(new Event("loadedmetadata"));
+      expect(state.currentTime).toBe(0);
+      engine.dispose();
+    }
+  });
+
   it("falls back to native HLS and finishes live when duration becomes finite", async () => {
     const { video, state, attrs } = createFakeVideo();
     state.canPlay = "maybe";
@@ -178,7 +206,7 @@ describe("player-engine.js", () => {
       onProgress: (e) => progressEvents.push(e),
     });
 
-    await engine.load({ playlistUrl: "/media/live-1/index.m3u8", live: true });
+    await engine.load({ playlistUrl: "/media/live-1/index.m3u8", live: true, startAt: LIVE_EDGE });
 
     expect(onNative).toHaveBeenCalledTimes(1);
     expect(attrs.get("src")).toBe("/media/live-1/index.m3u8");
@@ -310,7 +338,7 @@ describe("player-engine.js", () => {
       hasMediaSource: () => true,
     });
 
-    await engine.load({ playlistUrl: "/media/live-1/index.m3u8", live: true });
+    await engine.load({ playlistUrl: "/media/live-1/index.m3u8", live: true, startAt: LIVE_EDGE });
     const hls = instances[0];
 
     // Empty live playlist before first segment -> first-segment waiting
@@ -326,7 +354,7 @@ describe("player-engine.js", () => {
     expect(engine.getState().live).toBe(false);
 
     // Load another live session that receives fragments, then hits a fatal manifest error
-    await engine.load({ playlistUrl: "/media/live-2/index.m3u8", live: true });
+    await engine.load({ playlistUrl: "/media/live-2/index.m3u8", live: true, startAt: LIVE_EDGE });
     const hls2 = instances[1];
     hls2.emit(FakeHls.Events.LEVEL_LOADED, { details: { live: true, fragments: [{}] } });
     expect(engine.getState().hadPlaylist).toBe(true);
@@ -366,7 +394,7 @@ describe("player-engine.js", () => {
       onProgress: (e) => progressEvents.push(e),
     });
 
-    await engine.load({ playlistUrl: "/media/live-1/index.m3u8", live: true });
+    await engine.load({ playlistUrl: "/media/live-1/index.m3u8", live: true, startAt: LIVE_EDGE });
     const hls = instances[0];
     hls.liveSyncPosition = 88;
     state.duration = 100;
@@ -426,7 +454,7 @@ describe("player-engine.js", () => {
       hasMediaSource: () => true,
     });
 
-    await engine.load({ playlistUrl: "/media/rec-1/index.m3u8", live: false, resumeSec: 60 });
+    await engine.load({ playlistUrl: "/media/rec-1/index.m3u8", live: false, startAt: 60 });
     state.duration = 100;
     state.readyState = 1;
     video.dispatchEvent(new Event("loadedmetadata"));
@@ -460,7 +488,7 @@ describe("player-engine.js", () => {
     await engine.load({
       playlistUrl: "/media/rec-1/index.m3u8",
       live: false,
-      resumeSec: 100,
+      startAt: 100,
       autoplay: true,
     });
     // Queue a seek before metadata arrives -> overrides resume.

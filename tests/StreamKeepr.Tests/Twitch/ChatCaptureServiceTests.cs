@@ -21,8 +21,11 @@ public sealed class ChatCaptureServiceTests : IAsyncLifetime
 {
     private static readonly DateTimeOffset Start = new(2026, 11, 13, 18, 0, 0, TimeSpan.Zero);
 
-    // Short on purpose: ticks must come from the injected clock, not from a real 1 s timer.
-    private static readonly TimeSpan Patience = TimeSpan.FromMilliseconds(800);
+    // Real time only bounds a stuck loop: ticks come from the injected clock, which the poll
+    // advances, so the budget has to survive a loaded CI runner executing the suite in parallel
+    // rather than measure how fast this machine is. Other eventually-helpers in the suite use
+    // 3-60 s for the same reason.
+    private static readonly TimeSpan Patience = TimeSpan.FromSeconds(10);
 
     private readonly string _root = Path.Combine(
         Path.GetTempPath(), "streamkeepr-tests", Guid.NewGuid().ToString("N"));

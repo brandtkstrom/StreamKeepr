@@ -14,7 +14,7 @@ import {
   defaultLoadHls,
   HLS_CONFIG,
 } from "/js/player-engine.js";
-import { createWatchSession } from "/js/watch-session.js";
+import { createWatchSession, openPlan } from "/js/watch-session.js";
 import { readPlayerPrefs, writePlayerPrefs } from "/js/player-prefs.js";
 import { playerAction } from "/js/player-keys.js";
 import { formatTimecode } from "/js/timecode.js";
@@ -1132,16 +1132,10 @@ export function createPlayer(
       renderFullscreen();
       engine.applyPrefs(prefs);
       renderView();
-      startTimeline(isLiveState(next.state));
-      // Open at the resume position when there is one; a live capture without one opens at
-      // the live edge, a finished recording at the start. A library selection also starts
-      // playing once, after loadedmetadata has applied that position.
-      await engine.load({
-        playlistUrl: next.playlistUrl,
-        live: isLiveState(next.state),
-        resumeSec: next.resumeSec,
-        autoplay: next.autoplay === true,
-      });
+      // One plan for both consumers: the timeline needs the same liveness the open decision does.
+      const plan = openPlan(next);
+      startTimeline(plan.live);
+      await engine.load({ playlistUrl: next.playlistUrl, ...plan });
     },
 
     update(next) {
