@@ -17,6 +17,7 @@ import {
 } from "/js/viewer-chart.js";
 import { isLiveState } from "/js/recording-state.js";
 import { EMPTY_VIEWERS, resolveWatchData } from "/js/watch-data.js";
+import { register } from "/js/islands.js";
 
 // The Viewers panel's chart island (design system: Viewers; the chart itself is #211, wall clock
 // and media gaps are ADR-0019). It holds an active watch-data subscription to the samples and
@@ -357,21 +358,10 @@ export function createViewerChart(root, { dotNet = null, watchData, fetch, refre
   return { init, update, dispose };
 }
 
-const charts = new WeakMap();
+// ----- Blazor entry point (one chart per root; the registry owns the instance) -----
 
-export function init(root, dotNet, options) {
-  if (!root) return;
-  charts.get(root)?.dispose();
-  const chart = createViewerChart(root, { dotNet });
-  charts.set(root, chart);
-  chart.init(options);
-}
-
-export function update(root, options) {
-  charts.get(root)?.update(options);
-}
-
-export function dispose(root) {
-  charts.get(root)?.dispose();
-  charts.delete(root);
-}
+register("viewer-chart", (root, self, view) => {
+  const chart = createViewerChart(root, { dotNet: self });
+  chart.init(view);
+  return chart;
+});

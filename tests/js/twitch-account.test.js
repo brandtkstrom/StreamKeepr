@@ -1,8 +1,7 @@
-import { beforeAll, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
-  init,
+  createTwitchAccount,
   resetConnecting,
-  submitForm,
 } from "../../src/StreamKeepr/Components/Features/Auth/TwitchAccount.razor.js";
 
 const LINK = `
@@ -11,7 +10,18 @@ const LINK = `
   </a>`;
 
 describe("TwitchAccount.razor.js", () => {
-  beforeAll(() => init(document));
+  let account;
+
+  beforeEach(() => {
+    // The island listens on the document; the root is only the key the registry holds it under.
+    account = createTwitchAccount(document.body);
+  });
+
+  afterEach(() => {
+    account.dispose();
+    account = null;
+    document.body.innerHTML = "";
+  });
 
   function click(link, init = {}) {
     // A hash href keeps jsdom from attempting a real navigation.
@@ -74,9 +84,19 @@ describe("TwitchAccount.razor.js", () => {
     let submitted = 0;
     form.addEventListener("submit", (event) => { submitted++; event.preventDefault(); });
 
-    submitForm("sk-logout");
-    submitForm("missing");
+    account.submitForm("sk-logout");
+    account.submitForm("missing");
 
     expect(submitted).toBe(1);
+  });
+
+  it("stops listening once disposed", () => {
+    document.body.innerHTML = LINK;
+    const link = document.querySelector("a");
+
+    account.dispose();
+    click(link);
+
+    expect(link.hasAttribute("aria-busy")).toBe(false);
   });
 });

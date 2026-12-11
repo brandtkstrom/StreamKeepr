@@ -103,7 +103,7 @@
             </span>
         }
         <div class="sk-actions-group" role="group" aria-label="Recording actions">
-            <span class="sk-more" @ref="_more">
+            <span class="sk-more">
                 <MudBlazor.MudMenu Icon="@MudBlazor.Icons.Material.Rounded.MoreVert"
                                    AriaLabel="More actions"
                                    AnchorOrigin="MudBlazor.Origin.BottomRight"
@@ -261,17 +261,14 @@
                        BlockedReason="@DeleteBlockedReason" />
 
 @code {
-    private const string ModulePath = "./Components/Features/Details/RecordingDetails.razor.js";
+    private const string Island = "details";
 
     /// <summary>The chip's label and action-hint ids; the markup and accessible name share them.</summary>
     public const string LabelId = "sk-viewers-label";
     public const string ActionId = "sk-viewers-action";
 
-    private IJSObjectReference? _module;
+    private bool _booted;
 
-    // Stop and Delete open from More actions, whose item is gone once the menu closes, so a
-    // closed dialog hands focus back to the More actions button rather than to the page.
-    private ElementReference _more;
     private string? _dialogOpenFor;
 
     // The title is measured against its column after render; the watched pair re-runs the
@@ -515,8 +512,7 @@
     {
         try
         {
-            _module ??= await JS.InvokeAsync<IJSObjectReference>("import", ModulePath);
-            await _module.InvokeVoidAsync("revealViewers");
+            await Islands.CallAsync(JS, Island, "reveal", _root);
         }
         catch (JSDisconnectedException ex)
         {
@@ -526,15 +522,21 @@
 
     private async Task CopyPlaylistAsync()
     {
-        bool copied = false;
+        bool copied = await CopyTextAsync(AbsolutePlaylistUrl);
+        Snackbars.Show(copied ? "Playlist URL copied" : "Could not copy playlist URL");
+    }
+
+    // The registry's void call helper discards a result, and the snackbar depends on whether the
+    // URL reached the clipboard, so this one call site asks for the verb's answer. A disconnected
+    // circuit is not a failed copy the page can report: the snackbar never reaches it either.
+    private async Task<bool> CopyTextAsync(string text)
+    {
         try
         {
-            _module ??= await JS.InvokeAsync<IJSObjectReference>("import", ModulePath);
-            copied = await _module.InvokeAsync<bool>("copyText", AbsolutePlaylistUrl);
+            return await Islands.CallAsync<bool>(JS, Island, "copy", _root, text);
         }
         catch (JSDisconnectedException ex)
         {
-            // The circuit is gone; the failure snackbar cannot reach the page anyway.
             Logger.LogDebug(ex, "The playlist URL was not copied because the circuit disconnected.");
         }
         catch (JSException ex)
@@ -542,7 +544,7 @@
             Logger.LogDebug(ex, "The playlist URL could not be copied.");
         }
 
-        Snackbars.Show(copied ? "Playlist URL copied" : "Could not copy playlist URL");
+        return false;
     }
 
     private static string Count(int value, string singular) =>
@@ -614,8 +616,7 @@
     {
         try
         {
-            _module ??= await JS.InvokeAsync<IJSObjectReference>("import", ModulePath);
-            await _module.InvokeVoidAsync("watchTitle", _root);
+            await Islands.CallAsync(JS, Island, "watch", _root);
         }
         catch (JSDisconnectedException ex)
         {
@@ -629,8 +630,9 @@
         {
             try
             {
-                _module ??= await JS.InvokeAsync<IJSObjectReference>("import", ModulePath);
-                await _module.InvokeVoidAsync("installMenuActivation");
+                await Islands.BootAsync(JS, Island, _root);
+                _booted = true;
+                await Islands.CallAsync(JS, Island, "installMenu", _root);
             }
             catch (JSDisconnectedException ex)
             {
@@ -661,8 +663,7 @@
 
         try
         {
-            _module ??= await JS.InvokeAsync<IJSObjectReference>("import", ModulePath);
-            await _module.InvokeVoidAsync("focusButton", _more);
+            await Islands.CallAsync(JS, Island, "focusMore", _root);
         }
         catch (JSDisconnectedException ex)
         {
@@ -684,12 +685,12 @@
     public async ValueTask DisposeAsync()
     {
         Unsubscribe();
-        if (_module is null)
+        if (!_booted)
             return;
 
         try
         {
-            await _module.InvokeVoidAsync("disposeTitle", _root);
+            await Islands.DisposeAsync(JS, Island, _root);
         }
         catch (JSDisconnectedException)
         {

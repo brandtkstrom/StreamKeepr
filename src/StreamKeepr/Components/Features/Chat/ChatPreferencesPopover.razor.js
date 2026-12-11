@@ -5,12 +5,10 @@
 // outside press. The panel carries no role="dialog": player-keys.js and ChatPane.razor.js treat
 // any dialog in the document as owning the keyboard, even a hidden one.
 
-const roots = new WeakMap();
+import { register } from "/js/islands.js";
 
-/** Wires one popover root (`[data-chat-prefs]`). Calling it again for the same root does nothing. */
-export function init(root) {
-  if (roots.has(root)) return;
-
+/** Wires one popover root (`[data-chat-prefs]`). */
+export function createChatPreferencesPopover(root) {
   const doc = root.ownerDocument;
   const trigger = root.querySelector("[data-chat-prefs-trigger]");
   const panel = root.querySelector("[data-chat-prefs-panel]");
@@ -71,11 +69,12 @@ export function init(root) {
     if (event.detail?.open === false) close({ returnFocus: false });
   }, { signal });
 
-  roots.set(root, listeners);
+  return {
+    // Removes the listeners this popover added.
+    dispose() {
+      listeners.abort();
+    },
+  };
 }
 
-/** Removes the listeners `init` added. */
-export function dispose(root) {
-  roots.get(root)?.abort();
-  roots.delete(root);
-}
+register("chat-prefs", createChatPreferencesPopover);

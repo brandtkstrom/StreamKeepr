@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as search from "../../src/StreamKeepr/Components/Features/Library/SearchField.razor.js";
+import { boot, call, dispose } from "../../src/StreamKeepr/wwwroot/js/islands.js";
 
 function makeDotNetRef() {
   return { invokeMethodAsync: vi.fn().mockResolvedValue(undefined) };
@@ -35,7 +36,7 @@ describe("SearchField.razor.js", () => {
   it("sends the trimmed query once, 250 ms after typing stops", () => {
     const input = makeSearch();
     const ref = makeDotNetRef();
-    search.init(input, ref);
+    search.createSearchField(input, ref);
 
     type(input, "c");
     vi.advanceTimersByTime(200);
@@ -51,7 +52,7 @@ describe("SearchField.razor.js", () => {
   it("clears immediately on a clear request and cancels the pending search", () => {
     const input = makeSearch();
     const ref = makeDotNetRef();
-    search.init(input, ref);
+    search.createSearchField(input, ref);
 
     type(input, "chef");
     input.dispatchEvent(new CustomEvent("sk:search-clear"));
@@ -63,22 +64,42 @@ describe("SearchField.razor.js", () => {
 
   it("does not overwrite the field when the URL already matches what is typed", () => {
     const input = makeSearch();
-    search.init(input, makeDotNetRef());
+    const field = search.createSearchField(input, makeDotNetRef());
     input.value = "chef ";
 
-    search.setValue(input, "chef");
+    field.setValue("chef");
     expect(input.value).toBe("chef ");
 
-    search.setValue(input, "art");
+    field.setValue("art");
     expect(input.value).toBe("art");
   });
 
   it("stops listening after dispose", () => {
     const input = makeSearch();
     const ref = makeDotNetRef();
-    search.init(input, ref);
-    search.dispose(input);
+    const field = search.createSearchField(input, ref);
+    field.dispose();
 
+    type(input, "chef");
+    vi.advanceTimersByTime(1000);
+    expect(ref.invokeMethodAsync).not.toHaveBeenCalled();
+  });
+
+  it("answers the verbs SearchField.razor names through the island registry", async () => {
+    const input = makeSearch();
+    const ref = makeDotNetRef();
+
+    const island = await boot("search", input, [ref]);
+    try {
+      await call("search", input, "setValue", ["art"]);
+      expect(input.value).toBe("art");
+    } finally {
+      dispose("search", input);
+    }
+
+    // The registry disposes the instance it made, and the factory's dispose releases the field.
+    expect(island).toBeDefined();
+    expect(input.dataset.skReady).toBeUndefined();
     type(input, "chef");
     vi.advanceTimersByTime(1000);
     expect(ref.invokeMethodAsync).not.toHaveBeenCalled();

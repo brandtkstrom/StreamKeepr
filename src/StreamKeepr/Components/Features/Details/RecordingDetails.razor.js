@@ -1,3 +1,8 @@
+// The recording summary's title measurement, the More actions menu's keyboard activation, the
+// viewer chip's drawer reveal and the playlist copy. Blazor renders the summary once; this module
+// owns what the browser must do to it afterwards.
+import { register } from "/js/islands.js";
+
 // Copy is intentionally clipboard-API-only: the contract forbids a legacy fallback.
 export async function copyText(text) {
   if (!navigator.clipboard || typeof navigator.clipboard.writeText !== "function") {
@@ -123,44 +128,86 @@ export function updateTitleStep(root) {
   else title.setAttribute("data-title-step", String(step));
 }
 
-// One observer per summary root. A WeakMap means a disposed component's element can still be
-// collected, and two summaries never steal each other's observer.
-const titleObservers = new WeakMap();
+/**
+ * Measures the title at its base size and steps the type down when it needs a second or third
+ * line. One watcher per summary, owned by its island: `watch` replaces whatever it measured
+ * before, so a re-measure never leaves two observers on one column.
+ * @param {HTMLElement | null} root the summary element.
+ */
+export function createTitleWatcher(root) {
+  let observer = null;
 
-export function watchTitle(root) {
-  if (!root || typeof root !== "object") return;
-  titleObservers.get(root)?.disconnect();
-  titleObservers.delete(root);
-
-  const head = root.querySelector?.(".sk-details-head");
-  if (!head) return;
-
-  let lastWidth = -1;
-  const update = () => {
-    if (!head.isConnected) return;
-    updateTitleStep(root);
+  const disconnect = () => {
+    observer?.disconnect();
+    observer = null;
   };
 
-  lastWidth = head.clientWidth;
-  update();
-  document.fonts?.ready.then(update);
+  return {
+    watch() {
+      disconnect();
 
-  if (typeof ResizeObserver !== "function") return;
+      const head = root?.querySelector?.(".sk-details-head");
+      if (!head) return;
 
-  // Only a width change needs a new measurement. The step itself changes the title's height,
-  // which would otherwise make the observer re-measure on every step.
-  const observer = new ResizeObserver((entries) => {
-    const width = entries[0]?.contentRect.width ?? head.clientWidth;
-    if (Math.abs(width - lastWidth) < 0.5) return;
-    lastWidth = width;
-    update();
-  });
-  titleObservers.set(root, observer);
-  observer.observe(head);
+      let lastWidth = head.clientWidth;
+      const update = () => {
+        if (!head.isConnected) return;
+        updateTitleStep(root);
+      };
+
+      update();
+      document.fonts?.ready.then(update);
+
+      if (typeof ResizeObserver !== "function") return;
+
+      // Only a width change needs a new measurement. The step itself changes the title's height,
+      // which would otherwise make the observer re-measure on every step.
+      observer = new ResizeObserver((entries) => {
+        const width = entries[0]?.contentRect.width ?? head.clientWidth;
+        if (Math.abs(width - lastWidth) < 0.5) return;
+        lastWidth = width;
+        update();
+      });
+      observer.observe(head);
+    },
+
+    dispose: disconnect,
+  };
 }
 
-export function disposeTitle(root) {
-  if (!root || typeof root !== "object") return;
-  titleObservers.get(root)?.disconnect();
-  titleObservers.delete(root);
-}
+// The summary's island. The verbs are what RecordingDetailsSummary.razor calls: the title
+// measurement, the menu's keyboard activation, the viewers reveal, the playlist copy and the
+// focus return after a dialog closes.
+register("details", (root) => {
+  const title = createTitleWatcher(root);
+
+  return {
+    // A new title, a compact toggle or a re-render re-runs the measurement.
+    watch() {
+      title.watch();
+    },
+
+    // Installs the document-wide keydown listener once; repeated boots are no-ops.
+    installMenu() {
+      installMenuActivation();
+    },
+
+    reveal() {
+      revealViewers();
+    },
+
+    // Resolves true when the URL reached the clipboard, which is what the snackbar reports.
+    copy(text) {
+      return copyText(text);
+    },
+
+    // After Stop or Delete closes, focus goes back to the More actions button that opened it.
+    focusMore() {
+      focusButton(root?.querySelector?.(".sk-more"));
+    },
+
+    dispose() {
+      title.dispose();
+    },
+  };
+});

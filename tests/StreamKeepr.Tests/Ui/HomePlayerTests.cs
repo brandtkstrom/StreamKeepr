@@ -1,7 +1,5 @@
 using System.Text.Json;
-using Bunit.TestDoubles;
 using Microsoft.AspNetCore.Components;
-using Microsoft.JSInterop;
 using Microsoft.AspNetCore.Components.Rendering;
 using StreamKeepr.Configuration;
 using StreamKeepr.Components.Layout;
@@ -22,6 +20,7 @@ namespace StreamKeepr.Tests.Ui;
 public sealed class HomePlayerTests
 {
     private static readonly DateTimeOffset Now = new(2026, 11, 11, 12, 0, 0, TimeSpan.Zero);
+    private const string Player = "player";
 
     [Fact]
     public async Task A_known_recording_renders_the_player_in_the_player_slot()
@@ -38,14 +37,13 @@ public sealed class HomePlayerTests
     [Fact]
     public async Task The_player_names_the_channel_by_its_display_name_for_the_lock_screen()
     {
-        await using BunitContext context = CreateContext(out BunitJSModuleInterop module, out TestLibraryView view);
+        await using BunitContext context = CreateContext(out _, out TestLibraryView view);
         view.StreamerItems = [new StreamerView("ann", "Chef Ann", null, false, false, true, 2, Now)];
 
         context.Render<Home>(p => p.Add(c => c.RecordingId, "r1"));
 
-        JSRuntimeInvocation init = Assert.Single(module.Invocations, call => call.Identifier == "init");
-        JsonElement payload = JsonSerializer.SerializeToElement(
-            init.Arguments[2], new JsonSerializerOptions(JsonSerializerDefaults.Web));
+        IslandCall init = Assert.Single(context.IslandCalls(Player), call => call.Verb == "boot");
+        JsonElement payload = init.Json(1);
         Assert.Equal("Chef Ann", payload.GetProperty("streamerName").GetString());
     }
 
@@ -98,16 +96,15 @@ public sealed class HomePlayerTests
     [Fact]
     public async Task A_selection_intent_reaches_the_player_once_and_is_stripped_from_the_url()
     {
-        await using BunitContext context = CreateContext(out BunitJSModuleInterop module);
+        await using BunitContext context = CreateContext(out _);
         NavigationManager navigation = context.Services.GetRequiredService<NavigationManager>();
         navigation.NavigateTo("/r/r1?q=chef&autoplay=1");
 
         IRenderedComponent<Home> cut = context.Render<Home>(p => p
             .Add(c => c.RecordingId, "r1"));
 
-        JSRuntimeInvocation init = Assert.Single(module.Invocations, call => call.Identifier == "init");
-        JsonElement payload = JsonSerializer.SerializeToElement(
-            init.Arguments[2], new JsonSerializerOptions(JsonSerializerDefaults.Web));
+        IslandCall init = Assert.Single(context.IslandCalls(Player), call => call.Verb == "boot");
+        JsonElement payload = init.Json(1);
         Assert.True(payload.GetProperty("autoplay").GetBoolean());
         cut.WaitForAssertion(() => Assert.Equal("/r/r1?q=chef", new Uri(navigation.Uri).PathAndQuery));
     }
@@ -117,15 +114,14 @@ public sealed class HomePlayerTests
     {
         // The circuit-expiry fallback (#441): reconnect.js reloads the current URL, which no longer
         // carries ?autoplay=1 (A_selection_intent_reaches_the_player_once_and_is_stripped_from_the_url).
-        await using BunitContext context = CreateContext(out BunitJSModuleInterop module, out TestLibraryView view);
+        await using BunitContext context = CreateContext(out _, out TestLibraryView view);
         view.FindById["r1"] = view.FindById["r1"] with { ResumeSec = 754.5 };
         context.Services.GetRequiredService<NavigationManager>().NavigateTo("/r/r1");
 
         context.Render<Home>(p => p.Add(c => c.RecordingId, "r1"));
 
-        JSRuntimeInvocation init = Assert.Single(module.Invocations, call => call.Identifier == "init");
-        JsonElement payload = JsonSerializer.SerializeToElement(
-            init.Arguments[2], new JsonSerializerOptions(JsonSerializerDefaults.Web));
+        IslandCall init = Assert.Single(context.IslandCalls(Player), call => call.Verb == "boot");
+        JsonElement payload = init.Json(1);
         Assert.False(payload.GetProperty("autoplay").GetBoolean());
         Assert.Equal(754.5, payload.GetProperty("resumeSec").GetDouble());
     }
@@ -133,7 +129,7 @@ public sealed class HomePlayerTests
     [Fact]
     public async Task A_later_recording_does_not_inherit_the_selection_intent()
     {
-        await using BunitContext context = CreateContext(out BunitJSModuleInterop module);
+        await using BunitContext context = CreateContext(out _);
         NavigationManager navigation = context.Services.GetRequiredService<NavigationManager>();
         navigation.NavigateTo("/r/r1?autoplay=1");
 
@@ -142,44 +138,43 @@ public sealed class HomePlayerTests
 
         cut.Render(p => p.Add(c => c.RecordingId, "r2"));
 
-        JSRuntimeInvocation load = Assert.Single(module.Invocations, call => call.Identifier == "load");
-        JsonElement payload = JsonSerializer.SerializeToElement(
-            load.Arguments[1], new JsonSerializerOptions(JsonSerializerDefaults.Web));
+        IslandCall load = Assert.Single(context.IslandCalls(Player), call => call.Verb == "load");
+        JsonElement payload = load.Json(0);
         Assert.False(payload.GetProperty("autoplay").GetBoolean());
     }
 
     [Fact]
     public async Task Re_selecting_the_open_recording_plays_without_reloading()
     {
-        await using BunitContext context = CreateContext(out BunitJSModuleInterop module);
+        await using BunitContext context = CreateContext(out _);
         NavigationManager navigation = context.Services.GetRequiredService<NavigationManager>();
         navigation.NavigateTo("/r/r1");
 
         IRenderedComponent<Home> cut = context.Render<Home>(p => p.Add(c => c.RecordingId, "r1"));
-        Assert.Single(module.Invocations, call => call.Identifier == "init");
-        Assert.DoesNotContain(module.Invocations, call => call.Identifier == "load");
+        Assert.Single(context.IslandCalls(Player), call => call.Verb == "boot");
+        Assert.DoesNotContain(context.IslandCalls(Player), call => call.Verb == "load");
 
         navigation.NavigateTo("/r/r1?autoplay=1");
         cut.Render(p => p.Add(c => c.RecordingId, "r1"));
 
         cut.WaitForAssertion(() =>
-            Assert.Contains(module.Invocations, call => call.Identifier == "play"));
-        Assert.DoesNotContain(module.Invocations, call => call.Identifier == "load");
+            Assert.Contains(context.IslandCalls(Player), call => call.Verb == "play"));
+        Assert.DoesNotContain(context.IslandCalls(Player), call => call.Verb == "load");
         Assert.Equal("/r/r1", new Uri(navigation.Uri).PathAndQuery);
     }
 
     [Fact]
     public async Task Changing_recording_keeps_the_same_player_instance()
     {
-        await using BunitContext context = CreateContext(out BunitJSModuleInterop module);
+        await using BunitContext context = CreateContext(out _);
         IRenderedComponent<Home> cut = context.Render<Home>(p => p.Add(c => c.RecordingId, "r1"));
         VideoPlayer before = cut.FindComponent<VideoPlayer>().Instance;
 
         cut.Render(p => p.Add(c => c.RecordingId, "r2"));
 
         Assert.Same(before, cut.FindComponent<VideoPlayer>().Instance);
-        Assert.Single(module.Invocations, call => call.Identifier == "init");
-        Assert.Single(module.Invocations, call => call.Identifier == "load");
+        Assert.Single(context.IslandCalls(Player), call => call.Verb == "boot");
+        Assert.Single(context.IslandCalls(Player), call => call.Verb == "load");
     }
 
     [Fact]
@@ -356,10 +351,7 @@ public sealed class HomePlayerTests
         var context = new BunitContext();
 
         context.Services.AddStreamKeeprMudServices();
-        context.JSInterop.Mode = JSRuntimeMode.Loose;
-        module = context.JSInterop.SetupModule("./Components/Features/Player/VideoPlayer.razor.js");
-        module.Mode = JSRuntimeMode.Loose;
-        context.JSInterop.SetupModule("./Components/Features/Player/StatsPanel.razor.js").Mode = JSRuntimeMode.Loose;
+        module = context.Setup();
         context.Services.AddLogging();
 
         var store = new TestClientStateStore();

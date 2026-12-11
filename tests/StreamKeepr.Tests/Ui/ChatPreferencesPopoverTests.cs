@@ -9,16 +9,8 @@ namespace StreamKeepr.Tests.Ui;
 
 public sealed class ChatPreferencesPopoverTests
 {
-    private const string PopoverModule = "./Components/Features/Chat/ChatPreferencesPopover.razor.js";
-    private const string PaneModule = "./Components/Features/Chat/ChatPane.razor.js";
-
-    private static BunitContext CreateContext()
-    {
-        BunitContext context = HomePlayerTests.CreateContext(out _, out TestLibraryView _);
-        context.JSInterop.SetupModule(PopoverModule).Mode = JSRuntimeMode.Loose;
-        context.JSInterop.SetupModule(PaneModule).Mode = JSRuntimeMode.Loose;
-        return context;
-    }
+    private static BunitContext CreateContext() =>
+        HomePlayerTests.CreateContext(out _, out TestLibraryView _);
 
     [Fact]
     public async Task Renders_a_closed_named_trigger_that_controls_the_panel()

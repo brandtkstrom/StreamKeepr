@@ -18,7 +18,7 @@ public sealed class ChapterListTests
     [Fact]
     public async Task Custom_rows_carry_an_accent_timecode_and_a_Custom_label_and_automatic_rows_stay_read_only()
     {
-        await using BunitContext context = CreateContext(out _, signedIn: true);
+        await using BunitContext context = CreateContext(signedIn: true);
 
         IRenderedComponent<ChapterList> cut = RenderChapters(context, Recording(chapters: [Automatic, Custom]));
 
@@ -46,7 +46,7 @@ public sealed class ChapterListTests
     [Fact]
     public async Task Signed_out_the_custom_row_has_no_edit_or_delete_controls()
     {
-        await using BunitContext context = CreateContext(out _, signedIn: false);
+        await using BunitContext context = CreateContext(signedIn: false);
 
         IRenderedComponent<ChapterList> cut = RenderChapters(context, Recording(chapters: [Automatic, Custom]));
 
@@ -58,7 +58,7 @@ public sealed class ChapterListTests
     [Fact]
     public async Task Rename_edits_the_title_inline_and_saves_on_enter_without_seeking()
     {
-        await using BunitContext context = CreateContext(out _, signedIn: true);
+        await using BunitContext context = CreateContext(signedIn: true);
         List<double> seeks = AttachSeeks(context);
         TestRecordingAdmin admin = Admin(context);
         IRenderedComponent<ChapterList> cut = RenderChapters(context, Recording(chapters: [Automatic, Custom]));
@@ -81,7 +81,7 @@ public sealed class ChapterListTests
     [Fact]
     public async Task Escape_cancels_a_rename()
     {
-        await using BunitContext context = CreateContext(out _, signedIn: true);
+        await using BunitContext context = CreateContext(signedIn: true);
         TestRecordingAdmin admin = Admin(context);
         IRenderedComponent<ChapterList> cut = RenderChapters(context, Recording(chapters: [Custom]));
 
@@ -99,7 +99,7 @@ public sealed class ChapterListTests
     [InlineData("")]
     public async Task A_blank_rename_stays_open_with_the_title_rule_and_never_reaches_the_store(string title)
     {
-        await using BunitContext context = CreateContext(out _, signedIn: true);
+        await using BunitContext context = CreateContext(signedIn: true);
         TestRecordingAdmin admin = Admin(context);
         IRenderedComponent<ChapterList> cut = RenderChapters(context, Recording(chapters: [Custom]));
 
@@ -114,7 +114,7 @@ public sealed class ChapterListTests
     [Fact]
     public async Task A_title_over_120_characters_is_refused()
     {
-        await using BunitContext context = CreateContext(out _, signedIn: true);
+        await using BunitContext context = CreateContext(signedIn: true);
         TestRecordingAdmin admin = Admin(context);
         IRenderedComponent<ChapterList> cut = RenderChapters(context, Recording(chapters: [Custom]));
 
@@ -129,7 +129,7 @@ public sealed class ChapterListTests
     [Fact]
     public async Task A_failed_rename_stays_open_with_the_error_and_the_typed_title()
     {
-        await using BunitContext context = CreateContext(out _, signedIn: true);
+        await using BunitContext context = CreateContext(signedIn: true);
         TestRecordingAdmin admin = Admin(context);
         admin.ChapterFailure = new KeyNotFoundException("gone");
         IRenderedComponent<ChapterList> cut = RenderChapters(context, Recording(chapters: [Custom]));
@@ -146,7 +146,7 @@ public sealed class ChapterListTests
     [Fact]
     public async Task While_a_rename_saves_the_edit_cannot_be_cancelled_or_swapped_and_its_error_stays_on_it()
     {
-        await using BunitContext context = CreateContext(out _, signedIn: true);
+        await using BunitContext context = CreateContext(signedIn: true);
         TestRecordingAdmin admin = Admin(context);
         TaskCompletionSource gate = new(TaskCreationOptions.RunContinuationsAsynchronously);
         admin.ChapterRenameGate = gate.Task;
@@ -171,7 +171,7 @@ public sealed class ChapterListTests
     [Fact]
     public async Task Delete_asks_inline_and_cancel_keeps_the_chapter()
     {
-        await using BunitContext context = CreateContext(out _, signedIn: true);
+        await using BunitContext context = CreateContext(signedIn: true);
         List<double> seeks = AttachSeeks(context);
         TestRecordingAdmin admin = Admin(context);
         IRenderedComponent<ChapterList> cut = RenderChapters(context, Recording(chapters: [Custom]));
@@ -193,7 +193,7 @@ public sealed class ChapterListTests
     [Fact]
     public async Task Confirming_delete_deletes_the_custom_chapter()
     {
-        await using BunitContext context = CreateContext(out _, signedIn: true);
+        await using BunitContext context = CreateContext(signedIn: true);
         TestRecordingAdmin admin = Admin(context);
         IRenderedComponent<ChapterList> cut = RenderChapters(context, Recording(chapters: [Automatic, Custom]));
 
@@ -208,7 +208,7 @@ public sealed class ChapterListTests
     [Fact]
     public async Task A_failed_delete_keeps_the_confirmation_open_with_the_error()
     {
-        await using BunitContext context = CreateContext(out _, signedIn: true);
+        await using BunitContext context = CreateContext(signedIn: true);
         TestRecordingAdmin admin = Admin(context);
         admin.ChapterFailure = new InvalidOperationException("store down");
         IRenderedComponent<ChapterList> cut = RenderChapters(context, Recording(chapters: [Custom]));
@@ -223,7 +223,7 @@ public sealed class ChapterListTests
     [Fact]
     public async Task A_rename_shows_in_the_list_when_the_library_entry_updates()
     {
-        await using BunitContext context = CreateContext(out _, signedIn: true);
+        await using BunitContext context = CreateContext(signedIn: true);
         RecordingView recording = Recording(chapters: [Automatic, Custom]);
         IRenderedComponent<ChapterList> cut = RenderChapters(context, recording);
 
@@ -239,7 +239,7 @@ public sealed class ChapterListTests
     [Fact]
     public async Task The_Chapters_panel_appears_with_the_first_chapter_and_leaves_with_the_last()
     {
-        await using BunitContext context = CreateContext(out _, signedIn: true);
+        await using BunitContext context = CreateContext(signedIn: true);
         RecordingView recording = Recording(chapters: []);
         IRenderedComponent<ChaptersPanel> cut = RenderPanel(context, recording);
         Assert.Empty(cut.FindAll("[data-chapters-panel]"));

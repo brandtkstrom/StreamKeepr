@@ -15,7 +15,7 @@
    row, Expiring soon, appears only while some session expires within a day (ADR-0017). *@
 @if (!Library.IsLoaded || _open.Count > 0 || _recent.Count > 0)
 {
-    <div class="sk-home" data-home-rows>
+    <div class="sk-home" data-home-rows @ref="_rows">
         <section class="sk-shelf" aria-labelledby="@NowHeadingId">
             <div class="sk-shelf-head">
                 <MudBlazor.MudIcon Icon="@MudBlazor.Icons.Material.Rounded.Sensors" Class="sk-shelf-icon rec" aria-hidden="true" />
@@ -78,7 +78,7 @@
             }
             else
             {
-                <ul class="sk-shelf-row" aria-labelledby="@RecentHeadingId" @ref="_recentRow">
+                <ul class="sk-shelf-row" aria-labelledby="@RecentHeadingId" data-recent-row>
                     @foreach (RecordingView recording in _recent)
                     {
                         <li @key="recording.Id">@Card(recording, RecordingCardSize.Default)</li>
@@ -112,7 +112,7 @@
     /// <summary>How many complete sessions the Recent recordings row holds.</summary>
     private const int RecentLimit = 20;
 
-    private const string Module = "./Components/Features/Home/HomeRows.razor.js";
+    private const string Island = "home-rows";
 
     private const string NowHeadingId = "sk-now";
     private const string RecentHeadingId = "sk-recent";
@@ -131,8 +131,8 @@
     private Task<AuthenticationState>? _authState;
     private bool _signedIn;
     private Dictionary<string, StreamerView> _streamers = new(StringComparer.Ordinal);
-    private ElementReference _recentRow;
-    private IJSObjectReference? _module;
+    private ElementReference _rows;
+    private bool _booted;
 
     /// <summary>The shell, when Home renders inside it: it owns the drawer that "Show all" opens.</summary>
     [CascadingParameter] public AppShell? Shell { get; set; }
@@ -158,10 +158,30 @@
     }
 
     // Started once the circuit is interactive, so a prerender never leaves a timer behind.
-    protected override void OnAfterRender(bool firstRender)
+    protected override async Task OnAfterRenderAsync(bool firstRender)
     {
         if (firstRender)
             _ = WatchExpiryAsync(_stopping.Token);
+
+        // The rows render only once the library has something to show, so the island attaches to
+        // the first render that has them rather than to the first render of all.
+        if (_booted || _rows.Id is null)
+            return;
+
+        try
+        {
+            await Islands.BootAsync(JS, Island, _rows);
+            _booted = true;
+        }
+        catch (JSDisconnectedException)
+        {
+            // The circuit is gone, so there is no row left to scroll.
+        }
+        catch (JSException ex)
+        {
+            // The row still scrolls by wheel, trackpad, touch and focus; only the chevron is lost.
+            Logger.LogDebug(ex, "The Home rows island could not be attached.");
+        }
     }
 
     /// <summary>
@@ -235,13 +255,12 @@
     {
         try
         {
-            _module ??= await JS.InvokeAsync<IJSObjectReference>("import", Module);
-            await _module.InvokeVoidAsync("scrollRow", _recentRow, direction);
+            await Islands.CallAsync(JS, Island, "scroll", _rows, direction);
         }
         catch (JSException ex)
         {
             // The row still scrolls by wheel, trackpad, touch and focus; only the chevron is lost.
-            Logger.LogDebug(ex, "The Home rows module could not scroll a row.");
+            Logger.LogDebug(ex, "The Home rows island could not scroll a row.");
         }
         catch (JSDisconnectedException)
         {
@@ -264,16 +283,16 @@
         Library.Changed -= OnLibraryChanged;
         Clock.Changed -= OnClockChanged;
 
-        if (_module is null)
+        if (!_booted)
             return;
 
         try
         {
-            await _module.DisposeAsync();
+            await Islands.DisposeAsync(JS, Island, _rows);
         }
         catch (JSDisconnectedException)
         {
-            // The circuit is gone, so there is no module left to release.
+            // The circuit is gone, so there is no island left to release.
         }
     }
 }

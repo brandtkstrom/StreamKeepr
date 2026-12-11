@@ -10,7 +10,7 @@ namespace StreamKeepr.Tests.Ui;
 /// <summary>The Viewers panel (design system: Viewers): the viewer chart in the chip's drawer, or the Stats tab.</summary>
 public sealed class ViewersPanelTests
 {
-    private const string Module = "./Components/Features/Player/ViewerChart.razor.js";
+    private const string Chart = "viewer-chart";
     private static readonly DateTimeOffset Now = new(2026, 11, 11, 12, 0, 0, TimeSpan.Zero);
 
     // Keep in step with HOOKS in ViewerChart.razor.js; the Vitest fixture mirrors these.
@@ -157,25 +157,25 @@ public sealed class ViewersPanelTests
     [Fact]
     public void Initializes_the_module_and_passes_a_recording_change_without_re_rendering()
     {
-        using BunitContext context = CreateContext(out BunitJSModuleInterop module);
+        using BunitContext context = CreateContext(out _);
         IRenderedComponent<ViewersPanel> cut = Render(context);
 
-        JSRuntimeInvocation init = Assert.Single(module.Invocations, call => call.Identifier == "init");
-        Assert.Equal("r1", Payload(init.Arguments[2]).GetProperty("recordingId").GetString());
-        Assert.Equal("saved", Payload(init.Arguments[2]).GetProperty("state").GetString());
-        Assert.Empty(Payload(init.Arguments[2]).GetProperty("chapters").EnumerateArray());
+        IslandCall init = Assert.Single(context.IslandCalls(Chart), call => call.Verb == "boot");
+        Assert.Equal("r1", Payload(init.Arguments[1]).GetProperty("recordingId").GetString());
+        Assert.Equal("saved", Payload(init.Arguments[1]).GetProperty("state").GetString());
+        Assert.Empty(Payload(init.Arguments[1]).GetProperty("chapters").EnumerateArray());
 
         cut.Render(p => p.Add(c => c.Recording, Recording("r2")));
 
-        Assert.Single(module.Invocations, call => call.Identifier == "init");
-        JSRuntimeInvocation update = Assert.Single(module.Invocations, call => call.Identifier == "update");
-        Assert.Equal("r2", Payload(update.Arguments[1]).GetProperty("recordingId").GetString());
+        Assert.Single(context.IslandCalls(Chart), call => call.Verb == "boot");
+        IslandCall update = Assert.Single(context.IslandCalls(Chart), call => call.Verb == "update");
+        Assert.Equal("r2", Payload(update.Arguments[0]).GetProperty("recordingId").GetString());
     }
 
     [Fact]
     public void Sends_the_chapter_start_seconds_to_the_chart()
     {
-        using BunitContext context = CreateContext(out BunitJSModuleInterop module);
+        using BunitContext context = CreateContext(out _);
         RecordingView recording = Recording("r1") with
         {
             Chapters =
@@ -187,10 +187,10 @@ public sealed class ViewersPanelTests
 
         context.Render<ViewersPanel>(p => p.Add(c => c.Recording, recording));
 
-        JSRuntimeInvocation init = Assert.Single(module.Invocations, call => call.Identifier == "init");
+        IslandCall init = Assert.Single(context.IslandCalls(Chart), call => call.Verb == "boot");
         Assert.Equal(
             [750d, 2280d],
-            Payload(init.Arguments[2]).GetProperty("chapters").EnumerateArray()
+            Payload(init.Arguments[1]).GetProperty("chapters").EnumerateArray()
                 .Select(value => value.GetDouble()).ToArray());
     }
 
@@ -204,9 +204,7 @@ public sealed class ViewersPanelTests
     {
         var context = new BunitContext();
         context.Services.AddStreamKeeprMudServices();
-        context.JSInterop.Mode = JSRuntimeMode.Loose;
-        module = context.JSInterop.SetupModule(Module);
-        module.Mode = JSRuntimeMode.Loose;
+        module = context.Setup();
         context.Services.AddLogging();
         context.Services.AddSingleton<IClientStateStore>(new TestClientStateStore());
         context.Services.AddScoped<UiPreferences>();

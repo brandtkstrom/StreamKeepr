@@ -20,6 +20,7 @@ import { formatTimecode } from "/js/timecode.js";
 import { estimateViewersAtMedia, viewerSummary } from "/js/viewer-chart.js";
 import { watchData as pageWatchData } from "/js/watch-data.js";
 import { isLiveState } from "/js/recording-state.js";
+import { register } from "/js/islands.js";
 
 // Mirrors the data-sk hooks StatsPanel.razor renders (StatsPanelTests guards the markup).
 const HOOKS = [
@@ -454,27 +455,10 @@ export function createStatsPanel(root, {
   return { init, update, setOpen: applyOpen, dispose };
 }
 
-const panels = new WeakMap();
+// ----- Blazor entry point (one panel per root; the registry owns the instance) -----
 
-export function init(root, dotNet, options) {
-  if (!root) return;
-  panels.get(root)?.dispose();
-
-  const panel = createStatsPanel(root, { dotNet });
-  panels.set(root, panel);
-  panel.init(options);
-}
-
-export function setOpen(root, open) {
-  panels.get(root)?.setOpen(open);
-}
-
-export function update(root, options) {
-  panels.get(root)?.update(options);
-}
-
-export function dispose(root) {
-  const panel = panels.get(root);
-  panel?.dispose();
-  panels.delete(root);
-}
+register("stats", (root, self, view) => {
+  const panel = createStatsPanel(root, { dotNet: self });
+  panel.init(view);
+  return panel;
+});

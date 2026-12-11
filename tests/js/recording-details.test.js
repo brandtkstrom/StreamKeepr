@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as details from "../../src/StreamKeepr/Components/Features/Details/RecordingDetails.razor.js";
+import { boot, call, dispose } from "../../src/StreamKeepr/wwwroot/js/islands.js";
 
 // The More actions menu (design system: RecordingDetails). MudMenu's own Enter handling follows
 // its internal index; these tests pin the keyboard to the element the user is on instead.
@@ -157,8 +158,10 @@ describe("RecordingDetails.razor.js title observer", () => {
       }
     };
 
+    const watcher = details.createTitleWatcher(root);
+
     try {
-      details.watchTitle(root);
+      watcher.watch();
 
       expect(title.getAttribute("data-title-step")).toBe("2");
       expect(observers).toHaveLength(1);
@@ -179,16 +182,41 @@ describe("RecordingDetails.razor.js title observer", () => {
       observers[0].callback([{ contentRect: { width: 298 } }]);
       expect(title.hasAttribute("data-title-step")).toBe(false);
 
-      details.disposeTitle(root);
+      watcher.dispose();
       expect(observers[0].disconnected).toBe(true);
     } finally {
-      details.disposeTitle(root);
+      watcher.dispose();
       Range.prototype.getClientRects = originalRects;
       if (originalFonts) Object.defineProperty(document, "fonts", originalFonts);
       else delete document.fonts;
       if (originalObserver) globalThis.ResizeObserver = originalObserver;
       else delete globalThis.ResizeObserver;
       root.remove();
+    }
+  });
+});
+
+describe("RecordingDetails.razor.js island", () => {
+  afterEach(() => document.body.replaceChildren());
+
+  it("answers the verbs RecordingDetailsSummary.razor names", async () => {
+    const root = document.createElement("div");
+    root.innerHTML = `
+      <div class="sk-details-head"><h2 data-details-title>Title</h2></div>
+      <span class="sk-more"><button>More actions</button></span>`;
+    document.body.append(root);
+
+    const island = await boot("details", root);
+    try {
+      for (const verb of ["watch", "installMenu", "reveal", "copy", "focusMore", "dispose"]) {
+        expect(typeof island[verb]).toBe("function");
+      }
+
+      // The dialog's focus return finds the More actions button inside the summary.
+      await call("details", root, "focusMore");
+      expect(document.activeElement).toBe(root.querySelector(".sk-more button"));
+    } finally {
+      dispose("details", root);
     }
   });
 });

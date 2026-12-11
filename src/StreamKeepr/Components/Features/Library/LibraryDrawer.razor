@@ -257,8 +257,7 @@ else
                        OnDeleted="OnDeletedAsync" />
 
 @code {
-    private const string KeysModule = "./js/library-keys.js";
-    private const string DrawerModule = "./Components/Features/Library/LibraryDrawer.razor.js";
+    private const string Island = "library-drawer";
 
     // One row per sort: its URL key, the header and menu label, and the header arrow (named for
     // the data-sort-icon hook, drawn as a MudBlazor glyph). The first is the default.
@@ -297,8 +296,6 @@ else
 
     private ElementReference _list;
     private bool _focusSortMenu;
-    private IJSObjectReference? _drawerModule;
-    private IJSObjectReference? _keys;
     private string? _selectedChannel;
     private string? _awaitingWatched;
     private bool _wasOpen;
@@ -311,6 +308,7 @@ else
     private bool _resetScroll;
     private LibraryQuery _query = new();
     private string? _selectedId;
+    private bool _booted;
     private bool _disposed;
 
     private string? SelectedId => _selectedId;
@@ -354,19 +352,17 @@ else
         {
             try
             {
-                _keys = await JS.InvokeAsync<IJSObjectReference>("import", KeysModule);
-                if (_disposed)
-                {
-                    // DisposeAsync ran during the import: release the module, never attach listeners.
-                    await _keys.DisposeAsync();
-                    return;
-                }
-                await _keys.InvokeVoidAsync("init", _list);
+                await Islands.BootAsync(JS, Island, _list);
+                _booted = !_disposed;
+            }
+            catch (JSDisconnectedException)
+            {
+                // The circuit is gone, so there is nothing left to focus.
             }
             catch (JSException ex)
             {
-                // Without the module the options and rows still work by pointer and Tab.
-                Logger.LogDebug(ex, "The library keys module could not be initialized.");
+                // Without the island the menu and the no-match button still take focus last.
+                Logger.LogDebug(ex, "The library drawer island could not be attached.");
             }
 
             return;
@@ -384,19 +380,19 @@ else
         if (_resetScroll)
         {
             _resetScroll = false;
-            await InvokeKeysAsync("scrollToTop", _list);
+            await InvokeKeysAsync("scrollToTop");
         }
 
         if (_scrollToCurrent)
         {
             _scrollToCurrent = false;
-            await InvokeKeysAsync("scrollCurrentIntoView", _list);
+            await InvokeKeysAsync("scrollCurrentIntoView");
         }
 
         if (_focusAfterDelete is var (index, deletedId))
         {
             _focusAfterDelete = null;
-            await InvokeKeysAsync("focusAfterDelete", _list, index, deletedId);
+            await InvokeKeysAsync("focusAfterDelete", index, deletedId);
         }
     }
 
@@ -492,7 +488,7 @@ else
         _deleteTarget = recording;
         _deleteOpen = true;
         // The row collapses out once the library drops it (library-keys.js).
-        await InvokeKeysAsync("armRowCollapse", _list, recording.Id);
+        await InvokeKeysAsync("armRowCollapse", recording.Id);
     }
 
     private async Task OnDeleteOpenChanged(bool open)
@@ -502,7 +498,7 @@ else
         {
             // Cancelled: back to the row's own Delete button.
             _deleteTarget = null;
-            await InvokeKeysAsync("disarmRowCollapse", _list);
+            await InvokeKeysAsync("disarmRowCollapse");
             await FocusAsync($"[data-recording-id='{target.Id}'] ~ [data-row-delete]");
         }
     }
@@ -531,18 +527,18 @@ else
         return Task.CompletedTask;
     }
 
-    private async Task InvokeKeysAsync(string identifier, params object[] args)
+    private async Task InvokeKeysAsync(string verb, params object?[] args)
     {
-        if (_keys is null)
+        if (!_booted)
             return;
 
         try
         {
-            await _keys.InvokeVoidAsync(identifier, args);
+            await Islands.CallAsync(JS, Island, verb, _list, args);
         }
         catch (JSException ex)
         {
-            Logger.LogDebug(ex, "Library keys call {Identifier} failed.", identifier);
+            Logger.LogDebug(ex, "Library keys call {Verb} failed.", verb);
         }
         catch (JSDisconnectedException)
         {
@@ -640,10 +636,12 @@ else
 
     private async Task FocusAsync(string selector)
     {
+        if (!_booted)
+            return;
+
         try
         {
-            _drawerModule ??= await JS.InvokeAsync<IJSObjectReference>("import", DrawerModule);
-            await _drawerModule.InvokeAsync<bool>("focusWhenPresent", selector);
+            await Islands.CallAsync(JS, Island, "focus", _list, selector);
         }
         catch (JSException ex)
         {
@@ -692,30 +690,14 @@ else
         Clock.Changed -= OnClockChanged;
         Navigation.LocationChanged -= OnLocationChanged;
 
-        if (_drawerModule is not null)
+        if (_booted)
         {
             try
             {
-                await _drawerModule.DisposeAsync();
+                await Islands.DisposeAsync(JS, Island, _list);
             }
             catch (JSDisconnectedException)
             {
-            }
-        }
-
-        if (_keys is not null)
-        {
-            try
-            {
-                await _keys.InvokeVoidAsync("dispose", _list);
-                await _keys.DisposeAsync();
-            }
-            catch (JSDisconnectedException)
-            {
-            }
-            catch (JSException ex)
-            {
-                Logger.LogDebug(ex, "Could not dispose the library keys module.");
             }
         }
     }

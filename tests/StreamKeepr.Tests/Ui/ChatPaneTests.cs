@@ -1,7 +1,6 @@
 using System.Text.Json;
 using AngleSharp.Dom;
 using Bunit;
-using Bunit.TestDoubles;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 using StreamKeepr.Components.Pages;
@@ -17,14 +16,13 @@ namespace StreamKeepr.Tests.Ui;
 
 public sealed class ChatPaneTests
 {
-    private const string Module = "./Components/Features/Chat/ChatPane.razor.js";
+    private const string Chat = "chat";
 
     [Fact]
     public async Task Renders_a_collapsed_accessible_pane()
     {
         await using BunitContext context = HomePlayerTests.CreateContext(
-            out BunitJSModuleInterop module, out TestLibraryView _);
-        context.JSInterop.SetupModule(Module).Mode = JSRuntimeMode.Loose;
+            out _, out TestLibraryView _);
 
         IRenderedComponent<ChatPane> cut = context.Render<ChatPane>(parameters => parameters
             .Add(component => component.Recording, WithChat())
@@ -46,8 +44,7 @@ public sealed class ChatPaneTests
     public async Task Persists_the_js_invoked_open_state_through_the_scoped_preferences()
     {
         await using BunitContext context = HomePlayerTests.CreateContext(
-            out BunitJSModuleInterop module, out TestLibraryView _);
-        context.JSInterop.SetupModule(Module).Mode = JSRuntimeMode.Loose;
+            out _, out TestLibraryView _);
         IRenderedComponent<ChatPane> cut = context.Render<ChatPane>(parameters => parameters
             .Add(component => component.Recording, WithChat())
             .Add(component => component.Open, false));
@@ -71,8 +68,7 @@ public sealed class ChatPaneTests
         bool live, bool enabled, bool hasChat, bool expected)
     {
         await using BunitContext context = HomePlayerTests.CreateContext(
-            out BunitJSModuleInterop _, out TestLibraryView view);
-        context.JSInterop.SetupModule(Module).Mode = JSRuntimeMode.Loose;
+            out _, out TestLibraryView view);
         context.Services.AddSingleton(Options.Create(new ChatOptions { Enabled = enabled }));
         view.FindById["r1"] = VideoPlayerTests.Recording("r1", "First") with
         {
@@ -89,28 +85,26 @@ public sealed class ChatPaneTests
     public async Task A_live_library_refresh_does_not_reload_the_same_recording()
     {
         await using BunitContext context = HomePlayerTests.CreateContext(
-            out BunitJSModuleInterop module, out TestLibraryView _);
-        module = context.JSInterop.SetupModule(Module);
-        module.Mode = JSRuntimeMode.Loose;
+            out _, out TestLibraryView _);
 
         IRenderedComponent<ChatPane> cut = context.Render<ChatPane>(parameters => parameters
             .Add(component => component.Recording, LiveRecording(1))
             .Add(component => component.Open, true));
-        Assert.Single(module.Invocations, call => call.Identifier == "init");
-        Assert.DoesNotContain(module.Invocations, call => call.Identifier == "load");
+        Assert.Single(context.IslandCalls(Chat), call => call.Verb == "boot");
+        Assert.DoesNotContain(context.IslandCalls(Chat), call => call.Verb == "load");
 
         // The scoped LibraryView rebuilds a new instance every 500 ms while live because
         // DurationSec changes; the pane must not reapply the summary's stale HasChat.
         await cut.InvokeAsync(() => cut.Render(parameters => parameters
             .Add(component => component.Recording, LiveRecording(2))
             .Add(component => component.Open, true)));
-        Assert.DoesNotContain(module.Invocations, call => call.Identifier == "load");
+        Assert.DoesNotContain(context.IslandCalls(Chat), call => call.Verb == "load");
 
         // A real meaningful change still reloads the module.
         await cut.InvokeAsync(() => cut.Render(parameters => parameters
             .Add(component => component.Recording, LiveRecording(3, hasChat: true))
             .Add(component => component.Open, true)));
-        Assert.Single(module.Invocations, call => call.Identifier == "load");
+        Assert.Single(context.IslandCalls(Chat), call => call.Verb == "load");
     }
 
     [Theory]
@@ -119,9 +113,7 @@ public sealed class ChatPaneTests
     public async Task Initializes_the_module_with_the_any_provider_flag(bool enabled)
     {
         await using BunitContext context = HomePlayerTests.CreateContext(
-            out BunitJSModuleInterop module, out TestLibraryView _);
-        module = context.JSInterop.SetupModule(Module);
-        module.Mode = JSRuntimeMode.Loose;
+            out _, out TestLibraryView _);
         var provider = new StubEmoteProvider();
         context.Services.AddSingleton<IEmoteProvider>(provider);
         await context.Services.GetRequiredService<IEmoteProviderSettings>()
@@ -131,9 +123,8 @@ public sealed class ChatPaneTests
             .Add(c => c.Recording, WithChat())
             .Add(c => c.Open, true));
 
-        JSRuntimeInvocation init = Assert.Single(module.Invocations, call => call.Identifier == "init");
-        JsonElement payload = JsonSerializer.SerializeToElement(
-            init.Arguments[2], new JsonSerializerOptions(JsonSerializerDefaults.Web));
+        IslandCall init = Assert.Single(context.IslandCalls(Chat), call => call.Verb == "boot");
+        JsonElement payload = init.Json(1);
         Assert.Equal(enabled, payload.GetProperty("emotesEnabled").GetBoolean());
     }
 
@@ -141,17 +132,14 @@ public sealed class ChatPaneTests
     public async Task Tells_the_module_the_channel_and_its_channel_colour()
     {
         await using BunitContext context = HomePlayerTests.CreateContext(
-            out BunitJSModuleInterop module, out TestLibraryView _);
-        module = context.JSInterop.SetupModule(Module);
-        module.Mode = JSRuntimeMode.Loose;
+            out _, out TestLibraryView _);
 
         context.Render<ChatPane>(p => p
             .Add(c => c.Recording, WithChat() with { StreamerLogin = "mock_nova" })
             .Add(c => c.Open, true));
 
-        JSRuntimeInvocation init = Assert.Single(module.Invocations, call => call.Identifier == "init");
-        JsonElement payload = JsonSerializer.SerializeToElement(
-            init.Arguments[2], new JsonSerializerOptions(JsonSerializerDefaults.Web));
+        IslandCall init = Assert.Single(context.IslandCalls(Chat), call => call.Verb == "boot");
+        JsonElement payload = init.Json(1);
         Assert.Equal("mock_nova", payload.GetProperty("channelLogin").GetString());
         // The drawer's colour for mock_nova (ChannelColorTests): chat and drawer agree.
         Assert.Equal(3, payload.GetProperty("channelColor").GetInt32());
@@ -161,8 +149,7 @@ public sealed class ChatPaneTests
     public async Task The_header_carries_the_title_state_and_a_close_control()
     {
         await using BunitContext context = HomePlayerTests.CreateContext(
-            out BunitJSModuleInterop module, out TestLibraryView _);
-        context.JSInterop.SetupModule(Module).Mode = JSRuntimeMode.Loose;
+            out _, out TestLibraryView _);
 
         IRenderedComponent<ChatPane> cut = context.Render<ChatPane>(p => p
             .Add(c => c.Recording, WithChat())
@@ -199,9 +186,7 @@ public sealed class ChatPaneTests
     public async Task The_pane_has_no_sync_slider_and_sends_the_viewers_offset()
     {
         await using BunitContext context = HomePlayerTests.CreateContext(
-            out BunitJSModuleInterop module, out TestLibraryView _);
-        module = context.JSInterop.SetupModule(Module);
-        module.Mode = JSRuntimeMode.Loose;
+            out _, out TestLibraryView _);
         context.Services.GetRequiredService<UiPreferences>().SetChatSyncOffset(2.5);
 
         IRenderedComponent<ChatPane> cut = context.Render<ChatPane>(p => p
@@ -212,9 +197,8 @@ public sealed class ChatPaneTests
         // The preferences popover (#380) holds the one ChatSettings, sliders included; the pane
         // itself still has no sync control of its own.
         Assert.All(cut.FindAll("input[type='range']"), range => Assert.NotNull(range.Closest("[data-chat-prefs]")));
-        JSRuntimeInvocation init = Assert.Single(module.Invocations, call => call.Identifier == "init");
-        JsonElement payload = JsonSerializer.SerializeToElement(
-            init.Arguments[2], new JsonSerializerOptions(JsonSerializerDefaults.Web));
+        IslandCall init = Assert.Single(context.IslandCalls(Chat), call => call.Verb == "boot");
+        JsonElement payload = init.Json(1);
         Assert.Equal(2.5, payload.GetProperty("syncOffsetSec").GetDouble());
         Assert.Equal(30, payload.GetProperty("maxSyncOffsetSec").GetDouble());
     }
@@ -223,9 +207,7 @@ public sealed class ChatPaneTests
     public async Task A_settings_change_applies_to_the_open_pane_at_once()
     {
         await using BunitContext context = HomePlayerTests.CreateContext(
-            out BunitJSModuleInterop module, out TestLibraryView _);
-        module = context.JSInterop.SetupModule(Module);
-        module.Mode = JSRuntimeMode.Loose;
+            out _, out TestLibraryView _);
         UiPreferences preferences = context.Services.GetRequiredService<UiPreferences>();
         IRenderedComponent<ChatPane> cut = context.Render<ChatPane>(p => p
             .Add(c => c.Recording, WithChat())
@@ -235,8 +217,8 @@ public sealed class ChatPaneTests
         // Another preference changing leaves the offset, and the pane, alone.
         await cut.InvokeAsync(() => preferences.SetTheater(true));
 
-        JSRuntimeInvocation apply = Assert.Single(module.Invocations, call => call.Identifier == "setSyncOffset");
-        Assert.Equal(-3d, apply.Arguments[1]);
+        IslandCall apply = Assert.Single(context.IslandCalls(Chat), call => call.Verb == "setSyncOffset");
+        Assert.Equal(-3d, apply.Arguments[0]);
     }
 
     [Theory]
@@ -245,9 +227,7 @@ public sealed class ChatPaneTests
     public async Task The_pane_reports_the_badge_preferences(bool show)
     {
         await using BunitContext context = HomePlayerTests.CreateContext(
-            out BunitJSModuleInterop module, out TestLibraryView _);
-        module = context.JSInterop.SetupModule(Module);
-        module.Mode = JSRuntimeMode.Loose;
+            out _, out TestLibraryView _);
         context.Services.GetRequiredService<UiPreferences>().SetChatShowBadges(show);
 
         IRenderedComponent<ChatPane> cut = context.Render<ChatPane>(p => p
@@ -256,9 +236,8 @@ public sealed class ChatPaneTests
 
         Assert.Equal(show ? "true" : "false",
             cut.Find("[data-sk-chat]").GetAttribute("data-badges"));
-        JSRuntimeInvocation init = Assert.Single(module.Invocations, call => call.Identifier == "init");
-        JsonElement payload = JsonSerializer.SerializeToElement(
-            init.Arguments[2], new JsonSerializerOptions(JsonSerializerDefaults.Web));
+        IslandCall init = Assert.Single(context.IslandCalls(Chat), call => call.Verb == "boot");
+        JsonElement payload = init.Json(1);
         Assert.Equal(show, payload.GetProperty("showBadges").GetBoolean());
         Assert.False(payload.GetProperty("badgesEnabled").GetBoolean());
     }
@@ -267,18 +246,15 @@ public sealed class ChatPaneTests
     public async Task A_registered_badge_source_enables_the_payload_flag()
     {
         await using BunitContext context = HomePlayerTests.CreateContext(
-            out BunitJSModuleInterop module, out TestLibraryView _);
-        module = context.JSInterop.SetupModule(Module);
-        module.Mode = JSRuntimeMode.Loose;
+            out _, out TestLibraryView _);
         context.Services.AddSingleton<IBadgeSource>(new StubBadgeSource());
 
         IRenderedComponent<ChatPane> cut = context.Render<ChatPane>(p => p
             .Add(c => c.Recording, WithChat())
             .Add(c => c.Open, true));
 
-        JSRuntimeInvocation init = Assert.Single(module.Invocations, call => call.Identifier == "init");
-        JsonElement payload = JsonSerializer.SerializeToElement(
-            init.Arguments[2], new JsonSerializerOptions(JsonSerializerDefaults.Web));
+        IslandCall init = Assert.Single(context.IslandCalls(Chat), call => call.Verb == "boot");
+        JsonElement payload = init.Json(1);
         Assert.True(payload.GetProperty("badgesEnabled").GetBoolean());
     }
 
@@ -286,9 +262,7 @@ public sealed class ChatPaneTests
     public async Task An_emote_provider_change_tells_the_open_pane_to_fetch_its_emotes_again()
     {
         await using BunitContext context = HomePlayerTests.CreateContext(
-            out BunitJSModuleInterop module, out TestLibraryView _);
-        module = context.JSInterop.SetupModule(Module);
-        module.Mode = JSRuntimeMode.Loose;
+            out _, out TestLibraryView _);
         var provider = new StubEmoteProvider();
         context.Services.AddSingleton<IEmoteProvider>(provider);
         IEmoteProviderSettings settings = context.Services.GetRequiredService<IEmoteProviderSettings>();
@@ -299,9 +273,9 @@ public sealed class ChatPaneTests
         await cut.InvokeAsync(() => settings.SetEnabledAsync(provider.Id, true, CancellationToken.None));
         await cut.InvokeAsync(() => settings.SetEnabledAsync(provider.Id, false, CancellationToken.None));
 
-        bool[] flags = [.. module.Invocations
-            .Where(call => call.Identifier == "refreshEmotes")
-            .Select(call => (bool)call.Arguments[1]!)];
+        bool[] flags = [.. context.IslandCalls(Chat)
+            .Where(call => call.Verb == "refreshEmotes")
+            .Select(call => (bool)call.Arguments[0]!)];
         Assert.Equal([true, false], flags);
     }
 
@@ -309,9 +283,7 @@ public sealed class ChatPaneTests
     public async Task A_badge_change_applies_without_touching_chat_sync()
     {
         await using BunitContext context = HomePlayerTests.CreateContext(
-            out BunitJSModuleInterop module, out TestLibraryView _);
-        module = context.JSInterop.SetupModule(Module);
-        module.Mode = JSRuntimeMode.Loose;
+            out _, out TestLibraryView _);
         UiPreferences preferences = context.Services.GetRequiredService<UiPreferences>();
         IRenderedComponent<ChatPane> cut = context.Render<ChatPane>(p => p
             .Add(c => c.Recording, WithChat())
@@ -319,27 +291,26 @@ public sealed class ChatPaneTests
 
         await cut.InvokeAsync(() => preferences.SetChatShowBadges(false));
 
-        JSRuntimeInvocation apply = Assert.Single(module.Invocations,
-            call => call.Identifier == "setShowBadges");
-        Assert.False((bool)apply.Arguments[1]!);
-        Assert.DoesNotContain(module.Invocations, call => call.Identifier == "setSyncOffset");
+        IslandCall apply = Assert.Single(context.IslandCalls(Chat),
+            call => call.Verb == "setShowBadges");
+        Assert.False((bool)apply.Arguments[0]!);
+        Assert.DoesNotContain(context.IslandCalls(Chat), call => call.Verb == "setSyncOffset");
 
         // The same value again sends nothing.
         await cut.InvokeAsync(() => preferences.SetChatShowBadges(false));
-        Assert.Single(module.Invocations, call => call.Identifier == "setShowBadges");
+        Assert.Single(context.IslandCalls(Chat), call => call.Verb == "setShowBadges");
 
         // Chat sync still applies, and leaves the badges alone.
         await cut.InvokeAsync(() => preferences.SetChatSyncOffset(-3));
-        Assert.Single(module.Invocations, call => call.Identifier == "setSyncOffset");
-        Assert.Single(module.Invocations, call => call.Identifier == "setShowBadges");
+        Assert.Single(context.IslandCalls(Chat), call => call.Verb == "setSyncOffset");
+        Assert.Single(context.IslandCalls(Chat), call => call.Verb == "setShowBadges");
     }
 
     [Fact]
     public async Task The_notice_sits_outside_the_footer_and_starts_hidden()
     {
         await using BunitContext context = HomePlayerTests.CreateContext(
-            out BunitJSModuleInterop _, out TestLibraryView _);
-        context.JSInterop.SetupModule(Module).Mode = JSRuntimeMode.Loose;
+            out _, out TestLibraryView _);
 
         IRenderedComponent<ChatPane> cut = context.Render<ChatPane>(p => p
             .Add(c => c.Recording, WithChat())
@@ -364,9 +335,7 @@ public sealed class ChatPaneTests
     public async Task The_phone_tab_form_has_no_header_and_starts_open()
     {
         await using BunitContext context = HomePlayerTests.CreateContext(
-            out BunitJSModuleInterop module, out TestLibraryView _);
-        module = context.JSInterop.SetupModule(Module);
-        module.Mode = JSRuntimeMode.Loose;
+            out _, out TestLibraryView _);
 
         IRenderedComponent<ChatPane> cut = context.Render<ChatPane>(p => p
             .Add(c => c.Recording, WithChat())
@@ -385,9 +354,8 @@ public sealed class ChatPaneTests
         Assert.Equal("chat-body",
             cut.Find("[data-sk='chat-notice']").ParentElement!.GetAttribute("data-sk"));
 
-        JSRuntimeInvocation init = Assert.Single(module.Invocations, call => call.Identifier == "init");
-        JsonElement payload = JsonSerializer.SerializeToElement(
-            init.Arguments[2], new JsonSerializerOptions(JsonSerializerDefaults.Web));
+        IslandCall init = Assert.Single(context.IslandCalls(Chat), call => call.Verb == "boot");
+        JsonElement payload = init.Json(1);
         Assert.True(payload.GetProperty("open").GetBoolean());
     }
 
@@ -395,9 +363,7 @@ public sealed class ChatPaneTests
     public async Task The_pane_paints_the_font_settings_for_the_first_frame_and_sends_them()
     {
         await using BunitContext context = HomePlayerTests.CreateContext(
-            out BunitJSModuleInterop module, out TestLibraryView _);
-        module = context.JSInterop.SetupModule(Module);
-        module.Mode = JSRuntimeMode.Loose;
+            out _, out TestLibraryView _);
         UiPreferences preferences = context.Services.GetRequiredService<UiPreferences>();
         preferences.SetChatFontScale(120);
         preferences.SetChatFontWeight(700);
@@ -410,9 +376,8 @@ public sealed class ChatPaneTests
         Assert.Equal("120", pane.GetAttribute("data-font-scale"));
         Assert.Equal("700", pane.GetAttribute("data-font-weight"));
 
-        JSRuntimeInvocation init = Assert.Single(module.Invocations, call => call.Identifier == "init");
-        JsonElement payload = JsonSerializer.SerializeToElement(
-            init.Arguments[2], new JsonSerializerOptions(JsonSerializerDefaults.Web));
+        IslandCall init = Assert.Single(context.IslandCalls(Chat), call => call.Verb == "boot");
+        JsonElement payload = init.Json(1);
         Assert.Equal(120, payload.GetProperty("fontScale").GetInt32());
         Assert.Equal(700, payload.GetProperty("fontWeight").GetInt32());
     }
@@ -421,9 +386,7 @@ public sealed class ChatPaneTests
     public async Task A_font_setting_change_applies_to_the_open_pane_at_once()
     {
         await using BunitContext context = HomePlayerTests.CreateContext(
-            out BunitJSModuleInterop module, out TestLibraryView _);
-        module = context.JSInterop.SetupModule(Module);
-        module.Mode = JSRuntimeMode.Loose;
+            out _, out TestLibraryView _);
         UiPreferences preferences = context.Services.GetRequiredService<UiPreferences>();
         IRenderedComponent<ChatPane> cut = context.Render<ChatPane>(p => p
             .Add(c => c.Recording, WithChat())
@@ -432,20 +395,20 @@ public sealed class ChatPaneTests
         await cut.InvokeAsync(() => preferences.SetChatFontScale(120));
         await cut.InvokeAsync(() => preferences.SetChatFontWeight(700));
 
-        JSRuntimeInvocation[] applies = module.Invocations
-            .Where(call => call.Identifier == "setTypography")
+        IslandCall[] applies = context.IslandCalls(Chat)
+            .Where(call => call.Verb == "setTypography")
             .ToArray();
         Assert.Equal(2, applies.Length);
-        Assert.Equal(120, applies[0].Arguments[1]);
-        Assert.Equal(400, applies[0].Arguments[2]);
-        Assert.Equal(120, applies[1].Arguments[1]);
-        Assert.Equal(700, applies[1].Arguments[2]);
-        Assert.DoesNotContain(module.Invocations, call => call.Identifier == "setSyncOffset");
-        Assert.DoesNotContain(module.Invocations, call => call.Identifier == "setShowBadges");
+        Assert.Equal(120, applies[0].Arguments[0]);
+        Assert.Equal(400, applies[0].Arguments[1]);
+        Assert.Equal(120, applies[1].Arguments[0]);
+        Assert.Equal(700, applies[1].Arguments[1]);
+        Assert.DoesNotContain(context.IslandCalls(Chat), call => call.Verb == "setSyncOffset");
+        Assert.DoesNotContain(context.IslandCalls(Chat), call => call.Verb == "setShowBadges");
 
         // The same values again send nothing.
         await cut.InvokeAsync(() => preferences.SetChatFontScale(120));
-        Assert.Equal(2, module.Invocations.Count(call => call.Identifier == "setTypography"));
+        Assert.Equal(2, context.IslandCalls(Chat).Count(call => call.Verb == "setTypography"));
     }
 
     private static RecordingView WithChat() =>

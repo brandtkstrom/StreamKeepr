@@ -13,6 +13,8 @@
 // The text rules below repeat ChatSettings.FormatOffset, ValueText, FormatScale and
 // ScaleValueText, and the fill repeats FillStyle and ScaleFillStyle; C# is the source of truth.
 
+import { register } from "/js/islands.js";
+
 const GROUP = "[data-chat-slider-group]";
 
 /** The readout: "+1.5 s", "−3.0 s" (a true minus sign) or "0.0 s". */
@@ -61,20 +63,30 @@ export function paint(range) {
 }
 
 // The Settings page and the chat pane's preferences popover can each render ChatSettings, so
-// the one `input` listener sits on the document and each instance counts as an install. It
-// scopes every paint to the slider's own [data-chat-settings] section.
-let installs = 0;
+// the one `input` listener sits on the document and each island counts as an entry. It scopes
+// every paint to the slider's own [data-chat-settings] section.
+let entries = 0;
 
 function onInput(event) {
   if (event.target instanceof HTMLInputElement && event.target.matches("[data-chat-slider]"))
     paint(event.target);
 }
 
-/** One delegated `input` listener, shared by every ChatSettings on the page and surviving Reset. */
-export function install(doc = document) {
-  if (installs++ === 0) doc.addEventListener("input", onInput);
+/**
+ * One delegated `input` listener, shared by every ChatSettings on the page and surviving Reset.
+ * The listener is document-scoped, so `root` is only the key the registry holds the island under.
+ */
+export function createChatSettings(root) {
+  const doc = root.ownerDocument;
+  if (entries++ === 0) doc.addEventListener("input", onInput);
+
+  return {
+    dispose() {
+      if (entries > 0 && --entries === 0) doc.removeEventListener("input", onInput);
+    },
+  };
 }
 
-export function uninstall(doc = document) {
-  if (installs > 0 && --installs === 0) doc.removeEventListener("input", onInput);
-}
+// ----- Blazor entry point (the registry owns the instance) -----
+
+register("chat-settings", createChatSettings);

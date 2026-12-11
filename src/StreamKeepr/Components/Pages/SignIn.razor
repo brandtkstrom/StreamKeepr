@@ -78,8 +78,13 @@
 </MudBlazor.MudPaper>
 
 <script type="module">
-    import { init } from "./Components/Features/Auth/TwitchAccount.razor.js";
-    init();
+    // This page renders without a circuit, so nothing can boot an island over interop here. It goes
+    // through the same registry by hand, which keeps one seam and one way to name an island. The name
+    // is TwitchAccount's: that component owns the island this page decorates.
+    import { boot } from "./js/islands.js";
+    boot("twitch", document.querySelector("[data-signin-state]")).catch((error) =>
+      // No circuit, so the sign-in form must stay usable: the island only adds the waiting state.
+      console.error("The sign-in island did not load.", error));
 </script>
 
 @code {

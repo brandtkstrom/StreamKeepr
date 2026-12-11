@@ -618,27 +618,25 @@ public sealed class SettingsPageTests
     public async Task Exit_goes_home_after_a_direct_visit()
     {
         await using BunitContext context = CreateContext(out _, signedIn: true);
-        BunitJSModuleInterop module = context.JSInterop.SetupModule(ExitModule);
         var navigation = context.Services.GetRequiredService<NavigationManager>();
 
         IRenderedComponent<Settings> cut = context.Render<Settings>();
         ExitButton(cut).Click();
 
         Assert.Equal("http://localhost/", navigation.Uri);
-        Assert.Empty(module.Invocations["back"]);
+        Assert.DoesNotContain(context.IslandCalls("settings-exit"), call => call.Verb == "back");
     }
 
     [Fact]
     public async Task Exit_goes_back_to_the_previous_page_in_history()
     {
         await using BunitContext context = CreateContext(out _, signedIn: true);
-        BunitJSModuleInterop module = context.JSInterop.SetupModule(ExitModule);
         var navigation = context.Services.GetRequiredService<NavigationManager>();
 
         IRenderedComponent<CascadingValue<NavigationHistory>> cut = RenderWithHistory(context);
         ExitButton(cut).Click();
 
-        module.VerifyInvoke("back");
+        Assert.Contains(context.IslandCalls("settings-exit"), call => call.Verb == "back");
         Assert.Equal("http://localhost/settings", navigation.Uri);
     }
 
@@ -647,38 +645,72 @@ public sealed class SettingsPageTests
     {
         // A double click (or Esc and the button together) must not skip a page of history.
         await using BunitContext context = CreateContext(out _, signedIn: true);
-        BunitJSModuleInterop module = context.JSInterop.SetupModule(ExitModule);
 
         IRenderedComponent<CascadingValue<NavigationHistory>> cut = RenderWithHistory(context);
         ExitButton(cut).Click();
         await cut.InvokeAsync(() => cut.FindComponent<SettingsExit>().Instance.ExitAsync());
 
-        module.VerifyInvoke("back", calledTimes: 1);
+        Assert.Single(context.IslandCalls("settings-exit"), call => call.Verb == "back");
     }
 
     [Fact]
-    public async Task The_exit_module_installs_esc_and_marks_the_button_ready()
+    public async Task The_exit_island_boots_esc_and_marks_the_button_ready()
     {
         await using BunitContext context = CreateContext(out _, signedIn: true);
-        BunitJSModuleInterop module = context.JSInterop.SetupModule(ExitModule);
 
         IRenderedComponent<Settings> cut = context.Render<Settings>();
 
-        JSRuntimeInvocation install = module.VerifyInvoke("install");
-        Assert.IsType<DotNetObjectReference<SettingsExit>>(install.Arguments[0]);
+        IslandCall boot = Assert.Single(context.IslandCalls("settings-exit"), call => call.Verb == "boot");
+        Assert.IsType<DotNetObjectReference<SettingsExit>>(boot.Arguments[0]);
         cut.WaitForAssertion(() => Assert.True(ExitButton(cut).HasAttribute("data-sk-ready")));
     }
 
     [Fact]
-    public async Task Leaving_the_page_uninstalls_esc()
+    public async Task Exit_navigates_when_the_island_never_booted()
+    {
+        // A boot that fails leaves nothing in the browser to take the viewer back, so the button and
+        // Esc would silently do nothing; the fallback keeps the page's only way out working.
+        await using var context = new BunitContext();
+        context.Services.AddLogging();
+        context.Services.AddStreamKeeprMudServices();
+        // Registered last, so the island calls never reach a browser.
+        context.Services.AddSingleton<IJSRuntime>(new UnreachableIslands());
+        var navigation = context.Services.GetRequiredService<NavigationManager>();
+        navigation.NavigateTo("/settings");
+        var history = new NavigationHistory("http://localhost/r/abc");
+        history.Visit(navigation.Uri);
+
+        IRenderedComponent<CascadingValue<NavigationHistory>> cut = context.Render<CascadingValue<NavigationHistory>>(
+            parameters => parameters
+                .Add(value => value.Value, history)
+                .Add(value => value.IsFixed, true)
+                .AddChildContent<SettingsExit>());
+        Assert.False(ExitButton(cut).HasAttribute("data-sk-ready"), "the boot did not fail");
+
+        ExitButton(cut).Click();
+
+        Assert.Equal("http://localhost/", navigation.Uri);
+    }
+
+    /// <summary>A browser whose island registry never answers, as after a failed boot.</summary>
+    private sealed class UnreachableIslands : IJSRuntime
+    {
+        public ValueTask<TValue> InvokeAsync<TValue>(string identifier, object?[]? args) =>
+            throw new JSException("the island registry is not there");
+
+        public ValueTask<TValue> InvokeAsync<TValue>(string identifier, CancellationToken cancellationToken,
+            object?[]? args) => throw new JSException("the island registry is not there");
+    }
+
+    [Fact]
+    public async Task Leaving_the_page_releases_esc()
     {
         await using BunitContext context = CreateContext(out _, signedIn: true);
-        BunitJSModuleInterop module = context.JSInterop.SetupModule(ExitModule);
         context.Render<Settings>();
 
         await context.DisposeComponentsAsync();
 
-        module.VerifyInvoke("uninstall");
+        Assert.Contains(context.IslandCalls("settings-exit"), call => call.Verb == "dispose");
     }
 
     [Fact]
@@ -796,8 +828,6 @@ public sealed class SettingsPageTests
     }
 
     private const string AccountImage = "https://static-cdn.jtvnw.net/jtv_user_pictures/mock-profile.png";
-
-    private const string ExitModule = "./Components/Features/Settings/SettingsExit.razor.js";
 
     private static IRenderedComponent<CascadingValue<NavigationHistory>> RenderWithHistory(BunitContext context)
     {

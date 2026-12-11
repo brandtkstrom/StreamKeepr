@@ -21,6 +21,7 @@ import {
 } from "/js/chat-rows.js";
 import { isLiveState } from "/js/recording-state.js";
 import { isEditable } from "/js/shortcuts.js";
+import { register } from "/js/islands.js";
 
 const HOOKS = [
   "chat-state", "chat-close", "chat-body", "chat-log", "chat-jump", "chat-notice", "chat-footer",
@@ -697,41 +698,10 @@ export function createChatPane(root, {
   };
 }
 
-const panes = new WeakMap();
+// ----- Blazor entry point (one pane per root; the registry owns the instance) -----
 
-export async function init(root, self, view) {
-  if (!root) return;
-  panes.get(root)?.dispose();
+register("chat", async (root, self, view) => {
   const pane = createChatPane(root, { dotNet: self });
-  panes.set(root, pane);
   await pane.load(view);
-}
-
-export async function load(root, view) {
-  await panes.get(root)?.load(view);
-}
-
-export function setOpen(root, open) {
-  panes.get(root)?.setOpen(open);
-}
-
-export function setSyncOffset(root, offset) {
-  panes.get(root)?.setSyncOffset(offset);
-}
-
-export function refreshEmotes(root, enabled) {
-  panes.get(root)?.refreshEmotes(enabled);
-}
-
-export function setShowBadges(root, value) {
-  panes.get(root)?.setShowBadges(value);
-}
-
-export function setTypography(root, scale, weight) {
-  panes.get(root)?.setTypography(scale, weight);
-}
-
-export function dispose(root) {
-  panes.get(root)?.dispose();
-  panes.delete(root);
-}
+  return pane;
+});

@@ -12,13 +12,13 @@ namespace StreamKeepr.Tests.Ui;
 
 public sealed class RecordingDetailsTests
 {
-    private const string Module = "./Components/Features/Details/RecordingDetails.razor.js";
+    private const string Details = "details";
     private static readonly DateTimeOffset Now = new(2026, 11, 11, 12, 0, 0, TimeSpan.Zero);
 
     [Fact]
     public async Task The_title_block_shows_the_title_channel_facts_and_file()
     {
-        await using BunitContext context = CreateContext(out _, timeZoneId: "Asia/Tokyo");
+        await using BunitContext context = CreateContext(timeZoneId: "Asia/Tokyo");
 
         IRenderedComponent<RecordingDetails> cut = Render(context, Recording());
 
@@ -41,7 +41,7 @@ public sealed class RecordingDetailsTests
     [Fact]
     public async Task A_complete_recording_shows_when_it_expires_in_the_viewers_time_zone()
     {
-        await using BunitContext context = CreateContext(out _, timeZoneId: "Asia/Tokyo");
+        await using BunitContext context = CreateContext(timeZoneId: "Asia/Tokyo");
 
         IRenderedComponent<RecordingDetails> cut = Render(
             context, Recording() with { ExpiresAt = new DateTimeOffset(2026, 12, 4, 1, 0, 0, TimeSpan.Zero) });
@@ -52,7 +52,7 @@ public sealed class RecordingDetailsTests
     [Fact]
     public async Task A_recording_without_an_expiry_shows_no_expiry_fact()
     {
-        await using BunitContext context = CreateContext(out _);
+        await using BunitContext context = CreateContext();
 
         IRenderedComponent<RecordingDetails> cut = Render(context, Recording());
 
@@ -62,27 +62,27 @@ public sealed class RecordingDetailsTests
     [Fact]
     public async Task The_title_is_measured_after_render_and_when_the_recording_changes()
     {
-        await using BunitContext context = CreateContext(out BunitJSModuleInterop module);
+        await using BunitContext context = CreateContext();
 
         IRenderedComponent<RecordingDetails> cut = Render(context, Recording());
         cut.WaitForAssertion(() => Assert.Contains(
-            module.Invocations,
-            invocation => invocation.Identifier == "watchTitle"));
+            context.IslandCalls(Details),
+            call => call.Verb == "watch"));
 
-        int before = module.Invocations.Count(invocation => invocation.Identifier == "watchTitle");
+        int before = context.IslandCalls(Details).Count(call => call.Verb == "watch");
         cut.Render(parameters => parameters.Add(
             component => component.Recording,
             Recording() with { Title = "A much longer recording title" }));
 
         cut.WaitForAssertion(() => Assert.Equal(
             before + 1,
-            module.Invocations.Count(invocation => invocation.Identifier == "watchTitle")));
+            context.IslandCalls(Details).Count(call => call.Verb == "watch")));
     }
 
     [Fact]
     public async Task The_chapters_panel_is_expanded_by_default_and_counts_its_chapters()
     {
-        await using BunitContext context = CreateContext(out _);
+        await using BunitContext context = CreateContext();
 
         IRenderedComponent<ChaptersPanel> cut = RenderPanel(context, Recording(chapters:
         [
@@ -102,7 +102,6 @@ public sealed class RecordingDetailsTests
     public async Task Collapsed_state_comes_from_sk_ui()
     {
         await using BunitContext context = CreateContext(
-            out _,
             detailsCookie: "{\"v\":1,\"details\":false}");
 
         IRenderedComponent<ChaptersPanel> cut = RenderPanel(context, Recording());
@@ -117,7 +116,7 @@ public sealed class RecordingDetailsTests
     [Fact]
     public async Task Toggling_updates_the_preference_and_persists_sk_ui()
     {
-        await using BunitContext context = CreateContext(out _);
+        await using BunitContext context = CreateContext();
         UiPreferences preferences = context.Services.GetRequiredService<UiPreferences>();
         IRenderedComponent<ChaptersPanel> cut = RenderPanel(context, Recording());
 
@@ -138,7 +137,7 @@ public sealed class RecordingDetailsTests
     [InlineData(RecordingState.Reconnecting)]
     public async Task Size_is_hidden_while_the_recording_is_in_progress(RecordingState state)
     {
-        await using BunitContext context = CreateContext(out _);
+        await using BunitContext context = CreateContext();
 
         IRenderedComponent<RecordingDetails> cut = Render(
             context,
@@ -153,7 +152,7 @@ public sealed class RecordingDetailsTests
     [Fact]
     public async Task A_missing_category_reads_no_category()
     {
-        await using BunitContext context = CreateContext(out _);
+        await using BunitContext context = CreateContext();
 
         IRenderedComponent<RecordingDetails> cut = Render(
             context,
@@ -165,7 +164,7 @@ public sealed class RecordingDetailsTests
     [Fact]
     public async Task The_channel_byline_links_to_the_channels_twitch_page()
     {
-        await using BunitContext context = CreateContext(out _);
+        await using BunitContext context = CreateContext();
 
         IRenderedComponent<RecordingDetails> cut = Render(context, Recording());
 
@@ -188,7 +187,7 @@ public sealed class RecordingDetailsTests
     [Fact]
     public async Task The_streamer_display_name_replaces_the_login_in_the_byline()
     {
-        await using BunitContext context = CreateContext(out _);
+        await using BunitContext context = CreateContext();
 
         IRenderedComponent<RecordingDetails> cut = context.Render<RecordingDetails>(parameters => parameters
             .Add(component => component.Recording, Recording())
@@ -209,7 +208,7 @@ public sealed class RecordingDetailsTests
         int count,
         string label)
     {
-        await using BunitContext context = CreateContext(out _);
+        await using BunitContext context = CreateContext();
         Chapter[] chapters = Enumerable.Range(0, count)
             .Select(index => new Chapter(index * 60, $"Chapter {index}", "Food"))
             .ToArray();
@@ -224,7 +223,7 @@ public sealed class RecordingDetailsTests
     [Fact]
     public async Task A_live_recording_reads_elapsed_and_now()
     {
-        await using BunitContext context = CreateContext(out _);
+        await using BunitContext context = CreateContext();
 
         IRenderedComponent<RecordingDetails> cut = Render(
             context,
@@ -238,7 +237,7 @@ public sealed class RecordingDetailsTests
     [Fact]
     public async Task A_time_range_across_midnight_carries_the_end_date()
     {
-        await using BunitContext context = CreateContext(out _);
+        await using BunitContext context = CreateContext();
         RecordingView recording = Recording() with
         {
             StartedAt = new DateTimeOffset(2026, 11, 11, 23, 30, 0, TimeSpan.Zero),
@@ -255,7 +254,7 @@ public sealed class RecordingDetailsTests
     [Fact]
     public async Task A_missing_end_time_falls_back_to_the_duration()
     {
-        await using BunitContext context = CreateContext(out _);
+        await using BunitContext context = CreateContext();
         RecordingView recording = Recording() with
         {
             EndedAt = null,
@@ -270,7 +269,7 @@ public sealed class RecordingDetailsTests
     [Fact]
     public async Task Chapters_are_buttons_with_an_accessible_name_and_seek_through_the_bridge()
     {
-        await using BunitContext context = CreateContext(out _);
+        await using BunitContext context = CreateContext();
         var bridge = context.Services.GetRequiredService<PlayerBridge>();
         var seeks = new List<double>();
         bridge.Attach(seconds =>
@@ -303,7 +302,7 @@ public sealed class RecordingDetailsTests
     [Fact]
     public async Task Chapter_offsets_use_invariant_culture_and_duplicate_offsets_do_not_collide()
     {
-        await using BunitContext context = CreateContext(out _);
+        await using BunitContext context = CreateContext();
         CultureInfo previous = CultureInfo.CurrentCulture;
         try
         {
@@ -335,7 +334,7 @@ public sealed class RecordingDetailsTests
     [Fact]
     public async Task Empty_and_invalid_chapters_produce_no_list()
     {
-        await using BunitContext context = CreateContext(out _);
+        await using BunitContext context = CreateContext();
 
         IRenderedComponent<ChapterList> cut = RenderChapters(
             context,
@@ -355,7 +354,7 @@ public sealed class RecordingDetailsTests
     [Fact]
     public async Task The_start_time_re_renders_when_the_viewer_clock_changes()
     {
-        await using BunitContext context = CreateContext(out _);
+        await using BunitContext context = CreateContext();
         ViewerClock clock = context.Services.GetRequiredService<ViewerClock>();
         IRenderedComponent<RecordingDetails> cut = Render(context, Recording());
 
@@ -376,8 +375,8 @@ public sealed class RecordingDetailsTests
     [InlineData(true)]
     public async Task Copy_playlist_builds_the_absolute_url_and_confirms_from_the_menu(bool signedIn)
     {
-        await using BunitContext context = CreateContext(out BunitJSModuleInterop module, signedIn: signedIn);
-        module.Setup<bool>("copyText", _ => true).SetResult(true);
+        await using BunitContext context = CreateContext(signedIn: signedIn);
+        ClipboardSucceeds(context, true);
         MudBlazor.ISnackbar snackbars = context.Services.GetRequiredService<MudBlazor.ISnackbar>();
         IRenderedComponent<RecordingDetails> cut = Render(context, Recording());
 
@@ -388,9 +387,9 @@ public sealed class RecordingDetailsTests
 
         cut.WaitForAssertion(() =>
         {
-            JSRuntimeInvocation copy = Assert.Single(
-                module.Invocations,
-                invocation => invocation.Identifier == "copyText");
+            IslandCall copy = Assert.Single(
+                context.IslandCalls(Details),
+                call => call.Verb == "copy");
             Assert.Equal("http://localhost/media/ann/r1/index.m3u8", copy.Arguments[0]);
             Assert.Equal("Playlist URL copied", snackbars.CurrentMessage());
         });
@@ -399,8 +398,8 @@ public sealed class RecordingDetailsTests
     [Fact]
     public async Task A_rejected_clipboard_reports_the_failure_in_the_snackbar()
     {
-        await using BunitContext context = CreateContext(out BunitJSModuleInterop module);
-        module.Setup<bool>("copyText", _ => true).SetResult(false);
+        await using BunitContext context = CreateContext();
+        ClipboardSucceeds(context, false);
         MudBlazor.ISnackbar snackbars = context.Services.GetRequiredService<MudBlazor.ISnackbar>();
         IRenderedComponent<RecordingDetails> cut = Render(context, Recording());
 
@@ -409,6 +408,15 @@ public sealed class RecordingDetailsTests
         cut.WaitForAssertion(() =>
             Assert.Equal("Could not copy playlist URL", snackbars.CurrentMessage()));
     }
+
+    // The copy verb answers whether the URL reached the clipboard, so its registry call carries a
+    // result; every other island call in this file is void.
+    private static void ClipboardSucceeds(BunitContext context, bool copied) =>
+        context.JSInterop.Setup<bool>(
+                "call",
+                invocation => invocation.Arguments.Count > 3
+                    && Equals(invocation.Arguments[2], "copy"))
+            .SetResult(copied);
 
     private static IRenderedComponent<RecordingDetails> Render(
         BunitContext context,
@@ -423,7 +431,6 @@ public sealed class RecordingDetailsTests
         context.Render<ChaptersPanel>(parameters => parameters.Add(component => component.Recording, recording));
 
     internal static BunitContext CreateContext(
-        out BunitJSModuleInterop module,
         string? timeZoneId = null,
         string? detailsCookie = null,
         bool signedIn = false)
@@ -431,8 +438,6 @@ public sealed class RecordingDetailsTests
         var context = new BunitContext();
         context.Services.AddStreamKeeprMudServices();
         context.JSInterop.Mode = JSRuntimeMode.Loose;
-        module = context.JSInterop.SetupModule(Module);
-        module.Mode = JSRuntimeMode.Loose;
         context.Services.AddLogging();
 
         var store = new TestClientStateStore();

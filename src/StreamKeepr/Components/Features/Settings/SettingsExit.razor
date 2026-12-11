@@ -6,19 +6,23 @@
 @* Design system: SettingsPage. The page header's exit: the button and Esc both go back through
    browser history to the StreamKeepr page the viewer came from, or Home after a direct visit.
    The raw MudTooltip follows the app bar's icon buttons; the Tooltip primitive holds no controls. *@
-<MudBlazor.MudTooltip Text="Exit settings (Esc)" RootClass="sk-settings-exit">
-    <MudBlazor.MudIconButton Icon="@MudBlazor.Icons.Material.Rounded.ArrowBack"
-                             OnClick="ExitAsync"
-                             aria-label="Exit settings"
-                             aria-keyshortcuts="Escape"
-                             data-settings-exit
-                             data-sk-ready="@(_ready ? "" : null)" />
-</MudBlazor.MudTooltip>
+@* The island is document-scoped; this wrapper is only the root the registry holds it under, and
+   display: contents keeps it out of the page header's layout. *@
+<div @ref="_root" style="display: contents">
+    <MudBlazor.MudTooltip Text="Exit settings (Esc)" RootClass="sk-settings-exit">
+        <MudBlazor.MudIconButton Icon="@MudBlazor.Icons.Material.Rounded.ArrowBack"
+                                 OnClick="ExitAsync"
+                                 aria-label="Exit settings"
+                                 aria-keyshortcuts="Escape"
+                                 data-settings-exit
+                                 data-sk-ready="@(_ready ? "" : null)" />
+    </MudBlazor.MudTooltip>
+</div>
 
 @code {
-    private const string Module = "./Components/Features/Settings/SettingsExit.razor.js";
+    private const string Island = "settings-exit";
 
-    private IJSObjectReference? _module;
+    private ElementReference _root;
     private DotNetObjectReference<SettingsExit>? _self;
     private bool _ready;
     private bool _exiting;
@@ -43,10 +47,17 @@
             return;
         }
 
+        if (!_ready)
+        {
+            // The island never installed (a failed boot, or a page that never rendered it), so
+            // nothing in the browser can take the viewer back: navigate rather than do nothing.
+            Navigation.NavigateTo("/");
+            return;
+        }
+
         try
         {
-            _module ??= await JS.InvokeAsync<IJSObjectReference>("import", Module);
-            await _module.InvokeVoidAsync("back");
+            await Islands.CallAsync(JS, Island, "back", _root);
         }
         catch (JSDisconnectedException)
         {
@@ -67,15 +78,14 @@
         try
         {
             _self = DotNetObjectReference.Create(this);
-            _module ??= await JS.InvokeAsync<IJSObjectReference>("import", Module);
-            await _module.InvokeVoidAsync("install", _self);
+            await Islands.BootAsync(JS, Island, _root, _self);
             _ready = true;
             StateHasChanged();
         }
         catch (JSException ex)
         {
             // The exit button still works; only the Esc shortcut is lost.
-            Logger.LogDebug(ex, "The Settings exit module could not install its Esc shortcut.");
+            Logger.LogDebug(ex, "The Settings exit island could not install its Esc shortcut.");
         }
         catch (JSDisconnectedException)
         {
@@ -88,15 +98,12 @@
         Navigation.LocationChanged -= OnLocationChanged;
         try
         {
-            if (_module is not null)
-            {
-                await _module.InvokeVoidAsync("uninstall");
-                await _module.DisposeAsync();
-            }
+            if (_ready)
+                await Islands.DisposeAsync(JS, Island, _root);
         }
         catch (JSException ex)
         {
-            Logger.LogDebug(ex, "The Settings exit module could not remove its Esc shortcut.");
+            Logger.LogDebug(ex, "The Settings exit island could not remove its Esc shortcut.");
         }
         catch (JSDisconnectedException)
         {

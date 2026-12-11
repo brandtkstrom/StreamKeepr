@@ -16,13 +16,13 @@
        @ref="_input" />
 
 @code {
-    private const string ModulePath = "./Components/Features/Library/SearchField.razor.js";
+    private const string Island = "search";
 
     private ElementReference _input;
-    private IJSObjectReference? _module;
     private DotNetObjectReference<SearchField>? _self;
     private string? _initial;
     private string? _current;
+    private bool _booted;
     private bool _disposed;
 
     protected override void OnInitialized()
@@ -39,18 +39,23 @@
         _self = DotNetObjectReference.Create(this);
         try
         {
-            _module = await JS.InvokeAsync<IJSObjectReference>("import", ModulePath);
+            await Islands.BootAsync(JS, Island, _input, _self);
             if (_disposed)
             {
-                // DisposeAsync ran during the import: release the module, never attach listeners.
-                await _module.DisposeAsync();
+                // DisposeAsync ran during the boot: release the island, never leave it on a dead
+                // root listening for a circuit that is gone.
+                await Islands.DisposeAsync(JS, Island, _input);
                 return;
             }
-            await _module.InvokeVoidAsync("init", _input, _self);
             // A URL change can land while the field is mounting (the rail clears a stale
-            // search as it opens the drawer); mirror the latest value once the module is ready.
+            // search as it opens the drawer); mirror the latest value once the island is ready.
             if (_current != _initial)
-                await _module.InvokeVoidAsync("setValue", _input, _current ?? "");
+                await Islands.CallAsync(JS, Island, "setValue", _input, _current ?? "");
+            _booted = true;
+        }
+        catch (JSDisconnectedException)
+        {
+            // The circuit is gone, so there is no field left to debounce.
         }
         catch (JSException ex)
         {
@@ -83,12 +88,12 @@
 
     private async Task SetValueAsync()
     {
-        if (_module is null)
+        if (!_booted)
             return;
 
         try
         {
-            await _module.InvokeVoidAsync("setValue", _input, _current ?? "");
+            await Islands.CallAsync(JS, Island, "setValue", _input, _current ?? "");
         }
         catch (JSException ex)
         {
@@ -108,12 +113,11 @@
         _disposed = true;
         Navigation.LocationChanged -= OnLocationChanged;
 
-        if (_module is not null)
+        if (_booted)
         {
             try
             {
-                await _module.InvokeVoidAsync("dispose", _input);
-                await _module.DisposeAsync();
+                await Islands.DisposeAsync(JS, Island, _input);
             }
             catch (JSDisconnectedException)
             {

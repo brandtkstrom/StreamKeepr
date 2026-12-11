@@ -16,86 +16,94 @@
    works without the circuit: the login link is a full-page navigation and Disconnect posts a
    real antiforgery form. TwitchAccount.razor.js only adds the brief connecting state. *@
 @* In private mode (ADR-0013) an expired session leaves for the sign-in page instead. *@
-@if (Session.Expired && !Private)
-{
-    <span class="sk-auth-expired" data-auth-state="expired">
-        <StatusChip Status="StatusChipKind.Error" Label="Twitch session expired" role="status" />
-        <MudBlazor.MudButton Variant="MudBlazor.Variant.Text"
-                             Color="MudBlazor.Color.Primary"
-                             Href="@LoginHref"
-                             StartIcon="@MudBlazor.Icons.Material.Rounded.Refresh"
-                             data-enhance-nav="false">Reconnect</MudBlazor.MudButton>
-    </span>
-}
-else
-{
-    <AuthorizeView>
-        <Authorized>
-            @* Avatar only (design system: TwitchAccount): the name is in the menu, and in the
-               activator's accessible name. Opening the menu needs the circuit; the logout form is a
-               real form either way. *@
-            <MudBlazor.MudMenu AnchorOrigin="MudBlazor.Origin.BottomRight"
-                               TransformOrigin="MudBlazor.Origin.TopRight"
-                               Class="sk-account"
-                               data-auth-state="connected">
-                <ActivatorContent Context="menu">
-                    <span class="sk-account-trigger" data-account-trigger @onclick="menu.ToggleAsync">
-                        <span class="sk-visually-hidden" data-account-label>Twitch account: @DisplayName(context.User)</span>
-                        <MudBlazor.MudBadge Dot="true" Overlap="true" Bordered="true"
-                                            Color="MudBlazor.Color.Success"
-                                            Origin="MudBlazor.Origin.BottomRight"
-                                            BadgeClass="sk-account-badge"
-                                            aria-hidden="true"
-                                            data-auth-dot>
-                            <ChannelAvatar Login="@Login(context.User)"
-                                           Name="@DisplayName(context.User)"
-                                           ImageUrl="@AvatarUrl(context.User)"
-                                           Size="MudBlazor.Size.Small"
-                                           Class="sk-account-avatar"
-                                           Decorative="true"
-                                           data-account-avatar />
-                        </MudBlazor.MudBadge>
-                    </span>
-                </ActivatorContent>
-                <ChildContent>
-                    <div class="sk-account-header" role="presentation" data-account-header>
-                        <ChannelAvatar Login="@Login(context.User)" Name="@DisplayName(context.User)" ImageUrl="@AvatarUrl(context.User)" Size="MudBlazor.Size.Medium" Decorative="true" />
-                        <div class="who">
-                            <div class="name">@DisplayName(context.User)</div>
-                            @if (DistinctLogin(context.User) is { } login)
-                            {
-                                <div class="login" data-account-login>@login</div>
-                            }
-                            <div class="status"><span class="sk-auth-dot" data-auth-dot aria-hidden="true"></span>Connected to Twitch</div>
+@* The island is document-scoped (one listener covers every state); this element is only the
+   root the registry holds it under, and display: contents keeps it out of the top bar's
+   layout. It is the root for every branch, so logging in or out never changes the key. *@
+<div @ref="_root" style="display: contents">
+    @if (Session.Expired && !Private)
+    {
+        <span class="sk-auth-expired" data-auth-state="expired">
+            <StatusChip Status="StatusChipKind.Error" Label="Twitch session expired" role="status" />
+            <MudBlazor.MudButton Variant="MudBlazor.Variant.Text"
+                                 Color="MudBlazor.Color.Primary"
+                                 Href="@LoginHref"
+                                 StartIcon="@MudBlazor.Icons.Material.Rounded.Refresh"
+                                 data-enhance-nav="false">Reconnect</MudBlazor.MudButton>
+        </span>
+    }
+    else
+    {
+        <AuthorizeView>
+            <Authorized>
+                @* Avatar only (design system: TwitchAccount): the name is in the menu, and in the
+                   activator's accessible name. Opening the menu needs the circuit; the logout form is a
+                   real form either way. *@
+                <MudBlazor.MudMenu AnchorOrigin="MudBlazor.Origin.BottomRight"
+                                   TransformOrigin="MudBlazor.Origin.TopRight"
+                                   Class="sk-account"
+                                   data-auth-state="connected">
+                    <ActivatorContent Context="menu">
+                        <span class="sk-account-trigger" data-account-trigger @onclick="menu.ToggleAsync">
+                            <span class="sk-visually-hidden" data-account-label>Twitch account: @DisplayName(context.User)</span>
+                            <MudBlazor.MudBadge Dot="true" Overlap="true" Bordered="true"
+                                                Color="MudBlazor.Color.Success"
+                                                Origin="MudBlazor.Origin.BottomRight"
+                                                BadgeClass="sk-account-badge"
+                                                aria-hidden="true"
+                                                data-auth-dot>
+                                <ChannelAvatar Login="@Login(context.User)"
+                                               Name="@DisplayName(context.User)"
+                                               ImageUrl="@AvatarUrl(context.User)"
+                                               Size="MudBlazor.Size.Small"
+                                               Class="sk-account-avatar"
+                                               Decorative="true"
+                                               data-account-avatar />
+                            </MudBlazor.MudBadge>
+                        </span>
+                    </ActivatorContent>
+                    <ChildContent>
+                        <div class="sk-account-header" role="presentation" data-account-header>
+                            <ChannelAvatar Login="@Login(context.User)" Name="@DisplayName(context.User)" ImageUrl="@AvatarUrl(context.User)" Size="MudBlazor.Size.Medium" Decorative="true" />
+                            <div class="who">
+                                <div class="name">@DisplayName(context.User)</div>
+                                @if (DistinctLogin(context.User) is { } login)
+                                {
+                                    <div class="login" data-account-login>@login</div>
+                                }
+                                <div class="status"><span class="sk-auth-dot" data-auth-dot aria-hidden="true"></span>Connected to Twitch</div>
+                            </div>
                         </div>
-                    </div>
-                    <MudBlazor.MudDivider />
-                    <MudBlazor.MudMenuItem Icon="@MudBlazor.Icons.Material.Rounded.ManageAccounts" Href="/settings#twitch">Manage Twitch connection</MudBlazor.MudMenuItem>
-                    <MudBlazor.MudMenuItem Icon="@MudBlazor.Icons.Material.Rounded.Settings" Href="/settings">Settings</MudBlazor.MudMenuItem>
-                    <MudBlazor.MudMenuItem Icon="@MudBlazor.Icons.Material.Rounded.Logout" OnClick="DisconnectAsync">@AuthLinks.SignOutLabel(Private)</MudBlazor.MudMenuItem>
-                </ChildContent>
-            </MudBlazor.MudMenu>
-            <form id="@LogoutFormId" method="post" action="@AdminAuth.LogoutPath" hidden>
-                <AntiforgeryToken />
-                <input type="hidden" name="returnUrl" value="@LogoutReturnUrl" />
-            </form>
-        </Authorized>
-        <NotAuthorized>
-            <a class="sk-twitch"
-               href="@LoginHref"
-               data-enhance-nav="false"
-               data-twitch-connect
-               data-auth-state="disconnected">
-                <TwitchConnectLabel />
-            </a>
-        </NotAuthorized>
-    </AuthorizeView>
-}
+                        <MudBlazor.MudDivider />
+                        <MudBlazor.MudMenuItem Icon="@MudBlazor.Icons.Material.Rounded.ManageAccounts" Href="/settings#twitch">Manage Twitch connection</MudBlazor.MudMenuItem>
+                        <MudBlazor.MudMenuItem Icon="@MudBlazor.Icons.Material.Rounded.Settings" Href="/settings">Settings</MudBlazor.MudMenuItem>
+                        <MudBlazor.MudMenuItem Icon="@MudBlazor.Icons.Material.Rounded.Logout" OnClick="DisconnectAsync">@AuthLinks.SignOutLabel(Private)</MudBlazor.MudMenuItem>
+                    </ChildContent>
+                </MudBlazor.MudMenu>
+                <form id="@LogoutFormId" method="post" action="@AdminAuth.LogoutPath" hidden>
+                    <AntiforgeryToken />
+                    <input type="hidden" name="returnUrl" value="@LogoutReturnUrl" />
+                </form>
+            </Authorized>
+            <NotAuthorized>
+                <a class="sk-twitch"
+                   href="@LoginHref"
+                   data-enhance-nav="false"
+                   data-twitch-connect
+                   data-auth-state="disconnected">
+                    <TwitchConnectLabel />
+                </a>
+            </NotAuthorized>
+        </AuthorizeView>
+    }
+</div>
 
 @code {
     public const string LogoutFormId = "sk-logout";
 
-    private IJSObjectReference? _module;
+    private const string Island = "twitch";
+
+    private ElementReference _root;
+    private bool _ready;
     private bool _disposed;
 
     private string ReturnUrl => AuthLinks.ReturnUrl(Navigation.Uri);
@@ -119,19 +127,22 @@ else
 
         try
         {
-            _module = await JS.InvokeAsync<IJSObjectReference>(
-                "import", "./Components/Features/Auth/TwitchAccount.razor.js");
+            await Islands.BootAsync(JS, Island, _root);
             if (_disposed)
             {
-                await _module.DisposeAsync();
+                await Islands.DisposeAsync(JS, Island, _root);
                 return;
             }
-            await _module.InvokeVoidAsync("init");
+            _ready = true;
+        }
+        catch (JSDisconnectedException)
+        {
+            // The circuit is gone, so there is no link left to decorate.
         }
         catch (JSException ex)
         {
             // The link still signs in; only the connecting feedback is lost.
-            Logger.LogDebug(ex, "The Twitch account module could not be initialized.");
+            Logger.LogDebug(ex, "The Twitch account island could not be initialized.");
         }
     }
 
@@ -158,15 +169,15 @@ else
             : Login(user);
 
 
-    // MudMenuItem renders a div, not a submit button, so the module submits the real form.
+    // MudMenuItem renders a div, not a submit button, so the island submits the real form.
     private async Task DisconnectAsync()
     {
         try
         {
-            if (_module is null)
-                throw new InvalidOperationException("The Twitch account module is not loaded.");
+            if (!_ready)
+                throw new InvalidOperationException("The Twitch account island is not loaded.");
 
-            await _module.InvokeVoidAsync("submitForm", LogoutFormId);
+            await Islands.CallAsync(JS, Island, "submitForm", _root, LogoutFormId);
         }
         catch (Exception ex) when (ex is JSException or InvalidOperationException)
         {
@@ -208,15 +219,15 @@ else
         _disposed = true;
         Navigation.LocationChanged -= OnLocationChanged;
         Session.Changed -= OnSessionChanged;
-        if (_module is not null)
+        if (_ready)
         {
             try
             {
-                await _module.DisposeAsync();
+                await Islands.DisposeAsync(JS, Island, _root);
             }
             catch (JSDisconnectedException)
             {
-                // The circuit is gone, so there is no module left to release.
+                // The circuit is gone, so there is no island left to release.
             }
         }
     }
