@@ -178,7 +178,7 @@ describe("player-engine.js", () => {
       onProgress: (e) => progressEvents.push(e),
     });
 
-    await engine.load({ playlistUrl: "/media/live-1/index.m3u8", live: true });
+    await engine.load({ playlistUrl: "/media/live-1/index.m3u8", live: true, startAt: "live-edge" });
 
     expect(onNative).toHaveBeenCalledTimes(1);
     expect(attrs.get("src")).toBe("/media/live-1/index.m3u8");
@@ -310,7 +310,7 @@ describe("player-engine.js", () => {
       hasMediaSource: () => true,
     });
 
-    await engine.load({ playlistUrl: "/media/live-1/index.m3u8", live: true });
+    await engine.load({ playlistUrl: "/media/live-1/index.m3u8", live: true, startAt: "live-edge" });
     const hls = instances[0];
 
     // Empty live playlist before first segment -> first-segment waiting
@@ -326,7 +326,7 @@ describe("player-engine.js", () => {
     expect(engine.getState().live).toBe(false);
 
     // Load another live session that receives fragments, then hits a fatal manifest error
-    await engine.load({ playlistUrl: "/media/live-2/index.m3u8", live: true });
+    await engine.load({ playlistUrl: "/media/live-2/index.m3u8", live: true, startAt: "live-edge" });
     const hls2 = instances[1];
     hls2.emit(FakeHls.Events.LEVEL_LOADED, { details: { live: true, fragments: [{}] } });
     expect(engine.getState().hadPlaylist).toBe(true);
@@ -366,7 +366,7 @@ describe("player-engine.js", () => {
       onProgress: (e) => progressEvents.push(e),
     });
 
-    await engine.load({ playlistUrl: "/media/live-1/index.m3u8", live: true });
+    await engine.load({ playlistUrl: "/media/live-1/index.m3u8", live: true, startAt: "live-edge" });
     const hls = instances[0];
     hls.liveSyncPosition = 88;
     state.duration = 100;
@@ -426,7 +426,7 @@ describe("player-engine.js", () => {
       hasMediaSource: () => true,
     });
 
-    await engine.load({ playlistUrl: "/media/rec-1/index.m3u8", live: false, resumeSec: 60 });
+    await engine.load({ playlistUrl: "/media/rec-1/index.m3u8", live: false, startAt: 60 });
     state.duration = 100;
     state.readyState = 1;
     video.dispatchEvent(new Event("loadedmetadata"));
@@ -460,7 +460,7 @@ describe("player-engine.js", () => {
     await engine.load({
       playlistUrl: "/media/rec-1/index.m3u8",
       live: false,
-      resumeSec: 100,
+      startAt: 100,
       autoplay: true,
     });
     // Queue a seek before metadata arrives -> overrides resume.

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createWatchSession, progressUrl } from "../../src/StreamKeepr/wwwroot/js/watch-session.js";
+import { LIVE_EDGE, createWatchSession, openPlan, progressUrl } from "../../src/StreamKeepr/wwwroot/js/watch-session.js";
 
 describe("watch-session.js", () => {
   let save;
@@ -265,5 +265,34 @@ describe("watch-session.js", () => {
     } finally {
       debug.mockRestore();
     }
+  });
+});
+
+describe("openPlan", () => {
+  it("opens a live capture without a stored position at the live edge", () => {
+    expect(openPlan({ state: "recording", resumeSec: null })).toEqual({ live: true, startAt: LIVE_EDGE, autoplay: false });
+    expect(openPlan({ state: "reconnecting", resumeSec: 0 }).startAt).toBe(LIVE_EDGE);
+  });
+
+  it("opens a live capture with a stored position there, not at the edge", () => {
+    expect(openPlan({ state: "recording", resumeSec: 120 })).toEqual({ live: true, startAt: 120, autoplay: false });
+  });
+
+  it("opens a finished recording at its stored position, or at the start without one", () => {
+    expect(openPlan({ state: "saved", resumeSec: 42 })).toEqual({ live: false, startAt: 42, autoplay: false });
+    expect(openPlan({ state: "saved", resumeSec: null }).startAt).toBeNull();
+    expect(openPlan({ state: "saved" }).startAt).toBeNull();
+  });
+
+  it("ignores a stored position that is not a positive number", () => {
+    for (const resumeSec of [0, -5, Number.NaN, Infinity, "30", undefined]) {
+      expect(openPlan({ state: "saved", resumeSec }).startAt).toBeNull();
+    }
+  });
+
+  it("plays only for an explicit library selection", () => {
+    expect(openPlan({ state: "saved", resumeSec: 42, autoplay: true }).autoplay).toBe(true);
+    expect(openPlan({ state: "saved", resumeSec: 42, autoplay: "yes" }).autoplay).toBe(false);
+    expect(openPlan({ state: "recording", autoplay: undefined }).autoplay).toBe(false);
   });
 });

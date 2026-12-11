@@ -575,13 +575,16 @@ export function createPlayerEngine(
   // ----- public API -----
 
   return {
-    async load({ playlistUrl: nextUrl, live: isLive, resumeSec, autoplay = false }) {
+    /**
+     * Opens a playlist where the watch session decided (watch-session.js openPlan): `startAt` is
+     * seconds, "live-edge", or null for the start. `autoplay` plays once, after loadedmetadata.
+     */
+    async load({ playlistUrl: nextUrl, live: isLive, startAt = null, autoplay = false }) {
       if (disposed) return;
       playlistUrl = nextUrl;
       live = Boolean(isLive);
       playWhenReady = autoplay === true;
-      const resume = Number.isFinite(resumeSec) && resumeSec > 0 ? resumeSec : null;
-      await start(resume ?? (live ? LIVE_EDGE : null));
+      await start(startAt === "live-edge" ? LIVE_EDGE : Number.isFinite(startAt) ? startAt : null);
     },
 
     setLive(nowLive) {

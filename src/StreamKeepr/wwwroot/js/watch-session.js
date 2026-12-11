@@ -3,6 +3,8 @@
 // is saved through the circuit, cleared, or flushed over HTTP with keepalive, and owns the listeners
 // that flush when the page is hidden. Nothing high-frequency crosses the circuit.
 
+import { isLiveState } from "/js/recording-state.js";
+
 export const SAVE_INTERVAL_MS = 15_000;
 export const FLUSH_SKIP_MS = 2_000;
 // Mirrors ProgressStore.EndMargin (the source of truth, which enforces the same rule).
@@ -11,6 +13,24 @@ export const END_MARGIN_SEC = 30;
 // Mirrors ProgressEndpoint.Route (the source of truth): PUT /api/recordings/{id}/progress.
 export function progressUrl(recordingId) {
   return new URL(`api/recordings/${encodeURIComponent(recordingId)}/progress`, document.baseURI).href;
+}
+
+/** Where {@link openPlan} sends a live capture that has no stored position. */
+export const LIVE_EDGE = "live-edge";
+
+/**
+ * Where a recording opens and whether it plays. A stored position wins; without one a live
+ * capture opens at the live edge and a finished recording at the start. Only a library selection
+ * (an explicit `autoplay: true`) plays; the engine starts it once, after loadedmetadata has
+ * applied the position, so playback never begins at 0 and then jumps.
+ *
+ * @param {{ state: string, resumeSec?: number | null, autoplay?: boolean }} view
+ * @returns {{ live: boolean, startAt: number | typeof LIVE_EDGE | null, autoplay: boolean }}
+ */
+export function openPlan({ state, resumeSec, autoplay }) {
+  const live = isLiveState(state);
+  const stored = typeof resumeSec === "number" && Number.isFinite(resumeSec) && resumeSec > 0 ? resumeSec : null;
+  return { live, startAt: stored ?? (live ? LIVE_EDGE : null), autoplay: autoplay === true };
 }
 
 /**
