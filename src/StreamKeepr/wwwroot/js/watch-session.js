@@ -1,6 +1,7 @@
-// Watch-progress cadence for the recording player (player contract §8). The player tells this
-// module what happens; it decides when a position is saved through the circuit, cleared, or
-// flushed over HTTP with keepalive. Nothing high-frequency crosses the circuit.
+// The watch session for the recording player (player contract §8): what a viewer's position is
+// worth remembering, and when. The player reports what happens; this module decides when a position
+// is saved through the circuit, cleared, or flushed over HTTP with keepalive, and owns the listeners
+// that flush when the page is hidden. Nothing high-frequency crosses the circuit.
 
 export const SAVE_INTERVAL_MS = 15_000;
 export const FLUSH_SKIP_MS = 2_000;
@@ -19,10 +20,17 @@ export function progressUrl(recordingId) {
  * @param {(url: string, init: RequestInit) => unknown} [options.fetch] keepalive transport
  * @param {() => number} [options.now]
  */
-export function createProgress({ save, clear, fetch = globalThis.fetch, now = () => Date.now() }) {
+export function createWatchSession({
+  save,
+  clear,
+  fetch = globalThis.fetch,
+  now = () => Date.now(),
+}) {
   let source = null; // { recordingId, position(), duration(), live(), following() }
   let lastWrite = -Infinity;
   let timer = 0;
+  let listeners = null; // AbortController while listening
+  let disposed = false;
 
   // At the live edge there is nothing to remember: the next open starts there anyway.
   const eligible = () => source && !(source.live() && source.following());
@@ -42,9 +50,22 @@ export function createProgress({ save, clear, fetch = globalThis.fetch, now = ()
     if (!eligible()) return;
     const decision = decide();
     if (decision === null) return;
+    const recordingId = source.recordingId;
     lastWrite = now();
-    if (decision === "clear") void clear(source.recordingId);
-    else void save(source.recordingId, decision);
+    if (decision === "clear") send(() => clear(recordingId));
+    else send(() => save(recordingId, decision));
+  }
+
+  // A circuit call during teardown rejects (the circuit is gone, which is exactly when the page is
+  // being hidden). The next save covers it, so it is worth a debug line, not an unhandled rejection.
+  function send(call) {
+    try {
+      Promise.resolve(call())?.catch?.((error) =>
+        console.debug("Stream Keepr: watch position update failed.", error),
+      );
+    } catch (error) {
+      console.debug("Stream Keepr: watch position update failed.", error);
+    }
   }
 
   function stopTimer() {
@@ -52,7 +73,25 @@ export function createProgress({ save, clear, fetch = globalThis.fetch, now = ()
     timer = 0;
   }
 
-  return {
+  function onVisibilityChange() {
+    if (document.visibilityState === "hidden") session.flush();
+  }
+
+  // Listening starts with the session, not with a caller remembering to ask: a session that is
+  // built but never wired is the failure this module exists to remove.
+  function listen() {
+    if (typeof window?.addEventListener !== "function") {
+      console.debug("Stream Keepr: no window to attach the watch session to.");
+      return;
+    }
+
+    listeners = new AbortController();
+    const { signal } = listeners;
+    window.addEventListener("pagehide", () => session.flush(), { signal });
+    document.addEventListener("visibilitychange", onVisibilityChange, { signal });
+  }
+
+  const session = {
     /** Starts tracking a recording; the previous one should be flushed first. */
     track(next) {
       stopTimer();
@@ -75,8 +114,9 @@ export function createProgress({ save, clear, fetch = globalThis.fetch, now = ()
     ended() {
       stopTimer();
       if (!source) return;
+      const recordingId = source.recordingId;
       lastWrite = now();
-      void clear(source.recordingId);
+      send(() => clear(recordingId));
     },
 
     /**
@@ -86,15 +126,17 @@ export function createProgress({ save, clear, fetch = globalThis.fetch, now = ()
      */
     rejoinedLive() {
       if (!source) return;
+      const recordingId = source.recordingId;
       lastWrite = now();
-      void clear(source.recordingId);
+      send(() => clear(recordingId));
     },
 
     /** Replay from the start drops the stored position. */
     restarted() {
       if (!eligible()) return;
+      const recordingId = source.recordingId;
       lastWrite = now();
-      void clear(source.recordingId);
+      send(() => clear(recordingId));
     },
 
     /**
@@ -103,11 +145,15 @@ export function createProgress({ save, clear, fetch = globalThis.fetch, now = ()
      */
     flush() {
       if (!eligible() || now() - lastWrite < FLUSH_SKIP_MS || typeof fetch !== "function") return;
-      const position = source.position();
-      const duration = source.duration();
-      if (!Number.isFinite(position) || !Number.isFinite(duration) || duration <= 0) return;
-      lastWrite = now();
       try {
+        // The source is the player's own state, read on the unload path: a throwing callback here
+        // would escape into a page-hide listener, where nothing can catch it.
+        const position = source.position();
+        const duration = source.duration();
+        if (!Number.isFinite(position) || !Number.isFinite(duration) || duration <= 0) return;
+        // Stamped before the attempt on purpose: a page that hides repeatedly must not re-send, and
+        // a lost flush is covered by the next save (the server applies the same clamp and end rule).
+        lastWrite = now();
         const sent = fetch(progressUrl(source.recordingId), {
           method: "PUT",
           headers: { "Content-Type": "application/json" },
@@ -124,8 +170,15 @@ export function createProgress({ save, clear, fetch = globalThis.fetch, now = ()
     },
 
     dispose() {
+      if (disposed) return;
       stopTimer();
+      listeners?.abort();
+      listeners = null;
       source = null;
+      disposed = true;
     },
   };
+
+  listen();
+  return session;
 }

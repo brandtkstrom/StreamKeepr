@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createProgress, progressUrl } from "../../src/StreamKeepr/wwwroot/js/player-progress.js";
+import { createWatchSession, progressUrl } from "../../src/StreamKeepr/wwwroot/js/watch-session.js";
 
-describe("player-progress.js", () => {
+describe("watch-session.js", () => {
   let save;
   let clear;
   let fetch;
@@ -14,7 +14,7 @@ describe("player-progress.js", () => {
     clear = vi.fn();
     fetch = vi.fn(() => Promise.resolve({ status: 204 }));
     media = { position: 100, duration: 600, live: false, following: false };
-    progress = createProgress({ save, clear, fetch, now: () => Date.now() });
+    progress = createWatchSession({ save, clear, fetch, now: () => Date.now() });
     progress.track({
       recordingId: "r 1",
       position: () => media.position,
@@ -167,5 +167,103 @@ describe("player-progress.js", () => {
     progress.flush();
 
     expect(fetch).not.toHaveBeenCalled();
+  });
+
+  describe("page-hide wiring", () => {
+    afterEach(() => {
+      Reflect.deleteProperty(document, "visibilityState");
+    });
+
+    it("flushes when the page is unloaded", () => {
+      window.dispatchEvent(new Event("pagehide"));
+
+      expect(fetch).toHaveBeenCalledOnce();
+      expect(fetch.mock.calls[0][0]).toMatch(/\/api\/recordings\/r%201\/progress$/);
+    });
+
+    it("flushes when the page becomes hidden", () => {
+      Object.defineProperty(document, "visibilityState", { configurable: true, get: () => "hidden" });
+
+      document.dispatchEvent(new Event("visibilitychange"));
+
+      expect(fetch).toHaveBeenCalledOnce();
+    });
+
+    it("does not flush when the page becomes visible again", () => {
+      Object.defineProperty(document, "visibilityState", { configurable: true, get: () => "visible" });
+
+      document.dispatchEvent(new Event("visibilitychange"));
+
+      expect(fetch).not.toHaveBeenCalled();
+    });
+
+    it("stops listening once disposed", () => {
+      progress.dispose();
+      // A session that tracks again after dispose must not resurrect: the listener was removed, so
+      // the hide is no longer this session's business. Without the removal this flush fires, which
+      // is the only way to observe a leaked listener once the source is gone.
+      progress.track({
+        recordingId: "r 1",
+        position: () => media.position,
+        duration: () => media.duration,
+        live: () => media.live,
+        following: () => media.following,
+      });
+      Object.defineProperty(document, "visibilityState", { configurable: true, get: () => "hidden" });
+
+      window.dispatchEvent(new Event("pagehide"));
+      document.dispatchEvent(new Event("visibilitychange"));
+
+      expect(fetch).not.toHaveBeenCalled();
+    });
+
+    it("listens from construction, once per session", () => {
+      const windowSpy = vi.spyOn(window, "addEventListener");
+      const documentSpy = vi.spyOn(document, "addEventListener");
+      const another = createWatchSession({ save, clear, fetch, now: () => Date.now() });
+
+      try {
+        // A built session is a wired session: no caller has to remember the flush wiring.
+        expect(windowSpy.mock.calls.filter(([type]) => type === "pagehide")).toHaveLength(1);
+        expect(documentSpy.mock.calls.filter(([type]) => type === "visibilitychange")).toHaveLength(1);
+      } finally {
+        another.dispose();
+        windowSpy.mockRestore();
+        documentSpy.mockRestore();
+      }
+    });
+  });
+
+  it("keeps a throwing source callback from escaping the page-hide listener", () => {
+    progress.track({
+      recordingId: "r 1",
+      position: () => {
+        throw new Error("the player is gone");
+      },
+      duration: () => 600,
+      live: () => false,
+      following: () => false,
+    });
+
+    expect(() => progress.flush()).not.toThrow();
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it("reports a rejected circuit save without an unhandled rejection", async () => {
+    const debug = vi.spyOn(console, "debug").mockImplementation(() => {});
+    save.mockRejectedValue(new Error("the circuit is gone"));
+
+    try {
+      progress.paused();
+      await Promise.resolve();
+      await Promise.resolve();
+
+      expect(debug).toHaveBeenCalledWith(
+        "Stream Keepr: watch position update failed.",
+        expect.any(Error),
+      );
+    } finally {
+      debug.mockRestore();
+    }
   });
 });
