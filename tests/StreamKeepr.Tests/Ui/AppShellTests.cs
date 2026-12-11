@@ -165,8 +165,7 @@ public sealed class AppShellTests
     public async Task Disposing_after_the_circuit_disconnects_does_not_throw()
     {
         await using var context = CreateContext();
-        BunitJSModuleInterop module = context.JSInterop.SetupModule("./Components/Layout/AppShell.razor.js");
-        module.Mode = JSRuntimeMode.Loose;
+        BunitJSModuleInterop module = context.Setup();
         module.SetupVoid("dispose", _ => true)
             .SetException(new JSDisconnectedException("The circuit is gone."));
         var cut = RenderShell(context);
@@ -175,6 +174,9 @@ public sealed class AppShellTests
             () => cut.InvokeAsync(async () => await cut.Instance.DisposeAsync()));
 
         Assert.Null(error);
+        // One dispose reaches the island: the registry's own dispose runs its teardown, so a
+        // separate verb call would tear the same listeners down twice.
+        Assert.Single(context.IslandCalls("shell"), call => call.Verb == "dispose");
     }
 
     [Fact]

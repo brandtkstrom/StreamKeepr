@@ -3,11 +3,10 @@
 // open tooltip owns nothing, so it never blocks the exit. A held key repeats; only the first
 // press counts, so history never skips a page.
 import { callDotNet } from "/js/circuit.js";
+import { register } from "/js/islands.js";
 import { isEditable } from "/js/shortcuts.js";
 
 const OVERLAY = "dialog[open], [role='dialog'], [role='menu'], .mud-overlay, .mud-popover-open:not(.mud-tooltip)";
-
-let installed = null;
 
 /** Whether `event` should exit Settings, given what is open in `doc`. */
 export function shouldExit(event, doc = document) {
@@ -21,11 +20,13 @@ export function shouldExit(event, doc = document) {
 }
 
 /**
- * Calls the component's `ExitAsync` when Escape should exit. One Settings page at a time:
- * installing again replaces the previous listener.
+ * The Settings exit. `component` is the page's DotNetObjectReference; Escape calls its
+ * `ExitAsync`. One Settings page at a time: the registry disposes this island before booting it
+ * again, so a re-render never leaves two listeners on the document. The listener is
+ * document-scoped, so `root` is only the key the registry holds the island under.
  */
-export function install(component, doc = document) {
-  uninstall();
+export function createSettingsExit(root, component) {
+  const doc = root.ownerDocument;
   const listener = (event) => {
     if (!shouldExit(event, doc)) return;
     event.preventDefault();
@@ -33,17 +34,18 @@ export function install(component, doc = document) {
       .catch((error) => console.warn("Stream Keepr: could not exit Settings.", error));
   };
   doc.addEventListener("keydown", listener);
-  installed = { doc, listener };
-}
 
-/** Removes the listener from the document it was installed on. */
-export function uninstall() {
-  if (installed === null) return;
-  installed.doc.removeEventListener("keydown", installed.listener);
-  installed = null;
+  return {
+    back: () => back(doc),
+    dispose: () => doc.removeEventListener("keydown", listener),
+  };
 }
 
 /** Goes back one entry in the document's browser history. */
 export function back(doc = document) {
   doc.defaultView.history.back();
 }
+
+// ----- Blazor entry point (the registry owns the instance) -----
+
+register("settings-exit", (root, component) => createSettingsExit(root, component));

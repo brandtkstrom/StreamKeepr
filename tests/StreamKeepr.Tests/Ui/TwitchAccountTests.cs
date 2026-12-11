@@ -154,8 +154,6 @@ public sealed class TwitchAccountTests
     public async Task Disconnect_submits_the_antiforgery_form_for_the_current_page()
     {
         await using BunitContext context = CreateContext(out _);
-        BunitJSModuleInterop module = context.JSInterop.SetupModule("./Components/Features/Auth/TwitchAccount.razor.js");
-        module.Mode = JSRuntimeMode.Loose;
         context.AddAuthorization().SetAuthorized("mock_admin");
         context.Services.GetRequiredService<NavigationManager>().NavigateTo("/r/abc?state=saved");
         IRenderedComponent<TwitchAccount> cut = RenderAccount(context, out var popovers);
@@ -171,17 +169,20 @@ public sealed class TwitchAccountTests
         Menu(popovers).QuerySelectorAll("[role='menuitem']").Single(item => item.TextContent.Trim() == "Disconnect").Click();
 
         cut.WaitForAssertion(() => Assert.Contains(
-            module.Invocations,
-            call => call.Identifier == "submitForm" && Equals(call.Arguments[0], TwitchAccount.LogoutFormId)));
+            context.IslandCalls("twitch"),
+            call => call.Verb == "submitForm" && Equals(call.Arguments[0], TwitchAccount.LogoutFormId)));
     }
 
     [Fact]
     public async Task A_disconnect_that_cannot_submit_says_so()
     {
         await using BunitContext context = CreateContext(out _);
-        BunitJSModuleInterop module = context.JSInterop.SetupModule("./Components/Features/Auth/TwitchAccount.razor.js");
-        module.Mode = JSRuntimeMode.Loose;
-        module.SetupVoid("submitForm", _ => true).SetException(new Microsoft.JSInterop.JSException("form gone"));
+        // Only the SubmitForm call fails; the island itself booted on the first render.
+        context.JSInterop.SetupVoid(
+                "call",
+                invocation => invocation.Arguments.Count > 2
+                    && Equals(invocation.Arguments[2], "submitForm"))
+            .SetException(new Microsoft.JSInterop.JSException("form gone"));
         context.AddAuthorization().SetAuthorized("mock_admin");
         IRenderedComponent<TwitchAccount> cut = RenderAccount(context, out var popovers);
 

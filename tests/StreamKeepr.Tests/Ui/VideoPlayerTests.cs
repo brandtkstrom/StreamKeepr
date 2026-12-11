@@ -11,7 +11,7 @@ namespace StreamKeepr.Tests.Ui;
 
 public sealed class VideoPlayerTests
 {
-    private const string Module = "./Components/Features/Player/VideoPlayer.razor.js";
+    private const string Player = "player";
     private static readonly DateTimeOffset Now = new(2026, 11, 11, 12, 0, 0, TimeSpan.Zero);
 
     // Keep in step with HOOKS in VideoPlayer.razor.js; the Vitest fixture mirrors these.
@@ -126,13 +126,12 @@ public sealed class VideoPlayerTests
     [Fact]
     public void Initializes_the_module_with_the_camel_case_payload()
     {
-        using BunitContext context = CreateContext(out BunitJSModuleInterop module);
+        using BunitContext context = CreateContext(out _);
 
         context.Render<VideoPlayer>(p => p.Add(c => c.Recording, Recording("r1", "First")));
 
-        JSRuntimeInvocation init = Assert.Single(module.Invocations, call => call.Identifier == "init");
-        JsonElement payload = JsonSerializer.SerializeToElement(
-            init.Arguments[2], new JsonSerializerOptions(JsonSerializerDefaults.Web));
+        IslandCall init = Assert.Single(context.IslandCalls(Player), call => call.Verb == "boot");
+        JsonElement payload = init.Json(1);
         Assert.Equal("r1", payload.GetProperty("recordingId").GetString());
         Assert.Equal("/media/ann/r1/index.m3u8", payload.GetProperty("playlistUrl").GetString());
         Assert.Equal("saved", payload.GetProperty("state").GetString());
@@ -147,15 +146,14 @@ public sealed class VideoPlayerTests
     [Fact]
     public void The_payload_names_the_streamer_and_category_for_the_lock_screen()
     {
-        using BunitContext context = CreateContext(out BunitJSModuleInterop module);
+        using BunitContext context = CreateContext(out _);
 
         context.Render<VideoPlayer>(p => p
             .Add(c => c.Recording, Recording("r1", "First"))
             .Add(c => c.StreamerDisplayName, "Ann the Chef"));
 
-        JSRuntimeInvocation init = Assert.Single(module.Invocations, call => call.Identifier == "init");
-        JsonElement payload = JsonSerializer.SerializeToElement(
-            init.Arguments[2], new JsonSerializerOptions(JsonSerializerDefaults.Web));
+        IslandCall init = Assert.Single(context.IslandCalls(Player), call => call.Verb == "boot");
+        JsonElement payload = init.Json(1);
         Assert.Equal("Ann the Chef", payload.GetProperty("streamerName").GetString());
         Assert.Equal("ann", payload.GetProperty("streamerLogin").GetString());
         Assert.Equal("Food", payload.GetProperty("category").GetString());
@@ -164,28 +162,26 @@ public sealed class VideoPlayerTests
     [Fact]
     public void Without_a_display_name_the_payload_names_the_streamer_by_login()
     {
-        using BunitContext context = CreateContext(out BunitJSModuleInterop module);
+        using BunitContext context = CreateContext(out _);
 
         context.Render<VideoPlayer>(p => p.Add(c => c.Recording, Recording("r1", "First")));
 
-        JSRuntimeInvocation init = Assert.Single(module.Invocations, call => call.Identifier == "init");
-        JsonElement payload = JsonSerializer.SerializeToElement(
-            init.Arguments[2], new JsonSerializerOptions(JsonSerializerDefaults.Web));
+        IslandCall init = Assert.Single(context.IslandCalls(Player), call => call.Verb == "boot");
+        JsonElement payload = init.Json(1);
         Assert.Equal("ann", payload.GetProperty("streamerName").GetString());
     }
 
     [Fact]
     public void A_selection_load_carries_the_one_shot_autoplay_flag()
     {
-        using BunitContext context = CreateContext(out BunitJSModuleInterop module);
+        using BunitContext context = CreateContext(out _);
 
         IRenderedComponent<VideoPlayer> cut = context.Render<VideoPlayer>(p => p
             .Add(c => c.Recording, Recording("r1", "First"))
             .Add(c => c.Autoplay, true));
 
-        JSRuntimeInvocation init = Assert.Single(module.Invocations, call => call.Identifier == "init");
-        JsonElement payload = JsonSerializer.SerializeToElement(
-            init.Arguments[2], new JsonSerializerOptions(JsonSerializerDefaults.Web));
+        IslandCall init = Assert.Single(context.IslandCalls(Player), call => call.Verb == "boot");
+        JsonElement payload = init.Json(1);
         Assert.True(payload.GetProperty("autoplay").GetBoolean());
 
         // The next recording is a plain navigation: its load carries the flag off again.
@@ -193,16 +189,15 @@ public sealed class VideoPlayerTests
             .Add(c => c.Recording, Recording("r2", "Second"))
             .Add(c => c.Autoplay, false));
 
-        JSRuntimeInvocation load = Assert.Single(module.Invocations, call => call.Identifier == "load");
-        JsonElement next = JsonSerializer.SerializeToElement(
-            load.Arguments[1], new JsonSerializerOptions(JsonSerializerDefaults.Web));
+        IslandCall load = Assert.Single(context.IslandCalls(Player), call => call.Verb == "load");
+        JsonElement next = load.Json(0);
         Assert.False(next.GetProperty("autoplay").GetBoolean());
     }
 
     [Fact]
     public void A_custom_chapter_change_updates_the_player_chapters_without_reloading_playback()
     {
-        using BunitContext context = CreateContext(out BunitJSModuleInterop module);
+        using BunitContext context = CreateContext(out _);
         RecordingView recording = Recording("r1", "First");
         IRenderedComponent<VideoPlayer> cut = context.Render<VideoPlayer>(p => p.Add(c => c.Recording, recording));
 
@@ -212,10 +207,9 @@ public sealed class VideoPlayerTests
             Chapters = [custom, .. recording.Chapters],
         }));
 
-        Assert.DoesNotContain(module.Invocations, call => call.Identifier == "load");
-        JSRuntimeInvocation update = Assert.Single(module.Invocations, call => call.Identifier == "update");
-        JsonElement payload = JsonSerializer.SerializeToElement(
-            update.Arguments[1], new JsonSerializerOptions(JsonSerializerDefaults.Web));
+        Assert.DoesNotContain(context.IslandCalls(Player), call => call.Verb == "load");
+        IslandCall update = Assert.Single(context.IslandCalls(Player), call => call.Verb == "update");
+        JsonElement payload = update.Json(0);
         Assert.Equal(
             ["Boss fight", "Main"],
             payload.GetProperty("chapters").EnumerateArray().Select(chapter => chapter.GetProperty("title").GetString()));
@@ -226,7 +220,7 @@ public sealed class VideoPlayerTests
     [InlineData(true)]
     public void The_payload_marks_custom_chapters_and_gates_adding_on_sign_in(bool signedIn)
     {
-        using BunitContext context = CreateContext(out BunitJSModuleInterop module, signedIn);
+        using BunitContext context = CreateContext(out _, signedIn);
         RecordingView recording = Recording("r1", "First") with
         {
             Chapters = [new Chapter(60, "Main", "Food"), new Chapter(90, "Boss", "") { CustomId = 3 }],
@@ -234,9 +228,8 @@ public sealed class VideoPlayerTests
 
         context.Render<VideoPlayer>(p => p.Add(c => c.Recording, recording));
 
-        JSRuntimeInvocation init = Assert.Single(module.Invocations, call => call.Identifier == "init");
-        JsonElement payload = JsonSerializer.SerializeToElement(
-            init.Arguments[2], new JsonSerializerOptions(JsonSerializerDefaults.Web));
+        IslandCall init = Assert.Single(context.IslandCalls(Player), call => call.Verb == "boot");
+        JsonElement payload = init.Json(1);
         Assert.Equal(signedIn, payload.GetProperty("canAddChapter").GetBoolean());
         Assert.Equal(
             [false, true],
@@ -246,7 +239,7 @@ public sealed class VideoPlayerTests
     [Fact]
     public void Signing_in_shows_add_chapter_without_a_reload()
     {
-        using BunitContext context = CreateContext(out BunitJSModuleInterop module, out BunitAuthorizationContext auth);
+        using BunitContext context = CreateContext(out _, out BunitAuthorizationContext auth);
         RecordingView recording = Recording("r1", "First");
         IRenderedComponent<VideoPlayer> cut = context.Render<VideoPlayer>(p => p.Add(c => c.Recording, recording));
 
@@ -254,11 +247,11 @@ public sealed class VideoPlayerTests
 
         cut.WaitForAssertion(() =>
         {
-            JSRuntimeInvocation call = Assert.Single(
-                module.Invocations, invocation => invocation.Identifier == "setCanAddChapter");
-            Assert.True(Assert.IsType<bool>(call.Arguments[1]));
+            IslandCall call = Assert.Single(
+                context.IslandCalls(Player), invocation => invocation.Verb == "setCanAddChapter");
+            Assert.True(Assert.IsType<bool>(call.Arguments[0]));
         });
-        Assert.DoesNotContain(module.Invocations, invocation => invocation.Identifier is "load" or "update");
+        Assert.DoesNotContain(context.IslandCalls(Player), invocation => invocation.Verb is "load" or "update");
     }
 
     [Fact]
@@ -322,7 +315,7 @@ public sealed class VideoPlayerTests
     [Fact]
     public void Below_md_theater_availability_reaches_the_module_without_a_reload()
     {
-        using BunitContext context = CreateContext(out BunitJSModuleInterop module);
+        using BunitContext context = CreateContext(out _);
         RecordingView recording = Recording("r1", "First");
         IRenderedComponent<VideoPlayer> cut = context.Render<VideoPlayer>(p =>
             p.Add(c => c.Recording, recording));
@@ -333,10 +326,10 @@ public sealed class VideoPlayerTests
             p.Add(c => c.TheaterAvailable, false);
         });
 
-        JSRuntimeInvocation call = Assert.Single(
-            module.Invocations, invocation => invocation.Identifier == "setTheaterAvailable");
-        Assert.False(Assert.IsType<bool>(call.Arguments[1]));
-        Assert.DoesNotContain(module.Invocations, invocation => invocation.Identifier == "load");
+        IslandCall call = Assert.Single(
+            context.IslandCalls(Player), invocation => invocation.Verb == "setTheaterAvailable");
+        Assert.False(Assert.IsType<bool>(call.Arguments[0]));
+        Assert.DoesNotContain(context.IslandCalls(Player), invocation => invocation.Verb == "load");
     }
 
     [Fact]
@@ -378,18 +371,18 @@ public sealed class VideoPlayerTests
     [Fact]
     public void A_new_recording_loads_a_new_view_updates_and_an_unchanged_one_does_nothing()
     {
-        using BunitContext context = CreateContext(out BunitJSModuleInterop module);
+        using BunitContext context = CreateContext(out _);
         RecordingView first = Recording("r1", "First");
         IRenderedComponent<VideoPlayer> cut = context.Render<VideoPlayer>(p => p.Add(c => c.Recording, first));
 
         cut.Render(p => p.Add(c => c.Recording, first));
-        Assert.DoesNotContain(module.Invocations, call => call.Identifier is "load" or "update");
+        Assert.DoesNotContain(context.IslandCalls(Player), call => call.Verb is "load" or "update");
 
         cut.Render(p => p.Add(c => c.Recording, first with { Title = "Renamed" }));
-        Assert.Single(module.Invocations, call => call.Identifier == "update");
+        Assert.Single(context.IslandCalls(Player), call => call.Verb == "update");
 
         cut.Render(p => p.Add(c => c.Recording, Recording("r2", "Second")));
-        Assert.Single(module.Invocations, call => call.Identifier == "load");
+        Assert.Single(context.IslandCalls(Player), call => call.Verb == "load");
 
         // The markup rendered once: Blazor never overwrites what the module owns.
         Assert.Equal("First", cut.Find("[data-sk='title']").TextContent);
@@ -420,27 +413,27 @@ public sealed class VideoPlayerTests
         IRenderedComponent<VideoPlayer> cut = context.Render<VideoPlayer>(p =>
             p.Add(c => c.Recording, Recording("r1", "First")));
 
-        await runtime.Module.InitStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        await runtime.InitStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
         Assert.False(bridge.IsReady);
 
         await cut.Instance.DisposeAsync();
 
-        Assert.True(runtime.Module.Disposed);
+        Assert.True(runtime.Disposed);
         Assert.False(bridge.IsReady);
 
-        // Release init on the renderer so its continuation runs after disposal.
-        await cut.InvokeAsync(() => runtime.Module.ReleaseInit.TrySetResult(true));
+        // Release the boot on the renderer so its continuation runs after disposal.
+        await cut.InvokeAsync(() => runtime.ReleaseInit.TrySetResult(true));
         await cut.InvokeAsync(() => { });
 
         Assert.False(bridge.IsReady);
         await bridge.SeekAsync(12);
-        Assert.Equal(0, runtime.Module.SeekCalls);
+        Assert.Equal(0, runtime.SeekCalls);
     }
 
     [Fact]
     public async Task Theater_follows_ui_preferences_both_ways()
     {
-        using BunitContext context = CreateContext(out BunitJSModuleInterop module);
+        using BunitContext context = CreateContext(out _);
         UiPreferences preferences = context.Services.GetRequiredService<UiPreferences>();
         IRenderedComponent<VideoPlayer> cut = context.Render<VideoPlayer>(
             p => p.Add(c => c.Recording, Recording("r1", "First")));
@@ -448,12 +441,12 @@ public sealed class VideoPlayerTests
 
         await cut.InvokeAsync(() => cut.Instance.SetTheater(true));
         Assert.True(preferences.Theater);
-        cut.WaitForAssertion(() => Assert.Contains(module.Invocations,
-            call => call.Identifier == "setTheater" && Equals(call.Arguments[1], true)));
+        cut.WaitForAssertion(() => Assert.Contains(context.IslandCalls(Player),
+            call => call.Verb == "setTheater" && Equals(call.Arguments[0], true)));
 
         await cut.InvokeAsync(() => preferences.SetTheater(false));
-        cut.WaitForAssertion(() => Assert.Contains(module.Invocations,
-            call => call.Identifier == "setTheater" && Equals(call.Arguments[1], false)));
+        cut.WaitForAssertion(() => Assert.Contains(context.IslandCalls(Player),
+            call => call.Verb == "setTheater" && Equals(call.Arguments[0], false)));
     }
 
     [Fact]
@@ -475,13 +468,13 @@ public sealed class VideoPlayerTests
     [Fact]
     public async Task Dispose_releases_the_module()
     {
-        using BunitContext context = CreateContext(out BunitJSModuleInterop module);
+        using BunitContext context = CreateContext(out _);
         IRenderedComponent<VideoPlayer> cut = context.Render<VideoPlayer>(p =>
             p.Add(c => c.Recording, Recording("r1", "First")));
 
         await cut.Instance.DisposeAsync();
 
-        Assert.Contains(module.Invocations, call => call.Identifier == "dispose");
+        Assert.Contains(context.IslandCalls(Player), call => call.Verb == "dispose");
     }
 
     private static BunitContext CreateContext(out BunitJSModuleInterop module, bool signedIn = false) =>
@@ -493,11 +486,7 @@ public sealed class VideoPlayerTests
         bool signedIn = false)
     {
         var context = new BunitContext();
-        context.JSInterop.Mode = JSRuntimeMode.Loose;
-        module = context.JSInterop.SetupModule(Module);
-        module.Mode = JSRuntimeMode.Loose;
-        // The Statistics overlay renders inside the player.
-        context.JSInterop.SetupModule("./Components/Features/Player/StatsPanel.razor.js").Mode = JSRuntimeMode.Loose;
+        module = context.Setup();
         context.Services.AddStreamKeeprMudServices();
         context.Services.AddLogging();
         context.Services.AddSingleton<IClientStateStore>(new TestClientStateStore());
@@ -521,35 +510,18 @@ public sealed class VideoPlayerTests
 
     private sealed class BlockingJsRuntime : IJSRuntime
     {
-        public BlockingModule Module { get; } = new();
-
-        public ValueTask<TValue> InvokeAsync<TValue>(string identifier, object?[]? args) =>
-            InvokeAsync<TValue>(identifier, CancellationToken.None, args);
-
-        public ValueTask<TValue> InvokeAsync<TValue>(
-            string identifier,
-            CancellationToken cancellationToken,
-            object?[]? args)
-        {
-            if (identifier == "import")
-                return ValueTask.FromResult((TValue)(object)Module);
-
-            throw new NotSupportedException($"Unexpected JS runtime call '{identifier}'.");
-        }
-    }
-
-    private sealed class BlockingModule : IJSObjectReference
-    {
-        public TaskCompletionSource<bool> InitStarted { get; } =
-            new(TaskCreationOptions.RunContinuationsAsynchronously);
-
-        public TaskCompletionSource<bool> ReleaseInit { get; } =
-            new(TaskCreationOptions.RunContinuationsAsynchronously);
-
         public int SeekCalls { get; private set; }
 
         public bool Disposed { get; private set; }
 
+        /// <summary>Completes when the player island's boot reaches the runtime.</summary>
+        public TaskCompletionSource<bool> InitStarted { get; } =
+            new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        /// <summary>Completes to let the blocked boot finish.</summary>
+        public TaskCompletionSource<bool> ReleaseInit { get; } =
+            new(TaskCreationOptions.RunContinuationsAsynchronously);
+
         public ValueTask<TValue> InvokeAsync<TValue>(string identifier, object?[]? args) =>
             InvokeAsync<TValue>(identifier, CancellationToken.None, args);
 
@@ -558,31 +530,49 @@ public sealed class VideoPlayerTests
             CancellationToken cancellationToken,
             object?[]? args)
         {
-            switch (identifier)
-            {
-                case "init":
-                    InitStarted.TrySetResult(true);
-                    return new ValueTask<TValue>(WaitForReleaseAsync<TValue>());
-                case "dispose":
-                    return ValueTask.FromResult(default(TValue)!);
-                case "seek":
-                    SeekCalls++;
-                    return ValueTask.FromResult(default(TValue)!);
-                default:
-                    throw new NotSupportedException($"Unexpected JS module call '{identifier}'.");
-            }
-        }
+            // The seam imports the registry once, then calls on that reference.
+            if (identifier == "import")
+                return ValueTask.FromResult((TValue)(object)new BlockingModule(this));
 
-        public ValueTask DisposeAsync()
-        {
-            Disposed = true;
-            return ValueTask.CompletedTask;
+            string island = args is { Length: > 0 } ? (string)args[0]! : string.Empty;
+            if (identifier == "boot")
+            {
+                if (island != "player")
+                    return ValueTask.FromResult(default(TValue)!);
+
+                InitStarted.TrySetResult(true);
+                return new ValueTask<TValue>(WaitForReleaseAsync<TValue>());
+            }
+
+            if (identifier == "dispose")
+            {
+                Disposed = true;
+                return ValueTask.FromResult(default(TValue)!);
+            }
+
+            if (identifier == "call" && args is { Length: > 2 } && (string)args[2]! == "seek")
+                SeekCalls++;
+
+            return ValueTask.FromResult(default(TValue)!);
         }
 
         private async Task<TValue> WaitForReleaseAsync<TValue>()
         {
             await ReleaseInit.Task;
             return default!;
+        }
+
+        /// <summary>The imported registry: every island call reaches the blocked runtime.</summary>
+        private sealed class BlockingModule(BlockingJsRuntime runtime) : IJSObjectReference
+        {
+            public ValueTask<TValue> InvokeAsync<TValue>(string identifier, object?[]? args) =>
+                runtime.InvokeAsync<TValue>(identifier, args);
+
+            public ValueTask<TValue> InvokeAsync<TValue>(
+                string identifier, CancellationToken cancellationToken, object?[]? args) =>
+                runtime.InvokeAsync<TValue>(identifier, cancellationToken, args);
+
+            public ValueTask DisposeAsync() => ValueTask.CompletedTask;
         }
     }
 }

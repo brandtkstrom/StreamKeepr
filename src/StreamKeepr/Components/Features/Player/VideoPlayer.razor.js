@@ -19,6 +19,7 @@ import { readPlayerPrefs, writePlayerPrefs } from "/js/player-prefs.js";
 import { playerAction } from "/js/player-keys.js";
 import { formatTimecode } from "/js/timecode.js";
 import { iconMarkup, setIcon } from "/js/island-icons.js";
+import { register } from "/js/islands.js";
 import { isLiveState } from "/js/recording-state.js";
 import { createMediaSession } from "/js/media-session.js";
 import { EMPTY_TIMELINE, formatMediaGapTooltip } from "/js/recording-timeline.js";
@@ -1212,50 +1213,15 @@ export function createPlayer(
   };
 }
 
-// ----- Blazor entry points (one player per root) -----
+// ----- Blazor entry point (one player per root; the registry owns the instance) -----
 
-const players = new WeakMap();
-
-export async function init(root, self, view) {
-  if (!root) return;
-  players.get(root)?.dispose();
-  unregisterStatsSource(root);
-  const player = createPlayer(root, { dotNet: self });
-  players.set(root, player);
-  registerStatsSource(root, player.stats);
-  await player.load(view);
-}
-
-export async function load(root, view) {
-  await players.get(root)?.load(view);
-}
-
-export function update(root, view) {
-  players.get(root)?.update(view);
-}
-
-export function setTheater(root, open) {
-  players.get(root)?.setTheater(open);
-}
-
-export function setTheaterAvailable(root, available) {
-  players.get(root)?.setTheaterAvailable(available);
-}
-
-export function setCanAddChapter(root, allowed) {
-  players.get(root)?.setCanAddChapter(allowed);
-}
-
-export function seek(root, seconds) {
-  players.get(root)?.seek(seconds);
-}
-
-export function play(root) {
-  players.get(root)?.play();
-}
-
-export function dispose(root) {
-  unregisterStatsSource(root);
-  players.get(root)?.dispose();
-  players.delete(root);
-}
+register(
+  "player",
+  async (root, self, view) => {
+    const player = createPlayer(root, { dotNet: self });
+    registerStatsSource(root, player.stats);
+    await player.load(view);
+    return player;
+  },
+  (root) => unregisterStatsSource(root),
+);

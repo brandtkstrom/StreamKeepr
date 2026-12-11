@@ -3,6 +3,7 @@
 // drawer's open state; this module only moves focus and reports Escape. The selectors below
 // mirror AppShell.razor: [data-shell], its <main> and <header>, and AppShell.DrawerId.
 import { callDotNet } from "/js/circuit.js";
+import { register } from "/js/islands.js";
 
 let dotNetRef = null;
 let shell = null;
@@ -174,3 +175,18 @@ export function dispose() {
 }
 
 export { focusSearch, setModalDrawer };
+
+// The shell is document-scoped rather than element-scoped: one shell per page, and its listeners
+// live on the document. The element Blazor boots it with is the shell root, used only as the key
+// the registry holds it under, so a second boot replaces the first instead of stacking listeners.
+register(
+  "shell",
+  (root, self) => {
+    init(self);
+    return {
+      focusSearch,
+      setModalDrawer,
+      dispose,
+    };
+  },
+);

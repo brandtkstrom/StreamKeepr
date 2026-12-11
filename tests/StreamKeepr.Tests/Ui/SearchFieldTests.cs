@@ -8,6 +8,8 @@ namespace StreamKeepr.Tests.Ui;
 
 public sealed class SearchFieldTests
 {
+    private const string Search = "search";
+
     [Fact]
     public void Prerenders_the_url_query_so_reload_restores_it()
     {
@@ -43,17 +45,13 @@ public sealed class SearchFieldTests
     {
         using BunitContext context = CreateContext();
         NavigationManager navigation = context.Services.GetRequiredService<NavigationManager>();
-        BunitJSModuleInterop module = context.JSInterop.SetupModule(
-            "./Components/Features/Library/SearchField.razor.js");
-        module.SetupVoid("init", _ => true);
-        module.SetupVoid("setValue", _ => true);
 
         context.Render<SearchField>();
         navigation.NavigateTo("/?q=art");
 
         Assert.Contains(
-            module.Invocations,
-            call => call.Identifier == "setValue" && Equals(call.Arguments[1], "art"));
+            context.IslandCalls(Search),
+            call => call.Verb == "setValue" && Equals(call.Arguments[0], "art"));
     }
 
     private static BunitContext CreateContext()

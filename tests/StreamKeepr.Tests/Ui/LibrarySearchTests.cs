@@ -12,7 +12,7 @@ namespace StreamKeepr.Tests.Ui;
 
 public sealed class LibrarySearchTests
 {
-    private const string DrawerModule = "./Components/Features/Library/LibraryDrawer.razor.js";
+    private const string Drawer = "library-drawer";
 
     private static readonly DateTimeOffset Now = new(2026, 11, 11, 12, 0, 0, TimeSpan.Zero);
 
@@ -75,17 +75,13 @@ public sealed class LibrarySearchTests
         NavigationManager navigation = context.Services.GetRequiredService<NavigationManager>();
 
         // MudMenu renders its items in the popover provider, and only while it is open (#176).
-        BunitJSModuleInterop focus = context.JSInterop.SetupModule(
-            "./Components/Features/Library/LibraryDrawer.razor.js");
         IRenderedComponent<MudBlazor.MudPopoverProvider> popovers = context.Render<MudBlazor.MudPopoverProvider>();
         IRenderedComponent<LibraryDrawer> cut = context.Render<LibraryDrawer>();
         cut.Find("[data-sort]").Click();
         popovers.WaitForAssertion(() => Assert.NotEmpty(popovers.FindAll("[role='menuitem']")));
 
         // Opening puts focus on the current choice, so one Escape closes the menu.
-        cut.WaitForAssertion(() => Assert.Contains(
-            focus.Invocations,
-            call => call.Identifier == "focusWhenPresent" && Equals(call.Arguments[0], "[data-sort-option='newest']")));
+        cut.WaitForAssertion(() => AssertFocusedNext(context, "[data-sort-option='newest']"));
         Assert.Equal("true", popovers.Find("[data-sort-option='newest']").GetAttribute("data-selected"));
         // Assistive tech hears which order is current, not only sees the check.
         Assert.Equal("true", popovers.Find("[data-sort-option='newest']").GetAttribute("aria-current"));
@@ -141,7 +137,6 @@ public sealed class LibrarySearchTests
     public async Task A_search_with_no_match_clears_only_the_search()
     {
         await using BunitContext context = CreateContext(new TestLibraryView());
-        BunitJSModuleInterop drawerModule = context.JSInterop.SetupModule(DrawerModule);
         var navigation = (BunitNavigationManager)context.Services
             .GetRequiredService<NavigationManager>();
         navigation.NavigateTo("/?q=speed&state=saved");
@@ -154,7 +149,7 @@ public sealed class LibrarySearchTests
         Button(cut, "Clear search").Click();
 
         Assert.EndsWith("/?state=saved", navigation.Uri);
-        AssertFocusedNext(drawerModule, "[data-search-input]");
+        AssertFocusedNext(context, "[data-search-input]");
         Assert.True(navigation.History.First().Options.ReplaceHistoryEntry);
         cut.WaitForAssertion(() =>
             Assert.Contains("No saved recordings.", cut.Find("[data-library-no-match]").TextContent));
@@ -164,7 +159,6 @@ public sealed class LibrarySearchTests
     public async Task A_filter_with_no_match_says_so_and_shows_all_recordings()
     {
         await using BunitContext context = CreateContext(new TestLibraryView());
-        BunitJSModuleInterop drawerModule = context.JSInterop.SetupModule(DrawerModule);
         var navigation = (BunitNavigationManager)context.Services
             .GetRequiredService<NavigationManager>();
         navigation.NavigateTo("/r/r1?state=recording&sort=oldest");
@@ -177,7 +171,7 @@ public sealed class LibrarySearchTests
         Button(cut, "Show all recordings").Click();
 
         Assert.EndsWith("/r/r1?sort=oldest", navigation.Uri);
-        AssertFocusedNext(drawerModule, "[data-filter='all']");
+        AssertFocusedNext(context, "[data-filter='all']");
         Assert.True(navigation.History.First().Options.ReplaceHistoryEntry);
     }
 
@@ -199,11 +193,11 @@ public sealed class LibrarySearchTests
     private static AngleSharp.Dom.IElement Button(IRenderedComponent<LibraryDrawer> cut, string name) =>
         cut.Find("[data-drawer-list]").Named("button", name);
 
-    // The pressed button disappears, so the drawer's focus module hands focus on.
-    private static void AssertFocusedNext(BunitJSModuleInterop module, string selector) =>
+    // The pressed button disappears, so the drawer's island hands focus on.
+    private static void AssertFocusedNext(BunitContext context, string selector) =>
         Assert.Contains(
-            module.Invocations["focusWhenPresent"],
-            invocation => (string?)invocation.Arguments[0] == selector);
+            context.IslandCalls(Drawer),
+            call => call.Verb == "focus" && Equals(call.Arguments[0], selector));
 
     private static TestLibraryView OneStreamer()
     {

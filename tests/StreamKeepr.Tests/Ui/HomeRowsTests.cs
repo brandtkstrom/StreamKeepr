@@ -10,7 +10,7 @@ namespace StreamKeepr.Tests.Ui;
 /// <summary>Home at <c>/</c>: the Recording now and Recent recordings rows (#182).</summary>
 public sealed class HomeRowsTests
 {
-    private const string HomeRowsModule = "./Components/Features/Home/HomeRows.razor.js";
+    private const string HomeRows = "home-rows";
 
     private static readonly DateTimeOffset Now = new(2026, 11, 11, 12, 0, 0, TimeSpan.Zero);
 
@@ -119,8 +119,6 @@ public sealed class HomeRowsTests
     public async Task Recent_recordings_has_mouse_only_chevrons_that_scroll_the_row_by_its_width()
     {
         await using BunitContext context = HomePlayerTests.CreateContext(out _, out TestLibraryView view);
-        BunitJSModuleInterop module = context.JSInterop.SetupModule(HomeRowsModule);
-        module.SetupVoid("scrollRow", _ => true).SetVoidResult();
         Seed(view, Card("ann-saved", "ann", RecordingState.Saved, hoursAgo: 5));
         IRenderedComponent<Home> cut = context.Render<Home>();
 
@@ -136,9 +134,10 @@ public sealed class HomeRowsTests
         chevrons[1].Click();
         chevrons[0].Click();
 
-        IReadOnlyList<JSRuntimeInvocation> calls = module.Invocations["scrollRow"];
-        Assert.Equal([1, -1], calls.Select(call => (int)call.Arguments[1]!));
-        Assert.All(calls, call => Assert.IsType<ElementReference>(call.Arguments[0]));
+        // The island holds the row element; each chevron only names its direction.
+        Assert.Contains(context.IslandCalls(HomeRows), call => call.Verb == "boot");
+        IReadOnlyList<IslandCall> scrolled = [.. context.IslandCalls(HomeRows).Where(call => call.Verb == "scroll")];
+        Assert.Equal([1, -1], scrolled.Select(call => (int)call.Arguments[0]!));
     }
 
     [Fact]

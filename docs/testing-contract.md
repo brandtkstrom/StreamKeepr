@@ -128,6 +128,8 @@ When a test needs an element that has neither a role nor a hook, add the missing
 
 The Vitest suite under `tests/js` is outside the guard. Its fixtures reproduce the markup the production JavaScript modules query, including the classes those modules select, and its assertions check classes the module itself sets (`idle`, `at-edge`, `sk-spin`), which the shared `components.css` consumes; asserting them checks the module's output to that stylesheet, not a selector the test chose. Where a module also exposes a state as a hook (`data-idle`, `data-at-edge`, `data-spinner`, `data-crosshair`), Vitest asserts the hook as well, and the .NET tests use only the hook. A module that moves to a `data-*` hook moves its fixture with it.
 
+A bUnit test never stubs a component's own JavaScript module (`./Components/...razor.js`). Every island boots through `wwwroot/js/islands.js`, so `tests/StreamKeepr.Tests/Ui/IslandCalls.cs` imports that registry once per test and records each `boot`/`update`/`call`/`dispose` the seam invokes on it as an `IslandCall`; `context.IslandCalls(name)` returns what one island was asked to do. A test that stubs a collocated module is stubbing a path production no longer uses, and its assertions pass without exercising anything (#3). `IslandRegistryTests` holds the two name lists together: every island name a component declares is registered in `MODULES`, and every registration is declared by a component.
+
 ## 8. CI
 
 One workflow `.github/workflows/ci.yml` (replacing the current main-only build) with jobs:

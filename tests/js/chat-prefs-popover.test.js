@@ -1,10 +1,7 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import {
-  dispose,
-  init,
-} from "../../src/StreamKeepr/Components/Features/Chat/ChatPreferencesPopover.razor.js";
+import { boot, dispose } from "../../src/StreamKeepr/wwwroot/js/islands.js";
 
 const componentsCss = readFileSync(
   resolve(import.meta.dirname, "../../src/StreamKeepr/wwwroot/css/components.css"),
@@ -29,10 +26,10 @@ const MARKUP = `
     <div id="inert-area">Nothing focusable</div>
   </div>`;
 
-const mount = () => {
+const mount = async () => {
   document.body.innerHTML = MARKUP;
   const root = document.querySelector("[data-chat-prefs]");
-  init(root);
+  await boot("chat-prefs", root);
   return {
     root,
     trigger: document.querySelector("[data-chat-prefs-trigger]"),
@@ -48,13 +45,13 @@ const press = (key, target = document.activeElement ?? document.body, init = {})
 
 afterEach(() => {
   const root = document.querySelector("[data-chat-prefs]");
-  if (root) dispose(root);
+  if (root) dispose("chat-prefs", root);
   document.body.innerHTML = "";
 });
 
 describe("chat preferences popover", () => {
-  it("starts closed and opens from the trigger, focusing the panel's first control", () => {
-    const { trigger, panel } = mount();
+  it("starts closed and opens from the trigger, focusing the panel's first control", async () => {
+    const { trigger, panel } = await mount();
     expect(panel.hidden).toBe(true);
 
     trigger.click();
@@ -64,8 +61,8 @@ describe("chat preferences popover", () => {
     expect(document.activeElement.id).toBe("reset");
   });
 
-  it("closes from the trigger again, and from the close control, returning focus to the trigger", () => {
-    const { trigger, panel } = mount();
+  it("closes from the trigger again, and from the close control, returning focus to the trigger", async () => {
+    const { trigger, panel } = await mount();
     trigger.click();
     trigger.click();
     expect(panel.hidden).toBe(true);
@@ -77,8 +74,8 @@ describe("chat preferences popover", () => {
     expect(document.activeElement).toBe(trigger);
   });
 
-  it("closes on Escape from inside the panel and returns focus to the trigger", () => {
-    const { trigger, panel } = mount();
+  it("closes on Escape from inside the panel and returns focus to the trigger", async () => {
+    const { trigger, panel } = await mount();
     trigger.click();
 
     const event = press("Escape");
@@ -89,8 +86,8 @@ describe("chat preferences popover", () => {
     expect(event.defaultPrevented).toBe(true);
   });
 
-  it("ignores Escape while closed, held, or modified", () => {
-    const { trigger, panel } = mount();
+  it("ignores Escape while closed, held, or modified", async () => {
+    const { trigger, panel } = await mount();
     const closedPress = press("Escape", document.body);
     expect(closedPress.defaultPrevented).toBe(false);
 
@@ -101,7 +98,7 @@ describe("chat preferences popover", () => {
   });
 
   it("closes on a pointer press outside and returns focus to the trigger when focus lands nowhere", async () => {
-    const { trigger, panel } = mount();
+    const { trigger, panel } = await mount();
     trigger.click();
 
     // A press on a non-focusable area leaves focus on the body once its default action runs.
@@ -115,7 +112,7 @@ describe("chat preferences popover", () => {
   });
 
   it("keeps the focus a pressed control took when the press closes the panel", async () => {
-    const { trigger, panel } = mount();
+    const { trigger, panel } = await mount();
     trigger.click();
     const outside = document.querySelector("#outside");
 
@@ -127,8 +124,8 @@ describe("chat preferences popover", () => {
     expect(document.activeElement).toBe(outside);
   });
 
-  it("stays open for presses inside the panel and on the trigger", () => {
-    const { trigger, panel } = mount();
+  it("stays open for presses inside the panel and on the trigger", async () => {
+    const { trigger, panel } = await mount();
     trigger.click();
 
     document.querySelector("#range").dispatchEvent(new Event("pointerdown", { bubbles: true }));
@@ -137,8 +134,8 @@ describe("chat preferences popover", () => {
     expect(panel.hidden).toBe(false);
   });
 
-  it("closes when the chat pane closes, without taking focus", () => {
-    const { trigger, panel } = mount();
+  it("closes when the chat pane closes, without taking focus", async () => {
+    const { trigger, panel } = await mount();
     trigger.click();
     document.querySelector("#outside").focus();
 
@@ -149,9 +146,9 @@ describe("chat preferences popover", () => {
     expect(document.activeElement.id).toBe("outside");
   });
 
-  it("stops listening after dispose", () => {
-    const { root, trigger, panel } = mount();
-    dispose(root);
+  it("stops listening after dispose", async () => {
+    const { root, trigger, panel } = await mount();
+    dispose("chat-prefs", root);
 
     trigger.click();
 

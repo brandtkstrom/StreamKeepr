@@ -2,6 +2,7 @@ import { formatCount } from "/js/stats.js";
 import { formatTimecode } from "/js/timecode.js";
 import { estimateViewersAtMedia } from "/js/viewer-chart.js";
 import { watchData as pageWatchData } from "/js/watch-data.js";
+import { register } from "/js/islands.js";
 
 // The title-row viewer chip's readout. It observes the watch-data store passively: the Viewers
 // chart's subscription fetches the samples and timeline, and this module only reads them and
@@ -78,21 +79,10 @@ export function createViewerCount(root, { watchData = pageWatchData } = {}) {
   return { init, update, dispose };
 }
 
-const counts = new WeakMap();
+// ----- Blazor entry point (one readout per root; the registry owns the instance) -----
 
-export function init(root, options) {
-  if (!root) return;
-  counts.get(root)?.dispose();
+register("viewer-count", (root, view) => {
   const count = createViewerCount(root);
-  counts.set(root, count);
-  count.init(options);
-}
-
-export function update(root, options) {
-  counts.get(root)?.update(options);
-}
-
-export function dispose(root) {
-  counts.get(root)?.dispose();
-  counts.delete(root);
-}
+  count.init(view);
+  return count;
+});

@@ -2,7 +2,6 @@ using System.Text.Json;
 using Bunit;
 using Microsoft.Extensions.DependencyInjection;
 using StreamKeepr.Components.Features.Player;
-using StreamKeepr.Infrastructure.Storage;
 using StreamKeepr.Ui;
 
 namespace StreamKeepr.Tests.Ui;
@@ -10,7 +9,7 @@ namespace StreamKeepr.Tests.Ui;
 /// <summary>The title-row viewer chip's dynamic value island (design system: RecordingDetails, Viewers).</summary>
 public sealed class ViewerCountValueTests
 {
-    private const string Module = "./Components/Features/Player/ViewerCountValue.razor.js";
+    private const string Count = "viewer-count";
     private static readonly DateTimeOffset Now = new(2026, 11, 11, 12, 0, 0, TimeSpan.Zero);
 
     [Fact]
@@ -34,33 +33,33 @@ public sealed class ViewerCountValueTests
     [Fact]
     public void Passes_a_recording_change_to_the_module_without_re_rendering()
     {
-        using BunitContext context = CreateContext(out BunitJSModuleInterop module);
+        using BunitContext context = CreateContext(out _);
         IRenderedComponent<ViewerCountValue> cut = context.Render<ViewerCountValue>(p => p
             .Add(component => component.Recording, Recording("r1")));
 
-        cut.WaitForAssertion(() => Assert.Contains(module.Invocations, call => call.Identifier == "init"));
-        JSRuntimeInvocation init = Assert.Single(module.Invocations, call => call.Identifier == "init");
-        Assert.Equal("r1", Payload(init.Arguments[1]).GetProperty("recordingId").GetString());
+        cut.WaitForAssertion(() => Assert.Contains(context.IslandCalls(Count), call => call.Verb == "boot"));
+        IslandCall init = Assert.Single(context.IslandCalls(Count), call => call.Verb == "boot");
+        Assert.Equal("r1", Payload(init.Arguments[0]).GetProperty("recordingId").GetString());
 
         cut.Render(p => p.Add(component => component.Recording, Recording("r2")));
 
-        cut.WaitForAssertion(() => Assert.Contains(module.Invocations, call => call.Identifier == "update"));
-        JSRuntimeInvocation update = Assert.Single(module.Invocations, call => call.Identifier == "update");
-        Assert.Equal("r2", Payload(update.Arguments[1]).GetProperty("recordingId").GetString());
-        Assert.Single(module.Invocations, call => call.Identifier == "init");
+        cut.WaitForAssertion(() => Assert.Contains(context.IslandCalls(Count), call => call.Verb == "update"));
+        IslandCall update = Assert.Single(context.IslandCalls(Count), call => call.Verb == "update");
+        Assert.Equal("r2", Payload(update.Arguments[0]).GetProperty("recordingId").GetString());
+        Assert.Single(context.IslandCalls(Count), call => call.Verb == "boot");
     }
 
     [Fact]
     public async Task Disposes_the_module()
     {
-        using BunitContext context = CreateContext(out BunitJSModuleInterop module);
+        using BunitContext context = CreateContext(out _);
         IRenderedComponent<ViewerCountValue> cut = context.Render<ViewerCountValue>(p => p
             .Add(component => component.Recording, Recording("r1")));
 
-        cut.WaitForAssertion(() => Assert.Contains(module.Invocations, call => call.Identifier == "init"));
+        cut.WaitForAssertion(() => Assert.Contains(context.IslandCalls(Count), call => call.Verb == "boot"));
         await cut.Instance.DisposeAsync();
 
-        Assert.Contains(module.Invocations, call => call.Identifier == "dispose");
+        Assert.Contains(context.IslandCalls(Count), call => call.Verb == "dispose");
     }
 
     private static JsonElement Payload(object? argument) =>
@@ -70,9 +69,7 @@ public sealed class ViewerCountValueTests
     {
         var context = new BunitContext();
         context.Services.AddLogging();
-        context.JSInterop.Mode = JSRuntimeMode.Loose;
-        module = context.JSInterop.SetupModule(Module);
-        module.Mode = JSRuntimeMode.Loose;
+        module = context.Setup();
         return context;
     }
 

@@ -10,6 +10,11 @@ export default defineConfig({
         find: /^\/js\/(.*)$/,
         replacement: `${fileURLToPath(new URL("../../src/StreamKeepr/wwwroot/js/", import.meta.url))}$1`,
       },
+      {
+        // Component island modules: the browser serves them from the app root, Vitest from source.
+        find: /^\/Components\/(.*)$/,
+        replacement: `${fileURLToPath(new URL("../../src/StreamKeepr/Components/", import.meta.url))}$1`,
+      },
     ],
   },
   server: {

@@ -47,18 +47,18 @@
 </div>
 
 @code {
-    private const string ModulePath = "./Components/Features/Chat/ChatPreferencesPopover.razor.js";
+    private const string Island = "chat-prefs";
 
     private readonly string _panelId = $"sk-chat-prefs-{Guid.NewGuid():N}";
 
     private ElementReference _root;
-    private IJSObjectReference? _module;
+    private bool _booted;
     private bool _disposed;
 
     /// <summary>The phone Chat tab form: the trigger sits in the tab bar instead of the pane's header.</summary>
     [Parameter] public bool Tab { get; set; }
 
-    protected override bool ShouldRender() => _module is null && !_disposed;
+    protected override bool ShouldRender() => !_booted && !_disposed;
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
@@ -67,14 +67,14 @@
 
         try
         {
-            _module = await JS.InvokeAsync<IJSObjectReference>("import", ModulePath);
+            await Islands.BootAsync(JS, Island, _root);
             if (_disposed)
             {
-                await _module.DisposeAsync();
+                // DisposeAsync ran while the boot was in flight; it released the island, if any.
                 return;
             }
 
-            await _module.InvokeVoidAsync("init", _root);
+            _booted = true;
         }
         catch (JSException ex)
         {
@@ -92,13 +92,12 @@
             return;
 
         _disposed = true;
-        if (_module is null)
+        if (!_booted)
             return;
 
         try
         {
-            await _module.InvokeVoidAsync("dispose", _root);
-            await _module.DisposeAsync();
+            await Islands.DisposeAsync(JS, Island, _root);
         }
         catch (JSDisconnectedException)
         {

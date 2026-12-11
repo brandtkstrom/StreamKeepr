@@ -8,7 +8,7 @@ namespace StreamKeepr.Tests.Ui;
 
 public sealed class StatsPanelTests
 {
-    private const string Module = "./Components/Features/Player/StatsPanel.razor.js";
+    private const string Stats = "stats";
     private static readonly DateTimeOffset Now = new(2026, 11, 11, 12, 0, 0, TimeSpan.Zero);
 
     // Keep in step with HOOKS in StatsPanel.razor.js; the Vitest fixture mirrors these.
@@ -126,14 +126,15 @@ public sealed class StatsPanelTests
     [Fact]
     public async Task The_overlay_takes_a_recording_change_from_the_player_without_re_rendering()
     {
-        using BunitContext context = CreateContext(out BunitJSModuleInterop module);
+        using BunitContext context = CreateContext(out _);
         IRenderedComponent<StatsPanel> cut = context.Render<StatsPanel>(p => p.Add(c => c.Recording, Recording("r1")));
 
         await cut.InvokeAsync(() => cut.Instance.SetRecordingAsync(Recording("r2")));
 
-        JSRuntimeInvocation update = Assert.Single(module.Invocations, call => call.Identifier == "update");
-        JsonElement payload = JsonSerializer.SerializeToElement(
-            update.Arguments[1], new JsonSerializerOptions(JsonSerializerDefaults.Web));
+        IslandCall update = Assert.Single(context.IslandCalls(Stats), call => call.Verb == "update");
+        // The render rides the update verb, not a command called "update" on the call verb.
+        Assert.Equal("update", update.Invoked);
+        JsonElement payload = update.Json(0);
         Assert.Equal("r2", payload.GetProperty("recordingId").GetString());
     }
 
@@ -173,13 +174,12 @@ public sealed class StatsPanelTests
     [Fact]
     public void Initializes_the_module_with_the_recording_and_initial_open_state()
     {
-        using BunitContext context = CreateContext(out BunitJSModuleInterop module, stats: true);
+        using BunitContext context = CreateContext(out _, stats: true);
 
         context.Render<StatsPanel>(p => p.Add(c => c.Recording, Recording("r1")));
 
-        JSRuntimeInvocation init = Assert.Single(module.Invocations, call => call.Identifier == "init");
-        JsonElement payload = JsonSerializer.SerializeToElement(
-            init.Arguments[2], new JsonSerializerOptions(JsonSerializerDefaults.Web));
+        IslandCall init = Assert.Single(context.IslandCalls(Stats), call => call.Verb == "boot");
+        JsonElement payload = init.Json(1);
         Assert.Equal("r1", payload.GetProperty("recordingId").GetString());
         Assert.Equal("/media/ann/r1/index.m3u8", payload.GetProperty("playlistUrl").GetString());
         Assert.Equal("saved", payload.GetProperty("state").GetString());
@@ -189,7 +189,7 @@ public sealed class StatsPanelTests
     [Fact]
     public async Task A_js_toggle_persists_stats_open_and_updates_the_browser()
     {
-        using BunitContext context = CreateContext(out BunitJSModuleInterop module);
+        using BunitContext context = CreateContext(out _);
         IRenderedComponent<StatsPanel> cut = context.Render<StatsPanel>(p =>
             p.Add(c => c.Recording, Recording("r1")));
 
@@ -197,7 +197,7 @@ public sealed class StatsPanelTests
 
         UiPreferences preferences = context.Services.GetRequiredService<UiPreferences>();
         Assert.True(preferences.StatsOpen);
-        Assert.Contains(module.Invocations, call => call.Identifier == "setOpen");
+        Assert.Contains(context.IslandCalls(Stats), call => call.Verb == "setOpen");
         Assert.Contains(
             context.JSInterop.Invocations,
             invocation => invocation.Identifier == "skPrefs.writeUi");
@@ -225,16 +225,15 @@ public sealed class StatsPanelTests
     [Fact]
     public void A_recording_change_updates_the_same_panel_without_re_rendering_it()
     {
-        using BunitContext context = CreateContext(out BunitJSModuleInterop module);
+        using BunitContext context = CreateContext(out _);
         RecordingView first = Recording("r1");
         IRenderedComponent<StatsPanel> cut = context.Render<StatsPanel>(p => p.Add(c => c.Recording, first));
 
         cut.Render(p => p.Add(c => c.Recording, Recording("r2")));
 
-        Assert.Single(module.Invocations, call => call.Identifier == "init");
-        JSRuntimeInvocation update = Assert.Single(module.Invocations, call => call.Identifier == "update");
-        JsonElement payload = JsonSerializer.SerializeToElement(
-            update.Arguments[1], new JsonSerializerOptions(JsonSerializerDefaults.Web));
+        Assert.Single(context.IslandCalls(Stats), call => call.Verb == "boot");
+        IslandCall update = Assert.Single(context.IslandCalls(Stats), call => call.Verb == "update");
+        JsonElement payload = update.Json(0);
         Assert.Equal("r2", payload.GetProperty("recordingId").GetString());
 
         // Blazor never rewrites the server-rendered playlist value the module owns.
@@ -245,9 +244,7 @@ public sealed class StatsPanelTests
     {
         var context = new BunitContext();
         context.Services.AddStreamKeeprMudServices();
-        context.JSInterop.Mode = JSRuntimeMode.Loose;
-        module = context.JSInterop.SetupModule(Module);
-        module.Mode = JSRuntimeMode.Loose;
+        module = context.Setup();
         context.Services.AddLogging();
 
         var store = new TestClientStateStore();

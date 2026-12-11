@@ -13,6 +13,7 @@
    960px, so a phone's first paint already fits before the breakpoint is known. *@
 <MudBlazor.MudBreakpointProvider OnBreakpointChanged="OnBreakpointChanged">
     <div class="sk-shell"
+         @ref="_root"
          data-shell
          data-layout="@(_compact ? "compact" : "wide")"
          data-breakpoint-known="@(_breakpointKnown ? "" : null)"
@@ -197,7 +198,11 @@
     /// <summary>The library is open: the overlay Md and up, the temporary drawer below Md.</summary>
     public const string LibraryOpenCascade = "LibraryOpen";
 
-    private IJSObjectReference? _module;
+    /// <summary>The name this element's JavaScript registers under in <c>js/islands.js</c>.</summary>
+    private const string Island = "shell";
+
+    private ElementReference _root;
+    private bool _ready;
     private DotNetObjectReference<AppShell>? _self;
     private bool _compact;
     private bool _wideKnown;
@@ -280,11 +285,14 @@
         if (firstRender)
         {
             _self = DotNetObjectReference.Create(this);
+            _ready = true;
             try
             {
-                _module = await JS.InvokeAsync<IJSObjectReference>(
-                    "import", "./Components/Layout/AppShell.razor.js");
-                await _module.InvokeVoidAsync("init", _self);
+                await Islands.BootAsync(JS, Island, _root, _self);
+            }
+            catch (JSDisconnectedException)
+            {
+                // The circuit is gone, so there is no shell state left to release.
             }
             catch (JSException ex)
             {
@@ -438,14 +446,14 @@
         return InvokeAsync(StateHasChanged);
     }
 
-    private async Task InvokeModuleAsync(string identifier, params object[] args)
+    private async Task InvokeModuleAsync(string identifier, params object?[] args)
     {
-        if (_module is null)
+        if (!_ready)
             return;
 
         try
         {
-            await _module.InvokeVoidAsync(identifier, args);
+            await Islands.CallAsync(JS, Island, identifier, _root, args);
         }
         catch (JSDisconnectedException)
         {
@@ -453,7 +461,7 @@
         }
         catch (JSException ex)
         {
-            Logger.LogDebug(ex, "App shell call {Identifier} failed.", identifier);
+            Logger.LogWarning(ex, "App shell call {Identifier} failed.", identifier);
         }
     }
 
@@ -492,12 +500,12 @@
         Preferences.Changed -= OnPreferencesChanged;
         Navigation.LocationChanged -= OnLocationChanged;
 
-        if (_module is not null)
+        if (_ready)
         {
-            await InvokeModuleAsync("dispose");
             try
             {
-                await _module.DisposeAsync();
+                // One call: the registry's dispose runs the island's own teardown.
+                await Islands.DisposeAsync(JS, Island, _root);
             }
             catch (JSDisconnectedException)
             {

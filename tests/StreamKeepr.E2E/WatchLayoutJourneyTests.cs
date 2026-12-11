@@ -420,11 +420,11 @@ public sealed class WatchLayoutJourneyTests(MockAppFixture app)
     private static async Task<string> SetTitleAsync(IPage page, string text) =>
         await page.EvaluateAsync<string>("""
             async (value) => {
-              const module = await import('/Components/Features/Details/RecordingDetails.razor.js');
+              const { call } = await import('/js/islands.js');
               const title = document.querySelector('[data-details-title]');
-              const summary = document.querySelector('[data-details-summary]');
               title.textContent = value;
-              module.watchTitle(summary);
+              // A new title re-runs the island's measurement through the registry, the way the page does.
+              call('details', document.querySelector('[data-details-summary]'), 'watch');
               return title.getAttribute('data-title-step') ?? 'none';
             }
             """, text);

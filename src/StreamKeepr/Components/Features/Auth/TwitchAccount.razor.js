@@ -2,9 +2,11 @@
 // navigation to the OAuth endpoint and works without this module; a click only shows that
 // Twitch is on its way. One delegated listener covers every render of the link.
 // TwitchConnectLabel.razor renders the link's icon ([data-twitch-icon]) and label (.lbl).
+// The listener is document-scoped, so the island's root is only the key the registry holds it under.
+
+import { register } from "/js/islands.js";
 
 const CONNECT = "[data-twitch-connect]";
-let installed = false;
 
 const BUSY_LABEL = "Waiting for Twitch…";
 
@@ -50,14 +52,30 @@ export function submitForm(id, doc = document) {
   if (form instanceof HTMLFormElement) form.requestSubmit();
 }
 
-export function init(doc = document) {
-  if (installed) return;
-  installed = true;
+/**
+ * The account control. Blazor calls `submitForm` for Disconnect; the module registers the rest.
+ */
+export function createTwitchAccount(root) {
+  const doc = root.ownerDocument;
+  const win = doc.defaultView;
+
+  // Back from Twitch through the back/forward cache: the link must not stay "waiting".
+  const onPageShow = (event) => {
+    if (event.persisted) doc.querySelectorAll(CONNECT).forEach(resetConnecting);
+  };
+
   doc.addEventListener("click", onClick);
-  doc.defaultView?.addEventListener("pageshow", onPageShow);
+  win?.addEventListener("pageshow", onPageShow);
+
+  return {
+    submitForm: (id) => submitForm(id, doc),
+    dispose() {
+      doc.removeEventListener("click", onClick);
+      win?.removeEventListener("pageshow", onPageShow);
+    },
+  };
 }
 
-function onPageShow(event) {
-  // Back from Twitch through the back/forward cache: the link must not stay "waiting".
-  if (event.persisted) document.querySelectorAll(CONNECT).forEach(resetConnecting);
-}
+// ----- Blazor entry point (one account control per page; the registry owns the instance) -----
+
+register("twitch", createTwitchAccount);

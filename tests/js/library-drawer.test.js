@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { focusWhenPresent } from "../../src/StreamKeepr/Components/Features/Library/LibraryDrawer.razor.js";
+import { boot, call, dispose } from "../../src/StreamKeepr/wwwroot/js/islands.js";
 
 describe("LibraryDrawer.razor.js", () => {
   afterEach(() => {
@@ -40,5 +41,26 @@ describe("LibraryDrawer.razor.js", () => {
 
     await expect(focused).resolves.toBe(false);
     expect(document.activeElement).toBe(document.body);
+  });
+
+  it("focuses through the verb the drawer's island answers", async () => {
+    const list = document.createElement("div");
+    list.setAttribute("data-drawer-list", "");
+    document.body.append(list);
+
+    // The sort menu renders in the popover provider, outside the island's root, so the verb
+    // stays document-wide: the selector Blazor passes reaches the whole page.
+    document.body.insertAdjacentHTML(
+      "beforeend",
+      `<div role="menuitem" tabindex="-1" data-sort-option="oldest"></div>`);
+
+    const island = await boot("library-drawer", list);
+    expect(island).toBeDefined();
+    try {
+      await call("library-drawer", list, "focus", ["[data-sort-option='oldest']"]);
+      expect(document.activeElement?.dataset.sortOption).toBe("oldest");
+    } finally {
+      dispose("library-drawer", list);
+    }
   });
 });

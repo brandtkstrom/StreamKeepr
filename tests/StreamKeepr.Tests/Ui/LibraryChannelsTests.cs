@@ -17,13 +17,13 @@ namespace StreamKeepr.Tests.Ui;
 /// (RecordingRow). Replaces the tree.</summary>
 public sealed class LibraryChannelsTests
 {
-    private const string KeysModule = "./js/library-keys.js";
+    private const string Drawer = "library-drawer";
     private static readonly DateTimeOffset Now = new(2026, 11, 11, 12, 0, 0, TimeSpan.Zero);
 
     [Fact]
     public async Task The_channels_are_a_single_select_listbox_with_one_tab_stop_and_no_rows_until_one_is_picked()
     {
-        await using BunitContext context = CreateContext(out _);
+        await using BunitContext context = CreateContext();
 
         IRenderedComponent<LibraryDrawer> cut = context.Render<LibraryDrawer>();
 
@@ -41,7 +41,7 @@ public sealed class LibraryChannelsTests
     [Fact]
     public async Task Wide_the_pane_asks_for_a_channel_until_one_is_picked()
     {
-        await using BunitContext context = CreateContext(out _);
+        await using BunitContext context = CreateContext();
         IRenderedComponent<LibraryDrawer> cut = context.Render<LibraryDrawer>();
 
         var prompt = cut.Find("[data-recordings-prompt]");
@@ -60,7 +60,7 @@ public sealed class LibraryChannelsTests
     public async Task The_closed_rail_ignores_search_and_filter()
     {
         var view = View();
-        await using BunitContext context = CreateContext(out _, view);
+        await using BunitContext context = CreateContext(view);
         context.Services.GetRequiredService<NavigationManager>().NavigateTo("/?q=zzzz-no-match&state=saved");
 
         var cut = context.Render<CascadingValue<bool>>(parameters => parameters
@@ -82,7 +82,7 @@ public sealed class LibraryChannelsTests
     [Fact]
     public async Task Picking_a_channel_opens_its_pane_and_close_returns_to_the_channels()
     {
-        await using BunitContext context = CreateContext(out _);
+        await using BunitContext context = CreateContext();
         IRenderedComponent<LibraryDrawer> cut = context.Render<LibraryDrawer>();
 
         Option(cut, "alpha").Click();
@@ -110,7 +110,7 @@ public sealed class LibraryChannelsTests
     public async Task A_channel_the_search_drops_closes_its_pane()
     {
         var view = View();
-        await using BunitContext context = CreateContext(out _, view);
+        await using BunitContext context = CreateContext(view);
         NavigationManager navigation = context.Services.GetRequiredService<NavigationManager>();
         IRenderedComponent<LibraryDrawer> cut = context.Render<LibraryDrawer>();
         Option(cut, "beta").Click();
@@ -126,7 +126,7 @@ public sealed class LibraryChannelsTests
     {
         var view = View();
         view.FindById["b1"] = view.RecordingsByLogin["beta"][0];
-        await using BunitContext context = CreateContext(out _, view);
+        await using BunitContext context = CreateContext(view);
         NavigationManager navigation = context.Services.GetRequiredService<NavigationManager>();
         IRenderedComponent<CascadingValue<bool>> cut = RenderOpen(context, open: true);
 
@@ -154,7 +154,7 @@ public sealed class LibraryChannelsTests
     [Fact]
     public async Task An_open_library_keeps_its_channel_while_only_the_query_changes()
     {
-        await using BunitContext context = CreateContext(out _);
+        await using BunitContext context = CreateContext();
         NavigationManager navigation = context.Services.GetRequiredService<NavigationManager>();
         IRenderedComponent<CascadingValue<bool>> cut = RenderOpen(context, open: true);
         cut.Find("[data-library-channel='alpha']").Click();
@@ -169,7 +169,7 @@ public sealed class LibraryChannelsTests
     {
         var view = View();
         view.IsLoaded = false;
-        await using BunitContext context = CreateContext(out _, view);
+        await using BunitContext context = CreateContext(view);
         context.Services.GetRequiredService<NavigationManager>().NavigateTo("/r/b1");
         IRenderedComponent<LibraryDrawer> cut = context.Render<LibraryDrawer>();
 
@@ -185,7 +185,7 @@ public sealed class LibraryChannelsTests
     {
         var view = View();
         view.FindById["b1"] = view.RecordingsByLogin["beta"][0];
-        await using BunitContext context = CreateContext(out _, view);
+        await using BunitContext context = CreateContext(view);
         NavigationManager navigation = context.Services.GetRequiredService<NavigationManager>();
         IRenderedComponent<CascadingValue<bool>> cut = RenderCompact(context);
 
@@ -207,7 +207,7 @@ public sealed class LibraryChannelsTests
     public async Task A_rail_avatar_opens_the_drawer_on_that_channel_and_clears_a_stale_query()
     {
         var view = View();
-        await using BunitContext context = CreateContext(out _, view);
+        await using BunitContext context = CreateContext(view);
         NavigationManager navigation = context.Services.GetRequiredService<NavigationManager>();
         navigation.NavigateTo("/?q=zzzz-no-match&state=saved");
 
@@ -239,25 +239,25 @@ public sealed class LibraryChannelsTests
     [Fact]
     public async Task Initializes_the_library_keys_and_resets_the_scroll_only_on_query_changes()
     {
-        await using BunitContext context = CreateContext(out BunitJSModuleInterop module);
+        await using BunitContext context = CreateContext();
         NavigationManager navigation = context.Services.GetRequiredService<NavigationManager>();
         IRenderedComponent<LibraryDrawer> cut = context.Render<LibraryDrawer>();
 
-        Assert.Contains(module.Invocations, call => call.Identifier == "init");
+        Assert.Contains(context.IslandCalls(Drawer), call => call.Verb == "boot");
 
         navigation.NavigateTo("/r/a1");
         cut.WaitForAssertion(() => Assert.Equal("/r/a1", new Uri(navigation.Uri).AbsolutePath));
-        Assert.DoesNotContain(module.Invocations, call => call.Identifier == "scrollToTop");
+        Assert.DoesNotContain(context.IslandCalls(Drawer), call => call.Verb == "scrollToTop");
 
         navigation.NavigateTo("/r/a1?state=saved");
         cut.WaitForAssertion(() =>
-            Assert.Contains(module.Invocations, call => call.Identifier == "scrollToTop"));
+            Assert.Contains(context.IslandCalls(Drawer), call => call.Verb == "scrollToTop"));
     }
 
     [Fact]
     public async Task The_drawer_header_carries_the_quiet_paused_note()
     {
-        await using BunitContext context = CreateContext(out _);
+        await using BunitContext context = CreateContext();
 
         IRenderedComponent<LibraryDrawer> cut = context.Render<LibraryDrawer>();
 
@@ -269,7 +269,7 @@ public sealed class LibraryChannelsTests
     [Fact]
     public async Task Every_row_has_its_own_delete_button_beside_the_link_not_inside_it()
     {
-        await using BunitContext context = CreateContext(out _, signedIn: true);
+        await using BunitContext context = CreateContext(signedIn: true);
         IRenderedComponent<LibraryDrawer> cut = context.Render<LibraryDrawer>();
         Option(cut, "alpha").Click();
 
@@ -290,7 +290,7 @@ public sealed class LibraryChannelsTests
     {
         var view = View();
         view.RecordingsByLogin["alpha"] = [Recording("a1", "alpha", state)];
-        await using BunitContext context = CreateContext(out _, view, signedIn);
+        await using BunitContext context = CreateContext(view, signedIn);
         if (exporting)
         {
             ((TestExportService)context.Services.GetRequiredService<IExportService>())
@@ -314,7 +314,7 @@ public sealed class LibraryChannelsTests
     public async Task Delete_confirms_deletes_and_says_so_leaving_the_drawer_open()
     {
         var view = View();
-        await using BunitContext context = CreateContext(out BunitJSModuleInterop module, view, signedIn: true);
+        await using BunitContext context = CreateContext(view, signedIn: true);
         var admin = (TestRecordingAdmin)context.Services.GetRequiredService<IRecordingAdmin>();
         var dialogs = context.Render<MudBlazor.MudDialogProvider>();
         IRenderedComponent<LibraryDrawer> cut = context.Render<LibraryDrawer>();
@@ -324,8 +324,8 @@ public sealed class LibraryChannelsTests
         dialogs.WaitForAssertion(() => Assert.True(dialogs.HasOpenDialog("Delete recording?")));
         Assert.Contains("Title a1 — alpha", dialogs.Find("[data-delete-banner]").TextContent);
         // The row is watched from here, so it can collapse out once the library drops it.
-        Assert.Contains(module.Invocations,
-            call => call.Identifier == "armRowCollapse" && Equals(call.Arguments[1], "a1"));
+        Assert.Contains(context.IslandCalls(Drawer),
+            call => call.Verb == "armRowCollapse" && Equals(call.Arguments[0], "a1"));
 
         dialogs.Find("[data-delete-confirm]").Click();
 
@@ -335,8 +335,8 @@ public sealed class LibraryChannelsTests
         Assert.Single(cut.FindAll("[data-recordings-column='alpha']"));
         // Focus goes to the row that takes its place, once the library has dropped it.
         cut.WaitForAssertion(() => Assert.Contains(
-            module.Invocations,
-            call => call.Identifier == "focusAfterDelete" && Equals(call.Arguments[1], 0) && Equals(call.Arguments[2], "a1")));
+            context.IslandCalls(Drawer),
+            call => call.Verb == "focusAfterDelete" && Equals(call.Arguments[0], 0) && Equals(call.Arguments[1], "a1")));
     }
 
     [Fact]
@@ -344,7 +344,7 @@ public sealed class LibraryChannelsTests
     {
         var view = View();
         view.FindById["a1"] = view.RecordingsByLogin["alpha"][0];
-        await using BunitContext context = CreateContext(out BunitJSModuleInterop module, view, signedIn: true);
+        await using BunitContext context = CreateContext(view, signedIn: true);
         var dialogs = context.Render<MudBlazor.MudDialogProvider>();
         IRenderedComponent<LibraryDrawer> cut = context.Render<LibraryDrawer>();
         Option(cut, "alpha").Click();
@@ -353,7 +353,7 @@ public sealed class LibraryChannelsTests
 
         dialogs.Find("[data-delete-cancel]").Click();
 
-        cut.WaitForAssertion(() => Assert.Contains(module.Invocations, call => call.Identifier == "disarmRowCollapse"));
+        cut.WaitForAssertion(() => Assert.Contains(context.IslandCalls(Drawer), call => call.Verb == "disarmRowCollapse"));
         Assert.Single(cut.FindAll("[data-recording-id='a1']"));
     }
 
@@ -362,7 +362,7 @@ public sealed class LibraryChannelsTests
     {
         var view = View();
         view.FindById["a1"] = view.RecordingsByLogin["alpha"][0];
-        await using BunitContext context = CreateContext(out _, view, signedIn: true);
+        await using BunitContext context = CreateContext(view, signedIn: true);
         context.Services.GetRequiredService<NavigationManager>().NavigateTo("/r/a1");
         var dialogs = context.Render<MudBlazor.MudDialogProvider>();
         IRenderedComponent<LibraryDrawer> cut = context.Render<LibraryDrawer>();
@@ -413,13 +413,10 @@ public sealed class LibraryChannelsTests
         return view;
     }
 
-    private static BunitContext CreateContext(
-        out BunitJSModuleInterop module, TestLibraryView? view = null, bool signedIn = false)
+    private static BunitContext CreateContext(TestLibraryView? view = null, bool signedIn = false)
     {
         var context = new BunitContext();
         context.JSInterop.Mode = JSRuntimeMode.Loose;
-        module = context.JSInterop.SetupModule(KeysModule);
-        module.Mode = JSRuntimeMode.Loose;
         context.Services.AddLogging();
         context.Services.AddStreamKeeprMudServices();
         context.Services.AddSingleton<IClientStateStore>(new TestClientStateStore());

@@ -45,7 +45,9 @@
             </div>
         </div>
     }
-    <div class="sk-chat-sync" data-chat-slider-group role="group" aria-labelledby="@Id("sk-chat-sync-label")" aria-describedby="@Id("sk-chat-sync-help")">
+    @* The island is document-scoped (one listener for every slider); this group is only the root
+       the registry holds it under, so its identity is what matters, not its markup. *@
+    <div class="sk-chat-sync" data-chat-slider-group role="group" aria-labelledby="@Id("sk-chat-sync-label")" aria-describedby="@Id("sk-chat-sync-help")" @ref="_root">
         <div class="sk-chat-sync-head">
             @IslandIcon.Svg("Tune")
             <label class="sk-chat-sync-label" id="@Id("sk-chat-sync-label")" for="@Id("sk-chat-sync-range")">Chat sync</label>
@@ -198,9 +200,9 @@
 
     private int _weight;
 
-    private const string Module = "./Components/Features/Settings/ChatSettings.razor.js";
+    private const string Island = "chat-settings";
 
-    private IJSObjectReference? _module;
+    private ElementReference _root;
     private bool _installed;
 
     protected override void OnInitialized()
@@ -217,14 +219,13 @@
 
         try
         {
-            _module ??= await JS.InvokeAsync<IJSObjectReference>("import", Module);
-            await _module.InvokeVoidAsync("install");
+            await Islands.BootAsync(JS, Island, _root);
             _installed = true;
         }
         catch (JSException ex)
         {
             // The sliders still work and save; only the live readout while dragging is lost.
-            Logger.LogDebug(ex, "The Chat settings module could not install its slider readouts.");
+            Logger.LogDebug(ex, "The Chat settings island could not install its slider readouts.");
         }
         catch (JSDisconnectedException)
         {
@@ -236,16 +237,12 @@
     {
         try
         {
-            if (_module is not null)
-            {
-                if (_installed)
-                    await _module.InvokeVoidAsync("uninstall");
-                await _module.DisposeAsync();
-            }
+            if (_installed)
+                await Islands.DisposeAsync(JS, Island, _root);
         }
         catch (JSException ex)
         {
-            Logger.LogDebug(ex, "The Chat settings module could not remove its slider listener.");
+            Logger.LogDebug(ex, "The Chat settings island could not remove its slider listener.");
         }
         catch (JSDisconnectedException)
         {

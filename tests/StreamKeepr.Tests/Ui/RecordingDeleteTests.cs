@@ -12,6 +12,8 @@ namespace StreamKeepr.Tests.Ui;
 
 public sealed class RecordingDeleteTests
 {
+    private const string Details = "details";
+
     private static readonly DateTimeOffset Now = new(2026, 11, 11, 12, 0, 0, TimeSpan.Zero);
 
     [Fact]
@@ -82,19 +84,18 @@ public sealed class RecordingDeleteTests
     public async Task Cancel_hands_focus_back_to_more_actions()
     {
         await using BunitContext context = CreateContext(out _, out _, signedIn: true);
-        var module = context.JSInterop.SetupModule("./Components/Features/Details/RecordingDetails.razor.js");
-        module.SetupVoid("installMenuActivation");
-        module.SetupVoid("focusButton", _ => true);
         var dialogs = context.Render<MudBlazor.MudDialogProvider>();
         var cut = Render(context, Recording());
         MoreActions.Item(context, cut, "data-delete").Click();
         dialogs.WaitForAssertion(() => Assert.True(dialogs.HasOpenDialog(DeleteName)));
-        // Opening the dialog must not return focus to More actions; the module install call is not focus.
-        Assert.DoesNotContain(module.Invocations, invocation => invocation.Identifier == "focusButton");
+        // Opening the dialog must not return focus to More actions; booting the island is not focus.
+        Assert.DoesNotContain(context.IslandCalls(Details), call => call.Verb == "focusMore");
 
         dialogs.Find("[data-delete-cancel]").Click();
 
-        cut.WaitForAssertion(() => Assert.Single(module.Invocations, invocation => invocation.Identifier == "focusButton"));
+        cut.WaitForAssertion(() => Assert.Single(
+            context.IslandCalls(Details),
+            call => call.Verb == "focusMore"));
     }
 
     [Theory]
