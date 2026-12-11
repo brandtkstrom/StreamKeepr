@@ -14,7 +14,7 @@ import {
   defaultLoadHls,
   HLS_CONFIG,
 } from "/js/player-engine.js";
-import { createProgress } from "/js/player-progress.js";
+import { createWatchSession } from "/js/watch-session.js";
 import { readPlayerPrefs, writePlayerPrefs } from "/js/player-prefs.js";
 import { playerAction } from "/js/player-keys.js";
 import { formatTimecode } from "/js/timecode.js";
@@ -151,7 +151,7 @@ export function createPlayer(
   let lastPlayheadAt = 0;
 
   const stats = createStatsProbe({ video });
-  const progress = createProgress({
+  const session = createWatchSession({
     save: (recordingId, seconds) => invokeDotNet("SaveProgress", recordingId, seconds),
     clear: (recordingId) => invokeDotNet("ClearProgress", recordingId),
     fetch,
@@ -161,7 +161,9 @@ export function createPlayer(
     loadHls,
     onState: applyEngineState,
     onTime: applyEngineTime,
-    onProgress: (event) => progress[event]?.(),
+    // An explicit map, so the session's own verbs (flush, dispose, track) are not reachable by an
+    // engine event name, and a name the engine spells differently is a visible mistake.
+    onProgress: (event) => sessionEvents[event]?.(),
     onHlsAttach: (hls, Hls) => stats.attachHls(hls, Hls),
     onNative: () => stats.setNative(true),
     onDetach: () => stats.detachEngine(),
@@ -169,6 +171,15 @@ export function createPlayer(
   });
 
   let state = engine.getState();
+
+  /** Player events the watch session reacts to, by the name the engine reports them under. */
+  const sessionEvents = {
+    playing: () => session.playing(),
+    paused: () => session.paused(),
+    ended: () => session.ended(),
+    rejoinedLive: () => session.rejoinedLive(),
+    restarted: () => session.restarted(),
+  };
 
   // Lock-screen and notification controls (#440). Seeks take the viewer's own engine path so
   // the playhead, progress and chat follow exactly as for an in-player seek.
@@ -712,10 +723,7 @@ export function createPlayer(
 
   // ----- events -----
 
-  on(window, "pagehide", () => progress.flush());
-  on(document, "visibilitychange", () => {
-    if (document.visibilityState === "hidden") progress.flush();
-  });
+  // Hiding or unloading the page is a session concern, so watch-session.js owns that wiring.
 
   function togglePlay() {
     if (!view) return;
@@ -1094,7 +1102,7 @@ export function createPlayer(
     async load(next) {
       if (disposed || !next) return;
       // Route change: the previous recording's position goes out before its engine is torn down.
-      if (view && view.recordingId !== next.recordingId) progress.flush();
+      if (view && view.recordingId !== next.recordingId) session.flush();
       view = next;
       // The player is reused across recordings, so its seek bar stays enabled until start()
       // resets it below. Naming the recording in this same task means a reader that sees the
@@ -1105,7 +1113,7 @@ export function createPlayer(
       seekCuts = [];
       lastHoverRatio = null;
       renderCuts();
-      progress.track({
+      session.track({
         recordingId: next.recordingId,
         position: () => engine.getState().time,
         duration: () => engine.getState().duration,
@@ -1196,8 +1204,8 @@ export function createPlayer(
 
     dispose() {
       if (disposed) return;
-      progress.flush();
-      progress.dispose();
+      session.flush();
+      session.dispose();
       stopTimeline();
       if (ownWatchData) timelineStore.reset();
       seekResizeObserver?.disconnect();
