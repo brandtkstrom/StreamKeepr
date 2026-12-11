@@ -1132,8 +1132,10 @@ export function createPlayer(
       renderFullscreen();
       engine.applyPrefs(prefs);
       renderView();
-      startTimeline(isLiveState(next.state));
-      await engine.load({ playlistUrl: next.playlistUrl, ...openPlan(next) });
+      // One plan for both consumers: the timeline needs the same liveness the open decision does.
+      const plan = openPlan(next);
+      startTimeline(plan.live);
+      await engine.load({ playlistUrl: next.playlistUrl, ...plan });
     },
 
     update(next) {

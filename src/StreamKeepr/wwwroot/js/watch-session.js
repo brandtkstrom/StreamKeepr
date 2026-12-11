@@ -15,11 +15,12 @@ export function progressUrl(recordingId) {
   return new URL(`api/recordings/${encodeURIComponent(recordingId)}/progress`, document.baseURI).href;
 }
 
-/** Where {@link openPlan} sends a live capture that has no stored position. */
+/** Where {@link openPlan} sends a live capture that has no resume position. This is the protocol
+ * value `player-engine.js` maps to its own live-edge seek target. */
 export const LIVE_EDGE = "live-edge";
 
 /**
- * Where a recording opens and whether it plays. A stored position wins; without one a live
+ * Where a recording opens and whether it plays. A resume position wins; without one a live
  * capture opens at the live edge and a finished recording at the start. Only a library selection
  * (an explicit `autoplay: true`) plays; the engine starts it once, after loadedmetadata has
  * applied the position, so playback never begins at 0 and then jumps.
@@ -29,8 +30,8 @@ export const LIVE_EDGE = "live-edge";
  */
 export function openPlan({ state, resumeSec, autoplay }) {
   const live = isLiveState(state);
-  const stored = typeof resumeSec === "number" && Number.isFinite(resumeSec) && resumeSec > 0 ? resumeSec : null;
-  return { live, startAt: stored ?? (live ? LIVE_EDGE : null), autoplay: autoplay === true };
+  const resume = typeof resumeSec === "number" && Number.isFinite(resumeSec) && resumeSec > 0 ? resumeSec : null;
+  return { live, startAt: resume ?? (live ? LIVE_EDGE : null), autoplay: autoplay === true };
 }
 
 /**

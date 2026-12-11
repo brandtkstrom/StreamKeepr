@@ -3,6 +3,8 @@
 // transitions, buffering/spinner timing, and all playback mutations on <video>.
 // VideoPlayer.razor.js owns the DOM chrome, preferences persistence, .NET bridge, and sk:* events.
 
+import { LIVE_EDGE } from "/js/watch-session.js";
+
 // Defaults plus the contract's overrides. The stitched playlist targets 12 s segments, so one
 // target duration behind the end is the live edge.
 export const HLS_CONFIG = Object.freeze({
@@ -40,8 +42,16 @@ const WAITING_DETAILS = new Set([
 ]);
 // Below this much contiguous buffer the decoder is about to stall again.
 const PLAYABLE_BUFFER_SEC = 0.5;
-const LIVE_EDGE = Symbol("live edge");
+// Where a live open lands. Mapped from the session's LIVE_EDGE sentinel in `load`, so the
+// protocol value has one representation and the engine owns its own seek target.
+const LIVE_EDGE_SEEK = Symbol("live edge");
 const NATIVE_HLS = "application/vnd.apple.mpegurl";
+
+/** The seek target for an open plan's `startAt`: the live sentinel, a resume position, or the start. */
+function openAt(startAt) {
+  if (startAt === LIVE_EDGE) return LIVE_EDGE_SEEK;
+  return Number.isFinite(startAt) && startAt > 0 ? startAt : null;
+}
 
 export async function defaultLoadHls() {
   const url = new URL("lib/hls.js/hls.mjs", document.baseURI).href;
@@ -91,7 +101,7 @@ export function createPlayerEngine(
   let generation = 0;
   let disposed = false;
   let native = false;
-  let startAt = null;
+  let pendingSeek = null; // a position to apply once metadata is known
   let lastKnownTime = 0;
   let networkAttempts = 0;
   let mediaAttempts = 0;
@@ -465,7 +475,7 @@ export function createPlayerEngine(
     const token = ++generation;
     teardown();
     resetState();
-    startAt = position;
+    pendingSeek = position;
     const at = typeof position === "number" ? position : 0;
     lastKnownTime = at;
     emitState();
@@ -480,13 +490,13 @@ export function createPlayerEngine(
   // ----- media element events -----
 
   on(video, "loadedmetadata", () => {
-    if (startAt === LIVE_EDGE) {
+    if (pendingSeek === LIVE_EDGE_SEEK) {
       goLive();
-    } else if (startAt != null && Number.isFinite(duration())) {
+    } else if (pendingSeek != null && Number.isFinite(duration())) {
       // Resume lands at least a second before the end so playback has something to play.
-      seekTo(Math.min(startAt, duration() - 1));
+      seekTo(Math.min(pendingSeek, duration() - 1));
     }
-    startAt = null;
+    pendingSeek = null;
     if (playWhenReady) {
       playWhenReady = false;
       void video.play()?.catch?.(() => {});
@@ -576,15 +586,17 @@ export function createPlayerEngine(
 
   return {
     /**
-     * Opens a playlist where the watch session decided (watch-session.js openPlan): `startAt` is
-     * seconds, "live-edge", or null for the start. `autoplay` plays once, after loadedmetadata.
+     * Opens a playlist where the watch session decided (`openPlan` in watch-session.js): `startAt`
+     * is a resume position in seconds, {@link LIVE_EDGE}, or null for the start. Anything else —
+     * zero, a negative, a non-number — opens at the start: the engine validates its own boundary
+     * instead of trusting a caller to have done it. `autoplay` plays once, after loadedmetadata.
      */
     async load({ playlistUrl: nextUrl, live: isLive, startAt = null, autoplay = false }) {
       if (disposed) return;
       playlistUrl = nextUrl;
       live = Boolean(isLive);
       playWhenReady = autoplay === true;
-      await start(startAt === "live-edge" ? LIVE_EDGE : Number.isFinite(startAt) ? startAt : null);
+      await start(openAt(startAt));
     },
 
     setLive(nowLive) {
@@ -646,7 +658,7 @@ export function createPlayerEngine(
       if (disposed || !Number.isFinite(time)) return;
       if (!Number.isFinite(duration())) {
         // Metadata is not loaded yet; loadedmetadata seeks to the queued position.
-        startAt = Math.max(0, time);
+        pendingSeek = Math.max(0, time);
         return;
       }
       userSeek(time, fast);
@@ -670,7 +682,7 @@ export function createPlayerEngine(
     retry() {
       if (disposed || !playlistUrl) return;
       // Retry returns the viewer to where they were: the live edge only if they were following.
-      void start(live && following ? LIVE_EDGE : lastKnownTime);
+      void start(live && following ? LIVE_EDGE_SEEK : lastKnownTime);
     },
 
     setVolume(value) {
