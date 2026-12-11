@@ -10,11 +10,13 @@ namespace StreamKeepr.Tests.Ui;
 /// <param name="Island">The registered island name, e.g. <c>chat</c>.</param>
 /// <param name="Verb">The island-facing verb: <c>boot</c>, <c>update</c>, <c>dispose</c>, or the named verb of a call.</param>
 /// <param name="Arguments">The arguments the island sees: everything the C# side passed after the root element.</param>
-internal sealed record IslandCall(string Invoked, string Island, string Verb, IReadOnlyList<object?> Arguments, ElementReference? Root)
+internal sealed record IslandCall(string Invoked, string Island, string Verb, IReadOnlyList<object?> Arguments)
 {
     private static readonly JsonSerializerOptions Web = new(JsonSerializerDefaults.Web);
 
-    /// <summary>The argument at <paramref name="index"/>, serialized the way Blazor sends it.</summary>
+    /// <summary>
+    /// The island-facing argument at <paramref name="index" />, serialized the way Blazor sends it.
+    /// </summary>
     public JsonElement Json(int index) => JsonSerializer.SerializeToElement(Arguments[index], Web);
 }
 
@@ -72,8 +74,7 @@ internal static class IslandInterop
         }
 
         object?[] spread = args.Length > spreadIndex ? (object?[])args[spreadIndex]! : [];
-        return new IslandCall(invoked, island, named ? (string)args[2]! : invoked, spread,
-            args[1] as ElementReference?);
+        return new IslandCall(invoked, island, named ? (string)args[2]! : invoked, spread);
     }
 
     /// <summary>A registry invocation this reader cannot make sense of is a defect, not a skip.</summary>

@@ -30,6 +30,23 @@ public sealed partial class IslandRegistryTests
         Assert.True(File.Exists(path), $"the seam imports {Islands.ModulePath}, but {path} does not exist");
     }
 
+    [Fact]
+    public void Every_module_the_registry_records_exists()
+    {
+        string root = TestPaths.RepositoryRoot();
+        SortedDictionary<string, string> modules = ModulePaths();
+
+        Assert.NotEmpty(modules);
+        foreach ((string island, string module) in modules)
+        {
+            // An island module is collocated with its component, so it is served from the project
+            // root as a static web asset rather than from wwwroot.
+            string path = Path.Combine(
+                root, "src", "StreamKeepr", module.TrimStart('/'));
+            Assert.True(File.Exists(path), $"island {island} points at {module}, which does not exist");
+        }
+    }
+
     /// <summary>The island names C# components declare and the registry's keys.</summary>
     private static (SortedSet<string> Named, SortedSet<string> Registered) IslandNames()
     {
@@ -38,7 +55,12 @@ public sealed partial class IslandRegistryTests
         foreach (string file in Directory.EnumerateFiles(
             Path.Combine(root, "src", "StreamKeepr", "Components"), "*.razor", SearchOption.AllDirectories))
         {
-            foreach (Match match in IslandNameRegex().Matches(File.ReadAllText(file)))
+            string markup = File.ReadAllText(file);
+            // Two ways a component can name an island: a declared name it passes around, or a name it
+            // boots straight from a page script, which has no circuit to hold that constant.
+            foreach (Match match in IslandNameRegex().Matches(markup))
+                named.Add(match.Groups[1].Value);
+            foreach (Match match in ScriptBootRegex().Matches(markup))
                 named.Add(match.Groups[1].Value);
         }
 
@@ -57,11 +79,36 @@ public sealed partial class IslandRegistryTests
         return (named, registered);
     }
 
+    /// <summary>The registry's island names and the module each one is served from.</summary>
+    private static SortedDictionary<string, string> ModulePaths()
+    {
+        string registry = File.ReadAllText(Path.Combine(
+            TestPaths.RepositoryRoot(),
+            "src",
+            "StreamKeepr",
+            "wwwroot",
+            Islands.ModulePath.TrimStart('.', '/')));
+        string modules = ModuleTableRegex().Match(registry) is { Success: true } table
+            ? table.Groups[1].Value
+            : throw new InvalidOperationException("the registry has no MODULES table");
+
+        var paths = new SortedDictionary<string, string>(StringComparer.Ordinal);
+        foreach (Match match in ModuleEntryRegex().Matches(modules))
+            paths[match.Groups[1].Value] = match.Groups[2].Value;
+        return paths;
+    }
+
     [GeneratedRegex("""const\s+string\s+Island\s*=\s*"([a-z][a-z0-9-]*)"\s*;""")]
     private static partial Regex IslandNameRegex();
 
+    [GeneratedRegex("""\bboot\(\s*"([a-z][a-z0-9-]*)"\s*,""")]
+    private static partial Regex ScriptBootRegex();
+
     [GeneratedRegex(@"const MODULES = \{(.*?)\n\};", RegexOptions.Singleline)]
     private static partial Regex ModuleTableRegex();
+
+    [GeneratedRegex("""^\s{2}"?([a-z][a-z0-9-]*)"?: "(/[^"]+)",?$""", RegexOptions.Multiline)]
+    private static partial Regex ModuleEntryRegex();
 
     [GeneratedRegex("""^\s{2}"?([a-z][a-z0-9-]*)"?: "/""", RegexOptions.Multiline)]
     private static partial Regex ModuleKeyRegex();

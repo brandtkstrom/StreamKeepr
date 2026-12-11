@@ -2,11 +2,6 @@ using System.Runtime.CompilerServices;
 using Microsoft.AspNetCore.Components;
 using Microsoft.JSInterop;
 
-// The seam lets an interop failure reach the component that owns the recovery policy: some degrade
-// (the shell still opens its drawer), some navigate (the settings exit), and each decides whether the
-// circuit is gone or the island broke. Catching here would flatten those decisions into one.
-#pragma warning disable BL0016 // JS interop call is not guarded with a try/catch block
-
 namespace StreamKeepr.Components;
 
 /// <summary>
@@ -25,6 +20,12 @@ internal static class Islands
     /// so a circuit that ends takes its reference with it.
     /// </summary>
     private static readonly ConditionalWeakTable<IJSRuntime, Task<IJSObjectReference>> Imported = new();
+
+    // The seam lets an interop failure reach the component that owns the recovery policy: some
+    // degrade (the shell still opens its drawer), some navigate (the settings exit), and each decides
+    // whether the circuit is gone or the island broke. Catching here would flatten those decisions.
+    // The release path below is the one call that decides for itself, and it is guarded.
+#pragma warning disable BL0016 // JS interop call is not guarded with a try/catch block
 
     /// <summary>Creates the island for <paramref name="root"/>, replacing any it already held.</summary>
     public static async ValueTask BootAsync(
@@ -54,6 +55,8 @@ internal static class Islands
         await (await ModuleAsync(js).ConfigureAwait(false))
             .InvokeAsync<T>("call", island, root, verb, args).ConfigureAwait(false);
 
+#pragma warning restore BL0016
+
     /// <summary>
     /// Releases the island for <paramref name="root"/>, if it holds one. A release is the one call
     /// with no recovery decision behind it — the island, its root and possibly the whole circuit are
@@ -71,9 +74,12 @@ internal static class Islands
         {
             module = await imported.ConfigureAwait(false);
         }
-        catch
+        catch (Exception error) when (error is JSDisconnectedException or JSException or OperationCanceledException or ObjectDisposedException)
         {
-            // The import never finished; the boot that wanted it has already reported why.
+            // The import never finished and the boot that wanted it already reported why, so there is
+            // no island to release. Anything else is a defect worth seeing, not a release to swallow.
+            // JSDisconnectedException is not a JSException, so a release that arrives after the circuit
+            // died has to name it here as well as on the invoke below.
             return;
         }
 
@@ -91,15 +97,10 @@ internal static class Islands
     /// The circuit's imported registry, imported on first use. A failed import is not remembered, so
     /// the next call tries again rather than replaying one failure for the life of the circuit.
     /// </summary>
-    private static Task<IJSObjectReference> ModuleAsync(IJSRuntime js)
-    {
-        if (Imported.TryGetValue(js, out Task<IJSObjectReference>? imported))
-            return imported;
-
-        Task<IJSObjectReference> loading = ImportAsync(js);
-        Imported.Add(js, loading);
-        return loading;
-    }
+    private static Task<IJSObjectReference> ModuleAsync(IJSRuntime js) =>
+        // GetValue adds atomically: a second first call on one circuit waits on the task the first
+        // one stored instead of racing it into the table.
+        Imported.GetValue(js, ImportAsync);
 
     private static async Task<IJSObjectReference> ImportAsync(IJSRuntime js)
     {
