@@ -408,6 +408,9 @@ public sealed class SessionStore(
         if (record is null)
             return SessionDeleteOutcome.NotFound;
 
+        // Ordinal on purpose: this compares the scope's folder name with the record's channel to
+        // prove they address the same session. Loosening it would let a request delete the folder
+        // named by its own path while the record it just deleted belongs to another channel.
         if (!string.Equals(record.Channel, scope.Channel, StringComparison.Ordinal))
             return SessionDeleteOutcome.ChannelMismatch;
 
@@ -429,7 +432,13 @@ public sealed class SessionStore(
     /// <see cref="LockFor"/> and removes the library entry and folder itself. A failed delete
     /// throws; a failed checkpoint only logs, because the delete is already committed.
     /// </summary>
-    public async Task DeleteRecordAsync(SessionScope scope, CancellationToken ct)
+    /// <remarks>
+    /// This is the mechanism inside <see cref="DeleteAsync"/>, not a public entry point: calling
+    /// it skips the channel, status and precondition refusals that make a delete safe. Internal so
+    /// a test can delete an incomplete session to exercise the cascade; nothing in production has
+    /// a reason to reach past <see cref="DeleteAsync"/>.
+    /// </remarks>
+    internal async Task DeleteRecordAsync(SessionScope scope, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(scope);
         await _records.DeleteAsync(scope.Id, ct);

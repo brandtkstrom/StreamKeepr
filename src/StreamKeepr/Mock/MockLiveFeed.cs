@@ -203,6 +203,10 @@ public sealed class MockLiveFeed(
             return;
 
         library.Remove(session.Id);
+        // Mirrors the tail of RecordingAdmin.TryDeleteAsync (entry, then folder, then refresh), the
+        // shape that never leaves a folder without a record. The error policy differs on purpose:
+        // the admin logs an orphan because nobody retries a delete, while a mock tick that throws is
+        // retried by the next tick.
         if (Directory.Exists(session.Directory))
             Directory.Delete(session.Directory, recursive: true);
 

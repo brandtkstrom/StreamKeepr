@@ -390,6 +390,25 @@ public sealed partial class RecordingAdminTests
     }
 
     [Fact]
+    public async Task Delete_refuses_when_the_record_vanished_under_a_live_library_entry()
+    {
+        using var context = new SessionStoreTestContext();
+        RecordingAdmin admin = CreateAdmin(context, out _, out _, out _);
+        await SeedCompleteAsync(context);
+        // The library entry outlives the record here, which is what a delete racing a finalize or a
+        // recovery prune looks like. 'No record' must not read as 'deleted': the folder would go
+        // while nothing authorized it.
+        await context.Store.DeleteRecordAsync(context.Scope, Ct);
+
+        KeyNotFoundException error = await Assert.ThrowsAsync<KeyNotFoundException>(() =>
+            admin.TryDeleteAsync(context.Session.Id, Admin, Ct));
+
+        Assert.Equal("That recording was already deleted.", error.Message);
+        Assert.NotNull(context.Library.Find(context.Session.Id));
+        Assert.True(Directory.Exists(context.Directory));
+    }
+
+    [Fact]
     public void Lease_registry_makes_delete_and_export_start_mutually_exclusive()
     {
         var leases = new ExportLeaseRegistry();

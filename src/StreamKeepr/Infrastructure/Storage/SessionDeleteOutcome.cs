@@ -7,6 +7,12 @@ namespace StreamKeepr.Infrastructure.Storage;
 /// </summary>
 public enum SessionDeleteOutcome
 {
+    /// <summary>
+    /// No delete ran: a defaulted outcome. It must never be the one that authorizes removing a
+    /// folder, which is why <see cref="Deleted"/> is not the zero value.
+    /// </summary>
+    Unknown = 0,
+
     /// <summary>The record is gone; the caller removes the folder and its own caches.</summary>
     Deleted,
 
