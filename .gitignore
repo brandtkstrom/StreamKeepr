@@ -71,3 +71,7 @@ nunit-*.xml
 .idea/
 *.DotSettings.user
 .pi/
+
+# Node dependencies and caches (the JS package lives in tests/js, whose .gitignore
+# covers its own; this keeps a stray root-level install out of the repo)
+node_modules/
