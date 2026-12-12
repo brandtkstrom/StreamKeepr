@@ -48,6 +48,33 @@ public sealed class HomePlayerTests
     }
 
     [Fact]
+    public async Task The_canonical_route_picks_the_recording_by_stream_id_and_ignores_the_channel()
+    {
+        await using BunitContext context = CreateContext(out _);
+
+        // The channel segment is a claim about the recording, not what selects it. A stale or
+        // hand-edited channel still lands on the recording the stream id names.
+        IRenderedComponent<Home> cut = context.Render<Home>(p => p
+            .Add(c => c.Channel, "someone-else")
+            .Add(c => c.StreamId, "431290119"));
+
+        Assert.NotNull(cut.Find("[data-slot='player'] [data-sk-player]"));
+        Assert.Contains("Second", cut.Find("[data-slot='details']").TextContent, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_stream_id_that_names_nothing_renders_no_player()
+    {
+        await using BunitContext context = CreateContext(out _);
+
+        IRenderedComponent<Home> cut = context.Render<Home>(p => p
+            .Add(c => c.Channel, "ann")
+            .Add(c => c.StreamId, "999999999"));
+
+        Assert.Empty(cut.FindAll("[data-sk-player]"));
+    }
+
+    [Fact]
     public async Task The_library_page_has_no_player()
     {
         await using BunitContext context = CreateContext(out _);
@@ -345,8 +372,8 @@ public sealed class HomePlayerTests
         bool signedIn = false)
     {
         view = new TestLibraryView();
-        view.FindById["r1"] = VideoPlayerTests.Recording("r1", "First");
-        view.FindById["r2"] = VideoPlayerTests.Recording("r2", "Second");
+        view.FindById["r1"] = VideoPlayerTests.Recording("r1", "First", streamId: "431290118");
+        view.FindById["r2"] = VideoPlayerTests.Recording("r2", "Second", streamId: "431290119");
 
         var context = new BunitContext();
 

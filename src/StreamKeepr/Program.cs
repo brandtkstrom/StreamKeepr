@@ -501,6 +501,8 @@ try
     // A non-empty allowlist makes the app private (ADR-0013): sessions whose login left the list
     // end here, and the fallback policy below gates everything not marked AllowAnonymous.
     app.UseStreamKeeprPrivateMode();
+    // Corrects a recording link's channel segment to the canonical one before anything renders it.
+    app.UseMiddleware<WatchUrlRedirect>();
     app.UseAuthorization();
     app.UseAntiforgery();
 

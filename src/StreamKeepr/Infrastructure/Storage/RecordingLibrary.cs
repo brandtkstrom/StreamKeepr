@@ -8,6 +8,10 @@ public sealed class RecordingLibrary(TimeProvider clock, ILogger<RecordingLibrar
 {
     private readonly object _gate = new();
     private readonly Dictionary<string, RecordingSummary> _byId = new(StringComparer.Ordinal);
+
+    // Addressability for /r/{channel}/{streamId}: a bare Twitch stream id resolves to the one
+    // session recorded for that broadcast.
+    private readonly Dictionary<string, RecordingSummary> _byStreamId = new(StringComparer.Ordinal);
     private IReadOnlyList<RecordingSummary> _all = [];
     private readonly TaskCompletionSource _loaded = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private bool _isLoaded;
@@ -43,6 +47,19 @@ public sealed class RecordingLibrary(TimeProvider clock, ILogger<RecordingLibrar
         ArgumentNullException.ThrowIfNull(id);
         lock (_gate)
             return _byId.GetValueOrDefault(id);
+    }
+
+    /// <summary>
+    /// The recording of one broadcast, by its bare Twitch stream id, or <c>null</c>. The channel
+    /// in a watch URL is not part of this lookup: a mismatched channel redirects to the canonical
+    /// URL rather than 404ing, so the caller needs the recording in order to say what the canonical
+    /// URL is (<c>docs/plans/watch-url.md</c>).
+    /// </summary>
+    public RecordingSummary? FindByStreamId(string streamId)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(streamId);
+        lock (_gate)
+            return _byStreamId.GetValueOrDefault(streamId);
     }
 
     public void Upsert(RecordingSummary summary)
@@ -142,5 +159,16 @@ public sealed class RecordingLibrary(TimeProvider clock, ILogger<RecordingLibrar
             .OrderByDescending(summary => summary.StartedAt)
             .ThenBy(summary => summary.Id, StringComparer.Ordinal)
             .ToArray();
+
+        // One authoritative rebuild, so load, upsert, and remove cannot drift apart. Indexed oldest
+        // first: if a stream id ever names two sessions, the earlier recording keeps the URL a link
+        // was already shared with, rather than the meaning of that link changing later.
+        _byStreamId.Clear();
+        for (int index = _all.Count - 1; index >= 0; index--)
+        {
+            RecordingSummary summary = _all[index];
+            if (!string.IsNullOrWhiteSpace(summary.StreamId))
+                _byStreamId.TryAdd(summary.StreamId, summary);
+        }
     }
 }

@@ -98,7 +98,54 @@ public sealed class RecordingLibraryTests
         Assert.Equal(2, library.All.Count);
     }
 
-    private static RecordingSummary Summary(string id, DateTimeOffset startedAt) =>
+    [Fact]
+    public void FindByStreamId_returns_the_recording_of_that_broadcast()
+    {
+        var library = new RecordingLibrary(new FakeTimeProvider(), NullLogger<RecordingLibrary>.Instance);
+        RecordingSummary summary = Summary(
+            "20261110T163000Z_431290118", StartedAt, streamId: "431290118");
+
+        library.Upsert(summary);
+
+        Assert.Same(summary, library.FindByStreamId("431290118"));
+        Assert.Null(library.FindByStreamId("999"));
+        // The recording id is not a watch-URL segment: the two lookups stay separate on purpose.
+        Assert.Null(library.FindByStreamId("20261110T163000Z_431290118"));
+    }
+
+    [Fact]
+    public void FindByStreamId_ignores_a_summary_that_never_learned_its_stream_id()
+    {
+        var library = new RecordingLibrary(new FakeTimeProvider(), NullLogger<RecordingLibrary>.Instance);
+
+        library.Upsert(Summary("no-stream", StartedAt));
+
+        Assert.Equal(["no-stream"], library.All.Select(summary => summary.Id));
+        Assert.Null(library.FindByStreamId("no-stream"));
+        Assert.Throws<ArgumentException>(() => library.FindByStreamId(" "));
+    }
+
+    [Fact]
+    public void FindByStreamId_keeps_the_earlier_recording_when_two_claim_one_stream()
+    {
+        var library = new RecordingLibrary(new FakeTimeProvider(), NullLogger<RecordingLibrary>.Instance);
+        RecordingSummary newer = Summary("newer", StartedAt.AddMinutes(5), streamId: "7");
+        RecordingSummary older = Summary("older", StartedAt, streamId: "7");
+
+        // Inserted newest first, so the winner cannot be an artifact of insertion order.
+        library.Upsert(newer);
+        library.Upsert(older);
+
+        Assert.Same(older, library.FindByStreamId("7"));
+
+        // Removing the winner promotes the survivor rather than leaving the stream unresolvable:
+        // one rebuild keeps every derived lookup in step.
+        library.Remove(older.Id);
+        Assert.Same(newer, library.FindByStreamId("7"));
+    }
+
+    private static RecordingSummary Summary(
+        string id, DateTimeOffset startedAt, string streamId = "") =>
         new(
             id,
             "streamer",
@@ -112,5 +159,6 @@ public sealed class RecordingLibraryTests
             PartCount: 0,
             SegmentCount: 0,
             HasThumbnail: false,
-            Chapters: []);
+            Chapters: [],
+            StreamId: streamId);
 }

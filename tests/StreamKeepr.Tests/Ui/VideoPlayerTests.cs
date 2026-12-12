@@ -522,10 +522,10 @@ public sealed class VideoPlayerTests
         return context;
     }
 
-    internal static RecordingView Recording(string id, string title) =>
+    internal static RecordingView Recording(string id, string title, string streamId = "431290118") =>
         new(id, "ann", title, "Food", Now.AddHours(-2), Now.AddHours(-1), 3600,
             RecordingState.Saved, 8, 1, 1024, $"/thumbs/{id}.jpg", $"/media/ann/{id}/index.m3u8",
-            null, [new Chapter(60, "Main", "Food")]);
+            null, [new Chapter(60, "Main", "Food")], StreamId: streamId);
 
     private sealed class BlockingJsRuntime : IJSRuntime
     {

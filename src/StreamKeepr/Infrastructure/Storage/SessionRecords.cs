@@ -65,9 +65,31 @@ internal sealed class SessionRecords(IDbContextFactory<RecordStoreDbContext> con
     }
 
     /// <summary>
+    /// The id of the session already recording a broadcast, or <c>null</c> when it has none. A
+    /// stream id names one broadcast, so this answers whether <paramref name="session"/> may open.
+    /// Callers that create a folder check this first: a refused session must not leave one behind.
+    /// </summary>
+    public async Task<string?> FindIdForStreamAsync(
+        string channel, string streamId, CancellationToken ct)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(channel);
+        ArgumentException.ThrowIfNullOrWhiteSpace(streamId);
+
+        await using RecordStoreDbContext db = await contexts.CreateDbContextAsync(ct);
+        return await ForStream(db, channel, streamId)
+            .OrderBy(session => session.StartedAt)
+            .ThenBy(session => session.Id)
+            .Select(session => session.Id)
+            .FirstOrDefaultAsync(ct);
+    }
+
+    /// <summary>
     /// Inserts a Recording session and its metadata history in one transaction. An
     /// <paramref name="endedAt"/> is kept for the finalize that follows (Mock seeding only).
     /// </summary>
+    /// <exception cref="DuplicateStreamSessionException">
+    /// <paramref name="session"/> claims a broadcast that another session already records.
+    /// </exception>
     public async Task CreateAsync(
         Session session,
         IReadOnlyList<MetadataChange> metadata,
@@ -78,6 +100,15 @@ internal sealed class SessionRecords(IDbContextFactory<RecordStoreDbContext> con
             throw new ArgumentException("A session starts with at least one metadata entry.", nameof(metadata));
 
         await using RecordStoreDbContext db = await contexts.CreateDbContextAsync(ct);
+        if (await ForStream(db, session.Channel, session.StreamId)
+                .OrderBy(row => row.StartedAt)
+                .ThenBy(row => row.Id)
+                .Select(row => row.Id)
+                .FirstOrDefaultAsync(ct) is { } existingId)
+        {
+            throw new DuplicateStreamSessionException(session, existingId);
+        }
+
         db.Sessions.Add(new SessionRow
         {
             Id = session.Id,
@@ -90,6 +121,14 @@ internal sealed class SessionRecords(IDbContextFactory<RecordStoreDbContext> con
         db.SessionMetadataChanges.AddRange(metadata.Select(change => ToRow(session.Id, change)));
         await db.SaveChangesAsync(ct);
     }
+
+    /// <summary>
+    /// The sessions that claim one broadcast. The single expression of the uniqueness rule, so the
+    /// pre-insert refusal and the pre-folder check in <see cref="SessionStore"/> cannot diverge.
+    /// </summary>
+    private static IQueryable<SessionRow> ForStream(
+        RecordStoreDbContext db, string channel, string streamId) =>
+        db.Sessions.Where(session => session.Channel == channel && session.StreamId == streamId);
 
     public async Task AppendMetadataAsync(string sessionId, MetadataChange change, CancellationToken ct)
     {

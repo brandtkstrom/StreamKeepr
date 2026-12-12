@@ -1,0 +1,65 @@
+using StreamKeepr.Ui;
+
+namespace StreamKeepr.Tests.Ui;
+
+/// <summary>
+/// The address contract from <c>docs/plans/watch-url.md</c>: the path names the broadcast, not the
+/// record, so it is stable across a change of record identity.
+/// </summary>
+public sealed class WatchUrlTests
+{
+    [Theory]
+    [InlineData("nightjar_tv", "431290118", "/r/nightjar_tv/431290118")]
+    [InlineData("ann", "1", "/r/ann/1")]
+    public void A_recording_is_addressed_by_its_channel_and_stream_id(
+        string channel,
+        string streamId,
+        string expected) =>
+        Assert.Equal(expected, WatchUrl.For(channel, streamId));
+
+    [Fact]
+    public void The_channel_segment_is_escaped_so_a_login_cannot_add_a_path_segment()
+    {
+        Assert.Equal("/r/a%2Fb/1", WatchUrl.For("a/b", "1"));
+    }
+
+    [Theory]
+    [InlineData("/r/nightjar_tv/431290118", "nightjar_tv", "431290118")]
+    [InlineData("/r/ann/1", "ann", "1")]
+    [InlineData("/r/a%2Fb/1", "a/b", "1")]
+    public void The_two_segment_form_reads_back_to_what_it_was_made_from(
+        string path,
+        string channel,
+        string streamId)
+    {
+        Assert.True(WatchUrl.TryParse(path, out string? parsedChannel, out string? parsedStreamId));
+        Assert.Equal(channel, parsedChannel);
+        Assert.Equal(streamId, parsedStreamId);
+    }
+
+    [Theory]
+    // The older single-segment address is not part of the contract, so it does not parse as one.
+    [InlineData("/r/r1")]
+    [InlineData("/r/nightjar_tv/431290118/extra")]
+    [InlineData("/r//431290118")]
+    [InlineData("/r/nightjar_tv/")]
+    // A stream id that is not a Twitch stream id never addresses a recording.
+    [InlineData("/r/nightjar_tv/abc")]
+    [InlineData("/library/nightjar_tv/431290118")]
+    [InlineData("/")]
+    [InlineData("")]
+    [InlineData(null)]
+    public void Anything_else_is_not_a_watch_address(string? path)
+    {
+        Assert.False(WatchUrl.TryParse(path, out string? channel, out string? streamId));
+        Assert.Null(channel);
+        Assert.Null(streamId);
+    }
+
+    [Fact]
+    public void Both_parts_are_required_to_build_one()
+    {
+        Assert.Throws<ArgumentException>(() => WatchUrl.For("", "1"));
+        Assert.Throws<ArgumentException>(() => WatchUrl.For("ann", " "));
+    }
+}

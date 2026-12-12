@@ -54,6 +54,9 @@ public sealed class SessionStore(
     /// Creates a session, or reopens the existing one. Never overwrites an existing record or
     /// its metadata history. A failed record write throws, so the recorder does not start.
     /// </summary>
+    /// <exception cref="DuplicateStreamSessionException">
+    /// A different session already records this broadcast. Refused before the folder is created.
+    /// </exception>
     public async Task OpenAsync(Session session, LiveStream live, CancellationToken ct)
     {
         SessionScope scope = SessionScope.For(session);
@@ -66,6 +69,20 @@ public sealed class SessionStore(
             {
                 await ReopenCoreAsync(scope, existing, ct);
                 return;
+            }
+
+            // A stream id names one broadcast, so a second session for it is refused here and not
+            // only by the insert below: the insert runs after the folder exists, and a refused
+            // session must not leave a folder that nothing ever reads.
+            if (await _records.FindIdForStreamAsync(session.Channel, session.StreamId, ct) is { } existingId)
+            {
+                logger.LogWarning(
+                    "Refusing session {SessionId}: stream {StreamId} on {Channel} is already recorded by session {ExistingSessionId}.",
+                    session.Id,
+                    session.StreamId,
+                    session.Channel,
+                    existingId);
+                throw new DuplicateStreamSessionException(session, existingId);
             }
 
             // The folder comes first: a failed insert leaves an empty folder that nothing
@@ -758,7 +775,8 @@ public sealed class SessionStore(
             record.HasThumbnail,
             ChapterTimeline.Merge(chapters, record.CustomChapters),
             HasChat: record.HasChatSession,
-            IsKept: record.IsKept);
+            IsKept: record.IsKept,
+            StreamId: record.StreamId);
     }
 
     private async Task UpsertLibraryAsync(string directory, SessionRecord record, CancellationToken ct)

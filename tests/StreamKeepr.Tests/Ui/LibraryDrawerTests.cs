@@ -34,12 +34,12 @@ public sealed class LibraryDrawerTests
 
         view.RecordingsByLogin["live"] =
         [
-            Recording("r1", "live", RecordingState.Recording, Now.AddMinutes(-5)),
-            Recording("r2", "live", RecordingState.Saved, Now.AddDays(-2)),
+            Recording("r1", "live", RecordingState.Recording, Now.AddMinutes(-5), streamId: "431290118"),
+            Recording("r2", "live", RecordingState.Saved, Now.AddDays(-2), streamId: "431290119"),
         ];
         view.RecordingsByLogin["idle"] =
         [
-            Recording("r3", "idle", RecordingState.Saved, Now.AddDays(-3)),
+            Recording("r3", "idle", RecordingState.Saved, Now.AddDays(-3), streamId: "431290120"),
         ];
 
         await using BunitContext context = CreateContext(view);
@@ -56,7 +56,7 @@ public sealed class LibraryDrawerTests
 
         Open(cut, "live");
         Assert.Equal(2, cut.FindAll("a[data-recording-id]").Count);
-        Assert.Equal("/r/r1?autoplay=1", cut.Find("a[data-recording-id='r1']").GetAttribute("href"));
+        Assert.Equal("/r/live/431290118?autoplay=1", cut.Find("a[data-recording-id='r1']").GetAttribute("href"));
     }
 
     [Fact]
@@ -654,7 +654,8 @@ public sealed class LibraryDrawerTests
         string login,
         RecordingState state,
         DateTimeOffset startedAt,
-        int parts = 1)
+        int parts = 1,
+        string streamId = "431290118")
     {
         bool incomplete = state is RecordingState.Recording or RecordingState.Reconnecting;
 
@@ -673,7 +674,8 @@ public sealed class LibraryDrawerTests
             ThumbnailUrl: null,
             PlaylistUrl: $"/media/{login}/{id}/index.m3u8",
             ResumeSec: null,
-            Chapters: []);
+            Chapters: [],
+            StreamId: streamId);
     }
 }
 
@@ -721,6 +723,14 @@ internal sealed class TestLibraryView : ILibraryView
     ];
 
     public RecordingView? Find(string id) => FindById.GetValueOrDefault(id);
+
+    /// <summary>Stand-in for the real stream-id index: every seeded recording, by its stream id.</summary>
+    public RecordingView? FindByStreamId(string streamId) =>
+        RecordingsByLogin.Values
+            .SelectMany(recordings => recordings)
+            .Concat(FindById.Values)
+            .FirstOrDefault(recording =>
+                string.Equals(recording.StreamId, streamId, StringComparison.Ordinal));
 
     public void RaiseChanged() => Changed?.Invoke();
 

@@ -120,7 +120,7 @@
         DeleteBlockedReason is null ? OnDelete.InvokeAsync(Recording) : Task.CompletedTask;
 
     // A selection opens the player playing once; a direct link or reload stays paused.
-    private string Href => LibraryUrl.WithAutoplay($"/r/{Uri.EscapeDataString(Recording.Id)}{ViewQuery}");
+    private string Href => LibraryUrl.WithAutoplay($"{Recording.WatchPath ?? "/"}{ViewQuery}");
 
     private bool IsRecording => Recording.State == RecordingState.Recording;
 

@@ -19,7 +19,13 @@ public sealed record RecordingSummary(
     bool HasThumbnail,
     IReadOnlyList<Chapter> Chapters,
     bool HasChat = false,
-    bool IsKept = false)
+    bool IsKept = false,
+    /// <summary>
+    /// The bare Twitch stream id of the broadcast, which is what a watch URL addresses. Empty on a
+    /// summary that never learned one; such a recording is listed but has no <c>/r/{channel}/{streamId}</c>
+    /// URL.
+    /// </summary>
+    string StreamId = "")
 {
     public string PlaylistUrl => $"/media/{Channel}/{Id}/index.m3u8";
 
