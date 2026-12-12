@@ -1,4 +1,6 @@
+using Microsoft.EntityFrameworkCore;
 using StreamKeepr.Domain;
+using StreamKeepr.Infrastructure.Records;
 using StreamKeepr.Infrastructure.Storage;
 
 namespace StreamKeepr.Tests.Storage;
@@ -66,6 +68,56 @@ public sealed class DuplicateStreamSessionTests
             context.Library.All.Select(summary => summary.Id));
         Assert.Equal(nextSession.Id, context.Library.FindByStreamId("987654321")?.Id);
         Assert.Equal(context.Session.Id, context.Library.FindByStreamId(context.Live.StreamId)?.Id);
+    }
+
+    [Fact]
+    public async Task The_record_store_refuses_a_second_row_for_one_broadcast()
+    {
+        // The store's refusal is a check followed by an insert, so two racing starts can both pass
+        // the check. The unique index is what settles that race, and it is asserted directly here
+        // because the losing path has no seam to pause between the two statements.
+        using var context = new SessionStoreTestContext();
+        await context.Store.OpenAsync(context.Session, context.Live, CancellationToken.None);
+        Group group = GroupFor(context);
+
+        await using RecordStoreDbContext db = await context.RecordStore.Contexts.CreateDbContextAsync();
+        db.Sessions.Add(new SessionRow
+        {
+            Id = group.Duplicate.Id,
+            Channel = context.Session.Channel,
+            StreamId = context.Live.StreamId,
+            StartedAt = group.Duplicate.StartedAt,
+            Status = SessionStatus.Recording,
+        });
+
+        await Assert.ThrowsAsync<DbUpdateException>(() => db.SaveChangesAsync());
+        Assert.Equal(context.Session.Id, Assert.Single(context.Library.All).Id);
+    }
+
+    [Fact]
+    public async Task Sessions_recorded_before_the_stream_id_was_populated_are_not_a_pair()
+    {
+        // The index is filtered on a non-empty stream id: rows written before the column carried a
+        // value all hold '', and two of them in one channel are two broadcasts, not one.
+        using var context = new SessionStoreTestContext();
+        await using RecordStoreDbContext db = await context.RecordStore.Contexts.CreateDbContextAsync();
+
+        foreach (string id in new[] { "20260101T000000Z_1", "20260102T000000Z_1" })
+        {
+            db.Sessions.Add(new SessionRow
+            {
+                Id = id,
+                Channel = context.Session.Channel,
+                StreamId = string.Empty,
+                StartedAt = SessionStoreTestContext.StartedAt,
+                Status = SessionStatus.Complete,
+            });
+        }
+
+        await db.SaveChangesAsync();
+
+        await using RecordStoreDbContext check = await context.RecordStore.Contexts.CreateDbContextAsync();
+        Assert.Equal(2, await check.Sessions.CountAsync());
     }
 
     /// <summary>The same broadcast observed again at a later wall-clock time: a new id, one stream.</summary>

@@ -85,6 +85,15 @@ public sealed class RecordStoreDbContext(DbContextOptions<RecordStoreDbContext> 
             session.Property(row => row.Status).HasConversion<string>();
             session.HasIndex(row => new { row.Channel, row.StartedAt });
             session.HasIndex(row => row.Status);
+
+            // One recording per broadcast. The store checks for an existing pair before it inserts;
+            // this index is what makes that check hold when two starts race, so the loser gets a
+            // constraint violation instead of writing a second row. Filtered on a non-empty stream
+            // id, because sessions recorded before the column was populated all carry '' and two of
+            // those in one channel are not the same broadcast.
+            session.HasIndex(row => new { row.Channel, row.StreamId })
+                .IsUnique()
+                .HasFilter("\"StreamId\" <> ''");
         });
 
         modelBuilder.Entity<SessionMetadataChangeRow>(change =>

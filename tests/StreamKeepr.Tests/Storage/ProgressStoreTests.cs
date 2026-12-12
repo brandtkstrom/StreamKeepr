@@ -384,7 +384,9 @@ public sealed class ProgressStoreTests : IDisposable
             {
                 Id = summary.Id,
                 Channel = summary.Channel,
-                StreamId = "1",
+                // Each seeded session is its own broadcast. Two sessions in one channel are two
+                // streams, and the store's unique (channel, stream id) index refuses a second row.
+                StreamId = summary.Id,
                 StartedAt = summary.StartedAt,
                 Status = summary.IsRecording ? SessionStatus.Recording : SessionStatus.Complete,
                 EndedAt = summary.EndedAt,
