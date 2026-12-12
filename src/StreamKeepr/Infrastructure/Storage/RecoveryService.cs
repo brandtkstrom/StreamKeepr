@@ -281,8 +281,7 @@ public sealed class RecoveryService(
     /// </summary>
     private async Task<CleanedSession?> CleanupRecordingAsync(string directory, CancellationToken ct)
     {
-        foreach (string temp in Directory.EnumerateFiles(directory, "*.tmp").ToArray())
-            File.Delete(temp);
+        DeleteTempFiles(directory);
 
         List<ScannedPart>? parts = await ScanPartsAsync(directory, ct);
         if (parts is null)
@@ -315,19 +314,7 @@ public sealed class RecoveryService(
             }
         }
 
-        int removed = 0;
-        IEnumerable<string> media = Directory.EnumerateFiles(directory, "*.m4s")
-            .Concat(Directory.EnumerateFiles(directory, "init_*.mp4"));
-
-        foreach (string file in media.ToArray())
-        {
-            if (referenced.Contains(Path.GetFileName(file)))
-                continue;
-
-            File.Delete(file);
-            removed++;
-        }
-
+        int removed = DeleteUnreferencedMedia(directory, referenced);
         if (removed > 0)
         {
             logger.LogWarning(
@@ -358,8 +345,7 @@ public sealed class RecoveryService(
 
         try
         {
-            foreach (string temp in Directory.EnumerateFiles(directory, "*.tmp").ToArray())
-                File.Delete(temp);
+            DeleteTempFiles(directory);
 
             SessionPartsRead read = await SessionParts.ReadAsync(
                 directory, FilePartPlaylistSource.Instance, logger, ct).ConfigureAwait(false);
@@ -382,18 +368,7 @@ public sealed class RecoveryService(
                     await PartPlaylistReader.ReadAllTextAsync(indexPath, ct)));
             }
 
-            int removed = 0;
-            IEnumerable<string> media = Directory.EnumerateFiles(directory, "*.m4s")
-                .Concat(Directory.EnumerateFiles(directory, "init_*.mp4"));
-            foreach (string file in media.ToArray())
-            {
-                if (referenced.Contains(Path.GetFileName(file)))
-                    continue;
-
-                File.Delete(file);
-                removed++;
-            }
-
+            int removed = DeleteUnreferencedMedia(directory, referenced);
             if (removed > 0)
             {
                 logger.LogWarning(
@@ -407,6 +382,34 @@ public sealed class RecoveryService(
             logger.LogWarning(
                 ex, "Keeping the audio-only files at {Directory}: they could not be cleaned.", directory);
         }
+    }
+
+    private static void DeleteTempFiles(string directory)
+    {
+        foreach (string temp in Directory.EnumerateFiles(directory, "*.tmp").ToArray())
+            File.Delete(temp);
+    }
+
+    /// <summary>
+    /// Deletes the segments and init files in <paramref name="directory"/> that no playlist in
+    /// <paramref name="referenced"/> names, and returns how many went.
+    /// </summary>
+    private static int DeleteUnreferencedMedia(string directory, IReadOnlySet<string> referenced)
+    {
+        int removed = 0;
+        IEnumerable<string> media = Directory.EnumerateFiles(directory, "*.m4s")
+            .Concat(Directory.EnumerateFiles(directory, "init_*.mp4"));
+
+        foreach (string file in media.ToArray())
+        {
+            if (referenced.Contains(Path.GetFileName(file)))
+                continue;
+
+            File.Delete(file);
+            removed++;
+        }
+
+        return removed;
     }
 
     private async Task<List<ScannedPart>?> ScanPartsAsync(

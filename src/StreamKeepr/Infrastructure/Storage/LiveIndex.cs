@@ -92,47 +92,70 @@ public sealed class LiveIndex : IAudioOnlyAvailability
         if (!_library.IsLoaded)
             return new LiveIndexLookup.Unavailable("the recording library is not loaded");
 
-        RecordingSummary? summary = _library.Find(id);
-        if (summary is null || !string.Equals(summary.Channel, channel, StringComparison.Ordinal))
-            return new LiveIndexLookup.NotFound();
+        return FindOnChannel(channel, id) is { } summary
+            ? Lookup(summary, rendition)
+            : new LiveIndexLookup.NotFound();
+    }
 
+    /// <inheritdoc/>
+    public string? AudioOnlyPlaylistUrl(string channel, string recordingId)
+    {
+        ArgumentNullException.ThrowIfNull(channel);
+        ArgumentNullException.ThrowIfNull(recordingId);
+
+        return _library.IsLoaded
+            && FindOnChannel(channel, recordingId) is { } summary
+            && Lookup(summary, PlaylistRendition.AudioOnly) is LiveIndexLookup.SessionIndex or LiveIndexLookup.Live
+            ? summary.AudioOnlyPlaylistUrl
+            : null;
+    }
+
+    private RecordingSummary? FindOnChannel(string channel, string id) =>
+        _library.Find(id) is { } summary && string.Equals(summary.Channel, channel, StringComparison.Ordinal)
+            ? summary
+            : null;
+
+    private LiveIndexLookup Lookup(RecordingSummary summary, PlaylistRendition rendition)
+    {
         if (!summary.IsRecording)
         {
             if (!TryResolveScope(summary, out SessionScope? scope))
                 return new LiveIndexLookup.NotFound();
 
-            string indexPath = rendition == PlaylistRendition.AudioOnly
-                ? AudioRendition.IndexPath(scope.Folder)
-                : Path.Combine(scope.Folder, SessionStore.IndexFileName);
+            string indexPath = SessionIndexPath(scope.Folder, rendition);
             return File.Exists(indexPath)
                 ? new LiveIndexLookup.SessionIndex(indexPath)
                 : new LiveIndexLookup.NotFound();
         }
 
-        if (rendition == PlaylistRendition.AudioOnly)
+        _entries.TryGetValue(summary.Id, out Entry? entry);
+        return rendition switch
         {
-            return _entries.TryGetValue(summary.Id, out Entry? entry) && entry.AudioOnlyPublished is { } audio
+            // Media is always offered, so a missing body is a cold cache to retry.
+            PlaylistRendition.Media => entry?.Published is { } media
+                ? Live(media)
+                : new LiveIndexLookup.Unavailable("no live snapshot is cached"),
+            // Audio-only is offered only once published; until then it does not exist.
+            PlaylistRendition.AudioOnly => entry?.AudioOnlyPublished is { } audio
                 ? Live(audio)
-                : new LiveIndexLookup.NotFound();
-        }
-
-        if (Find(summary.Id) is not { } snapshot)
-            return new LiveIndexLookup.Unavailable("no live snapshot is cached");
-
-        return Live(snapshot);
+                : new LiveIndexLookup.NotFound(),
+            _ => throw new ArgumentOutOfRangeException(nameof(rendition), rendition, null),
+        };
     }
 
-    /// <inheritdoc/>
-    public string? AudioOnlyPlaylistUrl(string channel, string recordingId) =>
-        Lookup(channel, recordingId, PlaylistRendition.AudioOnly)
-            is LiveIndexLookup.SessionIndex or LiveIndexLookup.Live
-            && _library.Find(recordingId) is { } summary
-            ? summary.AudioOnlyPlaylistUrl
-            : null;
+    private static string SessionIndexPath(string folder, PlaylistRendition rendition) =>
+        rendition == PlaylistRendition.AudioOnly
+            ? AudioRendition.IndexPath(folder)
+            : Path.Combine(folder, SessionStore.IndexFileName);
+
+    /// <summary>The snapshot to publish: <paramref name="current"/> while its body is unchanged.</summary>
+    private LiveIndexSnapshot Republish(LiveIndexSnapshot? current, string sessionId, string body) =>
+        current is not null && string.Equals(current.Body, body, StringComparison.Ordinal)
+            ? current
+            : LiveIndexSnapshot.Create(sessionId, body, _clock.GetUtcNow());
 
     private LiveIndexLookup.Live Live(LiveIndexSnapshot snapshot)
     {
-
         TimeSpan age = _clock.GetUtcNow() - snapshot.PublishedAt;
         return new LiveIndexLookup.Live(snapshot, age, Stale: age >= _staleAfter);
     }
@@ -210,12 +233,10 @@ public sealed class LiveIndex : IAudioOnlyAvailability
                 }
 
                 string body = read.Body!;
-                LiveIndexSnapshot? current = entry.Published;
-                if (current is null || !string.Equals(current.Body, body, StringComparison.Ordinal))
-                    entry.Published = LiveIndexSnapshot.Create(summary.Id, body, _clock.GetUtcNow());
+                entry.Published = Republish(entry.Published, summary.Id, body);
 
                 entry.Succeed();
-                await RefreshAudioOnlyAsync(summary, entry, read.Folder!, ct, linked.Token)
+                await RefreshAudioOnlyAsync(summary, entry, read.LiveFolder, ct, linked.Token)
                     .ConfigureAwait(false);
                 return body;
             }
@@ -295,7 +316,7 @@ public sealed class LiveIndex : IAudioOnlyAvailability
                 ct)
             .ConfigureAwait(false);
         entry.Composition = built;
-        return new SessionRead(SessionReadKind.Live, built.Body, scope.Folder);
+        return SessionRead.Live(built.Body, scope.Folder);
     }
 
     /// <summary>
@@ -335,9 +356,7 @@ public sealed class LiveIndex : IAudioOnlyAvailability
                 return;
             }
 
-            LiveIndexSnapshot? current = entry.AudioOnlyPublished;
-            if (current is null || !string.Equals(current.Body, audio.Body, StringComparison.Ordinal))
-                entry.AudioOnlyPublished = LiveIndexSnapshot.Create(summary.Id, audio.Body, _clock.GetUtcNow());
+            entry.AudioOnlyPublished = Republish(entry.AudioOnlyPublished, summary.Id, audio.Body);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
@@ -411,6 +430,13 @@ public sealed class LiveIndex : IAudioOnlyAvailability
     private readonly record struct SessionRead(SessionReadKind Kind, string? Body, string? Folder = null)
     {
         public static SessionRead Missing => new(SessionReadKind.Missing, null);
+
+        /// <summary>A Recording session's composed body; only this kind carries its folder.</summary>
+        public static SessionRead Live(string body, string folder) => new(SessionReadKind.Live, body, folder);
+
+        public string LiveFolder => Kind == SessionReadKind.Live && Folder is not null
+            ? Folder
+            : throw new InvalidOperationException($"A {Kind} session read has no live folder.");
     }
 
     /// <summary>
