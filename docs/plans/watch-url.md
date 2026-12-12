@@ -197,6 +197,12 @@ sessions table can hold twice.
   `docs/library-contract.md:141,150`, `docs/decision-digest.md:171`.
   `docs/plans/streamkeepr-implementation-plan.md:2614` is historical; leave it.
 
+**Landed:** ADR `docs/adr/0024-recording-watch-url.md` (Status / Context / Decision / Considered
+options / Consequences, with the 301-caching consequence recorded); the **Watch URL** glossary entry,
+placed after **Custom chapter** and naming *deep link*, *playback page*, *player URL* and *watch page*
+as words to avoid; and all nine contract lines the spec lists. No code changed in this phase, so the
+build and test state carries from the phase 2 commit.
+
 ## Assumptions to confirm
 
 - **A1 — one not-found state.** An unknown channel and an unknown stream both render the single

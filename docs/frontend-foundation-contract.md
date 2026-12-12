@@ -29,7 +29,7 @@ The frontend foundation is the Blazor Web App host, routes, app shell, design-sy
 
 ## 3. Routing and query state
 
-- `/` and `/r/{RecordingId}` are handled by `Home.razor`; `RecordingId` is optional.
+- `/` and the watch addresses are handled by `Home.razor`: `/r/{Channel}/{StreamId}`, and the older `/r/{RecordingId}`, which redirects to the canonical form. Every route parameter is optional.
 - Library query state lives in the URL: `?q=` search, `?state=` filter, `?sort=` sort. Invalid or missing values fall back to no search, no filter, `newest`.
 - `Home` resolves the selected recording through `ILibraryView.Find`; an unknown id shows a message and a link back, not a 500.
 - Navigation uses `NavigationManager`; filters/search/sort update the URL and the `LibraryView` query without a full reload.
@@ -48,7 +48,7 @@ MudBreakpointProvider
       MudMainContent
         ReconnectNotice
         main
-          .sk-main-inner: Home rows/Settings, or the /r/{id} watch view
+          .sk-main-inner: Home rows/Settings, or the watch address (/r/{channel}/{streamId})
                           (player, title block, Chapters, stats + chat drawer; below Md: player, summary, tabs)
       BottomNav (compact or breakpoint not yet known; not on watch pages)
 ```
@@ -78,7 +78,7 @@ public enum DrawerMode { Expanded, Rail, Hidden }
 public sealed class UiPreferences
 {
     public DrawerMode Drawer { get; }        // Home and other pages
-    public DrawerMode WatchDrawer { get; }   // watch pages (/r/{id})
+    public DrawerMode WatchDrawer { get; }   // watch addresses (/r/{channel}/{streamId})
     public DrawerMode DrawerFor(bool watching);
     public bool Theater { get; }
     public bool StatsOpen { get; }
@@ -111,7 +111,7 @@ public sealed class UiPreferences
 - Scoped `LibraryView : ILibraryView` over `RecordingLibrary`, `DvrStatus`, `ProgressStore`, and `StorageMonitor`; it builds the view models from `docs/backend-ui-contract.md`.
 - `Changed` is throttled to at most every 500 ms; subscriptions and the throttle dispose with the circuit.
 - `Streamers` includes streamers with at least one recording; `RecordingCount`, `LastRecordedAt?`, `IsWatched`, and current recording/paused state.
-- `Recordings` applies state/search/sort with the deterministic rules; `Find` resolves `/r/{id}`. `Storage` reads `StorageMonitor.Current`.
+- `Recordings` applies state/search/sort with the deterministic rules; `Find` resolves a recording by its id and `FindByStreamId` by the broadcast's stream ID. The watch URL shape lives in `WatchUrl`; no caller builds one.
 - The state derivation is Recording/Reconnecting/Partial/Saved exactly as the backend-ui contract defines.
 - The shell uses `Streamers` for the REC dot and the library drawer uses `Storage` for its footer meter; components never read files or backend stores directly.
 

@@ -168,7 +168,7 @@ This is the single handoff for the full application specification. It records th
 ### 5.1 Foundation and shell
 
 - One Web project; Blazor Web App .NET 10, global Interactive Server with prerender; static `App.razor` (HeadOutlet, ImportMap, template reconnect, CSS), interactive `Routes`.
-- Routes `/` and `/r/{id}`; library query `q`/`state`/`sort` in the URL with defaults; unknown id shows a message and link.
+- Routes `/` and `/r/{channel}/{streamId}` (the older `/r/{id}` redirects to it); library query `q`/`state`/`sort` in the URL with defaults; unknown id shows a message and link.
 - `.sk-shell`: top app bar (labeled library toggle, wordmark, recording tally, search shortcut, settings, auth last), drawer 320/72/hidden with the search and sort in its toolbar, theater, main max 1100, player → details → stats. Breakpoints 960/600.
 - Main column padded `space-4` at the top, right and left and `space-6` at the bottom; the watch player is capped at `100dvh − appbar-height − space-4 − space-6 − player-peek`, and the open chat leaves a 16px gutter.
 - `UiPreferences` scoped from versioned `sk-ui` cookie (4 KB/50 cap; defaults expanded/theater off/stats closed/details open); `ViewerClock` from `sk-tz` IANA with UTC fallback and one post-circuit sync.
