@@ -443,6 +443,49 @@ public sealed class EventSubClient(
             && value.ValueKind == JsonValueKind.Object;
     }
 
+    /// <summary>
+    /// The broadcast's start time, which is half of the session id (<see cref="Session.For"/>), so a
+    /// substituted value has to be visible. A missing property, a JSON null, an empty string and an
+    /// unparsable string all used to arrive here as the same null and be replaced by the clock
+    /// without a word, which made a wrong session id impossible to explain after the fact.
+    /// </summary>
+    private DateTimeOffset ReadStartedAt(JsonElement @event, string login)
+    {
+        if (@event.ValueKind != JsonValueKind.Object
+            || !@event.TryGetProperty("started_at", out JsonElement element)
+            || element.ValueKind != JsonValueKind.String)
+        {
+            logger.LogWarning(
+                "EventSub stream.online for {Login} carried no started_at; its session id will be named from the clock.",
+                login);
+            return clock.GetUtcNow();
+        }
+
+        string text = element.GetString() ?? "";
+        if (text.Length == 0)
+        {
+            logger.LogWarning(
+                "EventSub stream.online for {Login} carried an empty started_at; its session id will be named from the clock.",
+                login);
+            return clock.GetUtcNow();
+        }
+
+        if (!DateTimeOffset.TryParse(
+                text,
+                CultureInfo.InvariantCulture,
+                DateTimeStyles.AssumeUniversal,
+                out DateTimeOffset parsed))
+        {
+            logger.LogWarning(
+                "EventSub stream.online for {Login} carried an unparsable started_at {StartedAt}; its session id will be named from the clock.",
+                login,
+                text);
+            return clock.GetUtcNow();
+        }
+
+        return parsed;
+    }
+
     private static bool TryGetStringProperty(
         JsonElement parent, string name, out string? value)
     {
@@ -643,14 +686,7 @@ public sealed class EventSubClient(
                 return;
             }
 
-            TryGetStringProperty(@event, "started_at", out string? startedText);
-            DateTimeOffset started = DateTimeOffset.TryParse(
-                startedText,
-                CultureInfo.InvariantCulture,
-                DateTimeStyles.AssumeUniversal,
-                out DateTimeOffset parsed)
-                    ? parsed
-                    : clock.GetUtcNow();
+            DateTimeOffset started = ReadStartedAt(@event, channel.Login);
 
             ChannelInfo? info;
             try

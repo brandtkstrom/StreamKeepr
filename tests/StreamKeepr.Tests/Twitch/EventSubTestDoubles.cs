@@ -25,13 +25,30 @@ internal static class EventSubMessages
         "{\"metadata\":{\"message_type\":\"revocation\"},\"payload\":{}}";
 
     public static string Notification(
-        string type, string? messageId = null, string? broadcastType = null) =>
-        "{\"metadata\":{\"message_type\":\"notification\""
-        + (messageId is null ? "" : ",\"message_id\":\"" + messageId + "\"")
-        + "},\"payload\":{\"subscription\":{\"type\":\"" + type + "\"},"
-        + "\"event\":{\"id\":\"987\",\"broadcaster_user_id\":\"123\","
-        + (broadcastType is null ? "" : "\"type\":\"" + broadcastType + "\",")
-        + "\"started_at\":\"2026-11-10T16:30:00Z\"}}}";
+        string type,
+        string? messageId = null,
+        string? broadcastType = null,
+        string? startedAt = "2026-11-10T16:30:00Z",
+        bool omitStartedAt = false)
+    {
+        // Fields are joined rather than concatenated with their own separators, so leaving one out
+        // cannot leave the comma behind and turn the message into the malformed kind the client drops.
+        var fields = new List<string> { "\"id\":\"987\"", "\"broadcaster_user_id\":\"123\"" };
+        if (broadcastType is not null)
+        {
+            fields.Add("\"type\":\"" + broadcastType + "\"");
+        }
+
+        if (!omitStartedAt)
+        {
+            fields.Add("\"started_at\":\"" + startedAt + "\"");
+        }
+
+        return "{\"metadata\":{\"message_type\":\"notification\""
+            + (messageId is null ? "" : ",\"message_id\":\"" + messageId + "\"")
+            + "},\"payload\":{\"subscription\":{\"type\":\"" + type + "\"},"
+            + "\"event\":{" + string.Join(',', fields) + "}}}";
+    }
 }
 
 internal sealed class NoJitter : IRetryJitter
