@@ -239,7 +239,7 @@ Media Session itself does not grant background playback on either engine. No sou
 1. iPhone (iOS 18/26) Safari and home-screen app: confirm inline unmuted hls.js/MMS playback pauses on lock, resumes from lock-screen play, and auto-resumes on unlock. Does lock-screen play keep running under lock, or is it interrupted again?
 2. iPhone: does PiP → lock keep audio playing, and does buffering (hls.js timers on MMS) continue long enough for a live stream (more than the 30 s MMS high threshold)?
 3. iPad: same tests with classic MSE. Does iPadOS treat a Stage Manager / split-view hidden window as "background"?
-4. Does a `<video>` with an audio-only HLS variant keep playing on iOS lock, and how does the element report `hasVideo` mid-stream after a variant switch?
+4. Does a `<video>` with an audio-only HLS variant keep playing on iOS lock, and how does the element report `hasVideo` mid-stream after a variant switch? **Answered for #435:** on an iPhone, audio-only mode (a separate audio-only source, not a variant switch) keeps playing on lock.
 5. Android Chrome and WebAPK: confirm continuation after (a) a tap-initiated play and (b) `playWhenReady` auto-play after route selection. Check the media notification for a live stream (`duration: Infinity`).
 6. Blazor: on resume of a persisted circuit, is the `VideoPlayer` disposed and re-initialized (player restart), or is the DOM node kept? Measure how long the WebSocket survives on iOS with (a) audible PiP playback and (b) the lock pause.
 7. Does `navigator.audioSession.type = "playback"` change anything for `<video>` on iOS 17+? The source reading says no.

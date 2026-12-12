@@ -265,7 +265,7 @@ Background and evidence: [`docs/research/background-playback-on-lock.md`](resear
 | Android Chrome and the installed app | Chrome keeps it playing only if playback was started or last resumed by a tap or the system media controls, and otherwise pauses it. On a device (OnePlus 15, Android 17) it paused even after a tap on the play button (#442), so expect a pause. The lock-screen play button resumes it, and it then keeps playing while locked. | Chrome resumes by itself, from where it paused; a live recording stays behind the live edge. |
 
 - **Muted playback pauses when hidden** on both platforms, because both engines suspend silent media in the background. Unmute before locking to keep listening on Android.
-- **Tip for iPhone:** to keep listening, start Picture-in-Picture, then lock, or turn on **Audio only** (§5) before locking. Media with no video track is exempt from the lock pause (research §3.3); this is not yet verified on a device, including after a mid-stream switch (research §10, Q4).
+- **Tip for iPhone:** to keep listening, start Picture-in-Picture, then lock, or turn on **Audio only** (§5) before locking. Media with no video track is exempt from the lock pause (research §3.3); audio-only mode keeping playback going under lock was verified on an iPhone for #435 (research §10, Q4).
 - The player is never torn down on `visibilitychange`, `pagehide`, or `freeze`; hiding only flushes progress (§8).
 
 ### Media Session
