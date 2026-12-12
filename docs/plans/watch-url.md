@@ -2,9 +2,10 @@
 
 ## Status
 
-Accepted. **Phase 1 landed** (see its record below). Phases 2 (page split) and 3 (ADR, glossary,
-doc updates) not started. Approved by the repository owner: the contract, three phases,
-A1, A2, earliest-wins, and refuse-at-the-write.
+Accepted. **Phases 1 and 2 landed** (records below). Phase 3 (ADR, glossary, doc updates) not
+started. Phase 2 differs from its own text in one respect, recorded there: the `@page` attributes
+stay on `Home` and the watch view moved to its own component. Approved by the repository owner: the
+contract, three phases, A1, A2, earliest-wins, and refuse-at-the-write.
 
 ## Context
 
@@ -92,19 +93,6 @@ E2E journey exercises an inbound `/r/{id}` and asserts the redirect lands on the
 `("http://localhost/r/abc/extra", null)` — that case flips to a parse success, and a new case covers
 the three-segment path.
 
-### Phase 2 — split the watch page out
-
-`Components/Pages/Home.razor` keeps `@page "/"` and becomes pure library. A new page component owns
-`@page "/r/{Channel}/{StreamId}"` and the watch-page concerns: `PageTitle` (`:12`), the autoplay
-one-shot strip (`:232`), the `data-unknown-recording` empty state (`:37`), and
-delete-then-navigate-next (`:265-272`, `NextRecordingId` at `:274`).
-
-Page-level split only. `VideoPlayer`, `LibraryDrawer` and `RecordingDetailsSummary` do not move, and
-the player orchestration that `AppShell`/`MainLayout` are coupled to stays where it is.
-
-**Done when:** phase 1's behaviour is unchanged and the suite is green with no assertion edits. A
-pure refactor whose tests needed changing was not a pure refactor.
-
 ### Phase 1 record (landed)
 
 - `Ui/WatchUrl.cs` is the only formatter and parser of the address: `For(channel, streamId)` and
@@ -123,6 +111,81 @@ pure refactor whose tests needed changing was not a pure refactor.
 - Verified: `dotnet build StreamKeepr.sln -warnaserror`, `dotnet format --verify-no-changes`, and
   `dotnet test tests/StreamKeepr.Tests` (2757 passed). Each new guard was checked by breaking it:
   the pair check and the duplicate refusal each fail their test when removed.
+
+### Phase 2 — split the watch page out
+
+`Components/Pages/Home.razor` keeps `@page "/"` and becomes pure library. A new page component owns
+`@page "/r/{Channel}/{StreamId}"` and the watch-page concerns: `PageTitle` (`:12`), the autoplay
+one-shot strip (`:232`), the `data-unknown-recording` empty state (`:37`), and
+delete-then-navigate-next (`:265-272`, `NextRecordingId` at `:274`).
+
+Page-level split only. `VideoPlayer`, `LibraryDrawer` and `RecordingDetailsSummary` do not move, and
+the player orchestration that `AppShell`/`MainLayout` are coupled to stays where it is.
+
+**Done when:** phase 1's behaviour is unchanged and the suite is green with no assertion edits. A
+pure refactor whose tests needed changing was not a pure refactor.
+
+### Phase 2 record (landed)
+
+- `Components/Features/Watch/WatchPage.razor` holds the whole watch view: `PageTitle`, the loading /
+  resolved / `data-unknown-recording` branches, the theater, chat and compact-tab layout, the
+  autoplay one-shot and its URL strip, and delete-then-next (`NextRecordingUrl`). It takes
+  `RecordingId`, `Channel`, `StreamId` and a plain `Autoplay`.
+- `Components/Pages/Home.razor` keeps the three `@page` attributes, the three route parameters and the
+  `[SupplyParameterFromQuery]` autoplay value, renders `<WatchPage>` when an address is present, and
+  otherwise renders only the library (empty state plus `HomeRows`) and the theater reset, which only
+  applies where there is no player. Autoplay is read by `Home` because only a routable page is handed
+  a query value, then forwarded.
+- **Deviation from the phase as written:** the `@page` attributes stay on `Home` rather than moving
+  to the new component. The watch view is addressed by *parameter* in 22 setups across four test
+  files (`HomePlayerTests`, `HomeDeleteTests`, `HomeRowsTests`, `ChatPaneTests`), so moving the route
+  moves the tests with it — which the phase's own done-when forbids. The split is by component, not
+  by route; `Home` is reduced to route plumbing that forwards, and no watch state, handler or markup
+  remains in it.
+- Verified: build and format clean, `dotnet test tests/StreamKeepr.Tests` 2757 passed. No test file
+  was edited *for the split itself*; the phase 1 review recorded below later edits four test files,
+  so that part of this claim covers the split only.
+
+### Phase 1 review (landed with phase 2)
+
+Reviewed as `git diff fe6794e~1 fe6794e`, Standards and Spec as separate axes.
+
+**Fixed here:**
+
+- **The shell did not recognise the canonical address.** `AppShell.Watching` and `MainLayout`'s
+  now-playing lookup still went through `LibraryUrl.RecordingId`, which returns `null` for two
+  segments, so `data-watching` was never set on `/r/{channel}/{streamId}` and the now-playing strip
+  was empty — the risk listed below, materialised. Both now use `WatchUrl.TryAddress`, which reads
+  either shape. `LibraryUrl.RecordingId` is deleted, so `LibraryUrl` is the `q`/`state`/`sort`
+  machinery its own doc comment describes; its test cases moved to `WatchUrlTests` rather than being
+  dropped, and an explicit test for the shell's watch detection now exists.
+- **The inbound `/r/{id}` redirect did not exist.** `WatchUrlRedirect` gated on `WatchUrl.TryParse`,
+  which rejects one-segment paths by design, so the older address was answered with 200 by the page
+  instead of being corrected. The middleware now targets the canonical address for either shape, and
+  leaves an unknown record id, or a recording with no `StreamId`, to the page.
+- **A recording with no `StreamId` linked to `/?autoplay=1`.** The fallback is now
+  `WatchUrl.ByRecordingId`, so every listed recording stays addressable and autoplay intent always
+  aims at a recording. This also restores the E2E journeys, which seed no `StreamId`.
+- `WatchUrl.For` lowercases the channel, as the decision requires ("the login, lowercased").
+- `DuplicateStreamSessionException` validates before it reads its arguments: a base initializer runs
+  first, so the check had been guarding values already used to build the message.
+
+**Found, not fixed — needs a decision:**
+
+- **The duplicate refusal is racy.** `SessionStore` locks per session folder, so two opens of one
+  broadcast with different session ids take different locks, and `CreateAsync`'s re-check is
+  read-then-write. Closing it means a unique index on `(Channel, StreamId)` — a schema change, so it
+  is proposed rather than done. Until then the refusal holds for the sequential case it was written
+  for.
+- **No E2E journey exercises the canonical address or the inbound redirect.** The fixtures seed no
+  `StreamId`, so every journey still resolves by record id. The pipeline-level test in
+  `WatchUrlRedirectTests` covers the redirect through the running host; a seeded-stream-id journey
+  is follow-up.
+
+**Deliberate deviation:** `RecordingLibrary.FindByStreamId` keys on the stream id alone, where this
+plan said `Find(channel, streamId)`. A Twitch stream id is globally unique, so the stream id *is* the
+domain key; the `(Channel, StreamId)` pair is what the store guards, because that is the row the
+sessions table can hold twice.
 
 ### Phase 3 — record it
 

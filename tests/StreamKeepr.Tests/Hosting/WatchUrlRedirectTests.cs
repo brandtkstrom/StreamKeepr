@@ -74,6 +74,71 @@ public sealed class WatchUrlRedirectTests
     }
 
     [Fact]
+    public async Task The_older_address_is_sent_to_the_canonical_one()
+    {
+        Run result = await RunAsync(HttpMethods.Get, "/r/20261115T090000Z_1");
+
+        Assert.False(result.NextCalled);
+        Assert.Equal(StatusCodes.Status301MovedPermanently, result.Context.Response.StatusCode);
+        Assert.Equal($"/r/{RecorderAt}/{StreamId}", result.Context.Response.Headers.Location);
+    }
+
+    [Fact]
+    public async Task The_query_survives_the_correction_of_the_older_address()
+    {
+        Run result = await RunAsync(HttpMethods.Get, "/r/20261115T090000Z_1?autoplay=1");
+
+        Assert.Equal(
+            $"/r/{RecorderAt}/{StreamId}?autoplay=1",
+            result.Context.Response.Headers.Location);
+    }
+
+    [Fact]
+    public async Task An_unknown_record_id_is_left_to_the_page()
+    {
+        Run result = await RunAsync(HttpMethods.Get, "/r/no-such-record");
+
+        Assert.True(result.NextCalled);
+        Assert.False(result.Context.Response.Headers.ContainsKey("Location"));
+    }
+
+    [Fact]
+    public async Task A_recording_without_a_stream_id_keeps_its_record_id_address()
+    {
+        // There is nothing to redirect to: the older address is the only one it has.
+        Run result = await RunAsync(HttpMethods.Get, "/r/20261115T090000Z_1", Summary(streamId: ""));
+
+        Assert.True(result.NextCalled);
+        Assert.False(result.Context.Response.Headers.ContainsKey("Location"));
+    }
+
+    [Fact]
+    public async Task A_stored_channel_spelled_differently_is_not_redirected_to_itself()
+    {
+        // The target is built from the stored login, so comparing the finished address is what stops
+        // a mixed-case stored login from answering the normalized link with the same URL forever.
+        Run result = await RunAsync(
+            HttpMethods.Get,
+            $"/r/{RecorderAt}/{StreamId}",
+            Summary(channel: "NightJar_TV"));
+
+        Assert.True(result.NextCalled);
+        Assert.False(result.Context.Response.Headers.ContainsKey("Location"));
+    }
+
+    [Fact]
+    public async Task A_recording_with_no_channel_keeps_its_record_id_address()
+    {
+        Run result = await RunAsync(
+            HttpMethods.Get,
+            "/r/20261115T090000Z_1",
+            Summary(channel: ""));
+
+        Assert.True(result.NextCalled);
+        Assert.False(result.Context.Response.Headers.ContainsKey("Location"));
+    }
+
+    [Fact]
     public async Task The_middleware_is_wired_into_the_running_pipeline()
     {
         using StreamKeeprAppFactory factory = CreateFactory();
@@ -94,15 +159,22 @@ public sealed class WatchUrlRedirectTests
 
         Assert.Equal(HttpStatusCode.MovedPermanently, response.StatusCode);
         Assert.Equal($"/r/{RecorderAt}/{StreamId}", response.Headers.Location?.OriginalString);
+
+        // The older record-id address is corrected by the same running pipeline, not only the
+        // differently-cased-channel case: that is the link an already-shared URL uses.
+        using HttpResponseMessage older = await client.GetAsync("/r/20261115T090000Z_1");
+
+        Assert.Equal(HttpStatusCode.MovedPermanently, older.StatusCode);
+        Assert.Equal($"/r/{RecorderAt}/{StreamId}", older.Headers.Location?.OriginalString);
     }
 
     private static StreamKeeprAppFactory CreateFactory() =>
         new(configureTestServices: services => services.WithoutRetryDelays());
 
-    private static RecordingSummary Summary() =>
+    private static RecordingSummary Summary(string streamId = StreamId, string channel = RecorderAt) =>
         new(
             Id: "20261115T090000Z_1",
-            Channel: RecorderAt,
+            Channel: channel,
             Title: "Night chef",
             Game: "Food",
             StartedAt: new DateTimeOffset(2026, 11, 15, 9, 0, 0, TimeSpan.Zero),
@@ -114,9 +186,12 @@ public sealed class WatchUrlRedirectTests
             SegmentCount: 8,
             HasThumbnail: false,
             Chapters: [],
-            StreamId: StreamId);
+            StreamId: streamId);
 
-    private static async Task<Run> RunAsync(string method, string pathAndQuery)
+    private static async Task<Run> RunAsync(
+        string method,
+        string pathAndQuery,
+        RecordingSummary? summary = null)
     {
         var context = new DefaultHttpContext();
         context.Request.Method = method;
@@ -127,7 +202,7 @@ public sealed class WatchUrlRedirectTests
                 : "");
 
         var library = new RecordingLibrary(TimeProvider.System, NullLogger<RecordingLibrary>.Instance);
-        library.Upsert(Summary());
+        library.Upsert(summary ?? Summary());
 
         bool nextCalled = false;
         var middleware = new WatchUrlRedirect(

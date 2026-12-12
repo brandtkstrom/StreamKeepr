@@ -251,6 +251,20 @@ public sealed class AppShellTests
     }
 
     [Fact]
+    public async Task The_canonical_watch_address_counts_as_a_watch_page()
+    {
+        await using var context = CreateContext();
+        var cut = RenderShell(context);
+
+        NavigationManager navigation = context.Services.GetRequiredService<NavigationManager>();
+        navigation.NavigateTo("/r/nightjar_tv/431290118");
+
+        // The shell's watch-page treatment follows the canonical address too, not only the older
+        // one-segment form: without this the drawer and top bar stayed in their library shape.
+        cut.WaitForAssertion(() => Assert.NotNull(cut.Find("[data-shell][data-watching]")));
+    }
+
+    [Fact]
     public async Task Picking_the_recording_already_open_closes_the_library()
     {
         await using var context = CreateContext();

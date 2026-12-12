@@ -95,8 +95,9 @@
     /// <summary>The viewer's current time, for "Today" and "Yesterday".</summary>
     [Parameter] public DateTimeOffset Now { get; set; }
 
-    // The canonical watch URL, or the library when this row has no stream id to address it by.
-    private string Href => LibraryUrl.WithAutoplay(Recording.WatchPath ?? "/");
+    // A selection opens the player playing once; the address is the canonical one, or the older
+    // record-id address for a recording that predates the stream id column.
+    private string Href => LibraryUrl.WithAutoplay(Recording.AddressPath);
 
     private bool IsOpen => Recording.State.IsOpen();
 

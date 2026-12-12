@@ -12,16 +12,26 @@ namespace StreamKeepr.Infrastructure.Storage;
 public sealed class DuplicateStreamSessionException : Exception
 {
     public DuplicateStreamSessionException(Session session, string existingSessionId)
-        : base($"Stream {session.StreamId} on channel {session.Channel} is already recorded by " +
-               $"session {existingSessionId}; refusing to open session {session.Id}.")
+        : base(Describe(session, existingSessionId))
     {
-        ArgumentNullException.ThrowIfNull(session);
-        ArgumentException.ThrowIfNullOrWhiteSpace(existingSessionId);
-
         SessionId = session.Id;
         Channel = session.Channel;
         StreamId = session.StreamId;
         ExistingSessionId = existingSessionId;
+    }
+
+    /// <summary>
+    /// Builds the message, which is also where the arguments are checked: a base initializer runs
+    /// before the constructor body, so a check there would come after the message had already read
+    /// them.
+    /// </summary>
+    private static string Describe(Session session, string existingSessionId)
+    {
+        ArgumentNullException.ThrowIfNull(session);
+        ArgumentException.ThrowIfNullOrWhiteSpace(existingSessionId);
+
+        return $"Stream {session.StreamId} on channel {session.Channel} is already recorded by " +
+               $"session {existingSessionId}; refusing to open session {session.Id}.";
     }
 
     /// <summary>The session that was refused.</summary>

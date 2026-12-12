@@ -37,9 +37,23 @@
 
     private void Refresh()
     {
-        _nowPlaying = LibraryUrl.RecordingId(Navigation.Uri) is { } id ? Library.Find(id) : null;
+        _nowPlaying = NowPlaying(Navigation.Uri);
         _recordingCount = Library.Streamers(new LibraryQuery())
             .Count(streamer => streamer.IsRecording);
+    }
+
+    /// <summary>
+    /// The recording the route names, in either address shape: the canonical one resolves by stream
+    /// id, the older one-segment form by record id. Null away from a watch page.
+    /// </summary>
+    private RecordingView? NowPlaying(string uri)
+    {
+        if (!WatchUrl.TryAddress(uri, out string? recordingId, out string? streamId))
+            return null;
+
+        return streamId is { } watched
+            ? Library.FindByStreamId(watched)
+            : recordingId is { } id ? Library.Find(id) : null;
     }
 
     private void OnLibraryChanged() => RefreshAndRender();

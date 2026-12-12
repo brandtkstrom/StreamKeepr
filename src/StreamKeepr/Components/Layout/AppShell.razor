@@ -234,7 +234,7 @@
     /// <summary>The Settings page, the only settings destination (ADR-0016).</summary>
     public const string SettingsPagePath = "/settings";
 
-    private bool Watching => LibraryUrl.RecordingId(Navigation.Uri) is not null;
+    private bool Watching => WatchUrl.TryAddress(Navigation.Uri, out _, out _);
 
     // Theater mode takes the drawer, rail included, out of the wide layout.
     // The page the library was last shown on, to tell a new page from a query change.

@@ -62,4 +62,59 @@ public sealed class WatchUrlTests
         Assert.Throws<ArgumentException>(() => WatchUrl.For("", "1"));
         Assert.Throws<ArgumentException>(() => WatchUrl.For("ann", " "));
     }
+
+    [Theory]
+    // One login has one address, whatever casing a caller happens to hold.
+    [InlineData("NIGHTJAR_TV", "1", "/r/nightjar_tv/1")]
+    [InlineData("NightJar_Tv", "1", "/r/nightjar_tv/1")]
+    public void The_channel_is_lowercased_so_one_login_has_one_address(
+        string channel,
+        string streamId,
+        string expected) =>
+        Assert.Equal(expected, WatchUrl.For(channel, streamId));
+
+    [Fact]
+    public void The_older_address_is_built_from_the_record_id()
+    {
+        Assert.Equal("/r/r1", WatchUrl.ByRecordingId("r1"));
+        Assert.Equal("/r/a%20b", WatchUrl.ByRecordingId("a b"));
+        Assert.Throws<ArgumentException>(() => WatchUrl.ByRecordingId(" "));
+    }
+
+    [Theory]
+    [InlineData("/r/abc", "abc")]
+    [InlineData("/r/a%20b", "a b")]
+    [InlineData("http://localhost/r/abc", "abc")]
+    [InlineData("http://localhost/r/abc?q=chef#t", "abc")]
+    public void The_older_form_is_read_as_a_record_id(string uri, string expected)
+    {
+        Assert.True(WatchUrl.TryAddress(uri, out string? recordingId, out string? streamId));
+        Assert.Equal(expected, recordingId);
+        Assert.Null(streamId);
+    }
+
+    [Theory]
+    [InlineData("/r/nightjar_tv/431290118")]
+    [InlineData("http://localhost/r/nightjar_tv/431290118?autoplay=1")]
+    public void The_canonical_form_is_read_as_a_stream_id(string uri)
+    {
+        Assert.True(WatchUrl.TryAddress(uri, out string? recordingId, out string? streamId));
+        Assert.Equal("431290118", streamId);
+        Assert.Null(recordingId);
+    }
+
+    [Theory]
+    [InlineData("http://localhost/")]
+    [InlineData("http://localhost/r/")]
+    [InlineData("http://localhost/r/abc/extra")]
+    [InlineData("http://localhost/r/nightjar_tv/431290118/extra")]
+    [InlineData("http://localhost/settings")]
+    [InlineData("http://localhost/rr/abc")]
+    [InlineData(null)]
+    public void Neither_shape_reads_a_uri_that_addresses_no_recording(string? uri)
+    {
+        Assert.False(WatchUrl.TryAddress(uri, out string? recordingId, out string? streamId));
+        Assert.Null(recordingId);
+        Assert.Null(streamId);
+    }
 }

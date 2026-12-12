@@ -64,11 +64,17 @@ public sealed record RecordingView(
     string StreamId = "")
 {
     /// <summary>
-    /// The canonical watch URL, or <c>null</c> when this row has no stream id to address it by. A
-    /// recording without one is still listed; it is simply not addressable.
+    /// The canonical watch URL, or <c>null</c> when this row has no stream id to address it by.
     /// </summary>
     public string? WatchPath =>
         string.IsNullOrWhiteSpace(StreamId) ? null : WatchUrl.For(StreamerLogin, StreamId);
+
+    /// <summary>
+    /// The address this recording is linked under: the canonical watch URL, or the older record-id
+    /// address for a recording that predates the stream id column. Every listed recording is
+    /// addressable, so a selection never falls back to a page that is about nothing.
+    /// </summary>
+    public string AddressPath => WatchPath ?? WatchUrl.ByRecordingId(Id);
 }
 
 /// <summary>Free and total bytes for the recordings volume.</summary>
