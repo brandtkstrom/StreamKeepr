@@ -9,6 +9,12 @@ public abstract record DvrEvent
 
     public sealed record SessionRecovered(Resumable Resume) : DvrEvent;
 
+    /// <summary>
+    /// The store holds this session already and reports the part its folder ends at, so the reducer
+    /// parks the recorder there instead of at part one.
+    /// </summary>
+    public sealed record SessionReopened(Session Session, int NextPart) : DvrEvent;
+
     /// <summary>Published once per part, the first time the recorder writes media.</summary>
     public sealed record PartProducingMedia(JobId Job, DateTimeOffset At) : DvrEvent;
 

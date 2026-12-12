@@ -32,6 +32,8 @@ public static class DvrReducer
                 => RecordingProducedMedia(recording, media),
             (DvrState.Recording recording, DvrEvent.RecorderExited exit)
                 => RecordingExited(recording, exit, settings),
+            (DvrState.Recording recording, DvrEvent.SessionReopened reopened)
+                => RecordingReopened(recording, reopened),
             (DvrState.Recording recording, DvrEvent.StopRequested)
                 => StopRecording(recording),
             (DvrState.WaitingToRetry waiting, DvrEvent.StreamStatusObserved observed)
@@ -145,6 +147,19 @@ public static class DvrReducer
                 new DvrCommand.RecordMetadata(resume.Session, live),
                 new DvrCommand.StartRecorder(resume.Session, job)));
     }
+
+    /// <summary>
+    /// Adopts the part the store says recording continues at. <see cref="DvrCommand.OpenSession"/>
+    /// cannot know how many parts the folder already holds, so without this the recorder starts at
+    /// part one and every retry names a part that already exists.
+    /// </summary>
+    private static Step RecordingReopened(
+        DvrState.Recording recording, DvrEvent.SessionReopened reopened) =>
+        recording.Session.Id == reopened.Session.Id
+            ? new Step(
+                recording with { Job = new JobId(recording.Session.Id, reopened.NextPart) },
+                ImmutableArray<DvrCommand>.Empty)
+            : Stay(recording);
 
     private static Step RecordingObservedLive(
         DvrState.Recording recording, LiveStream live, DvrSettings settings)

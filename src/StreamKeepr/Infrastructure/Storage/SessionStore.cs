@@ -57,7 +57,7 @@ public sealed class SessionStore(
     /// <exception cref="DuplicateStreamSessionException">
     /// A different session already records this broadcast. Refused before the folder is created.
     /// </exception>
-    public async Task OpenAsync(Session session, LiveStream live, CancellationToken ct)
+    public async Task<SessionOpen> OpenAsync(Session session, LiveStream live, CancellationToken ct)
     {
         SessionScope scope = SessionScope.For(session);
         string directory = scope.Folder;
@@ -68,7 +68,20 @@ public sealed class SessionStore(
             if (await _records.FindAsync(session.Id, ct) is { } existing)
             {
                 await ReopenCoreAsync(scope, existing, ct);
-                return;
+
+                // The folder's parts, not the caller's assumption, decide where recording continues:
+                // a re-observed session appends after its last part instead of restarting at one
+                // over media it already holds.
+                SessionPartsRead parts = await ReadPartsAsync(directory, ct);
+                int nextPart = parts.Parts.Count == 0
+                    ? 1
+                    : parts.Parts.Max(part => part.PartNumber) + 1;
+                logger.LogInformation(
+                    "Reopened session {SessionId} in {Directory}, continuing at part {Part}.",
+                    session.Id,
+                    directory,
+                    nextPart);
+                return new SessionOpen(Reopened: true, NextPart: nextPart);
             }
 
             // A stream id names one broadcast, so a second session for it is refused here and not
@@ -99,6 +112,7 @@ public sealed class SessionStore(
 
             await UpsertLibraryAsync(directory, opened, ct);
             logger.LogInformation("Opened session {SessionId} in {Directory}.", session.Id, directory);
+            return new SessionOpen(Reopened: false, NextPart: 1);
         }
         finally
         {
