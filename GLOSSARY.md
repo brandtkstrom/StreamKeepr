@@ -284,6 +284,14 @@ _Avoid_: Live point, now, end of stream
 The player mode in which playback stays at the live edge while the session is still being recorded. A pause or a seek behind the live edge leaves following; returning to the live edge by any means resumes it.
 _Avoid_: Live mode, auto-follow, catching up
 
+**Audio-only mode**:
+The player mode in which a recording plays its sound with no picture, so playback carries on when an iPhone locks and uses less data. The viewer turns it on for the open recording; it is never remembered, and it is offered only for sessions that can be played this way. Leaving it returns to video at the same position.
+_Avoid_: Listen mode, background mode, audio mode
+
+**Audio-only rendition**:
+A session's sound kept on its own, part by part, beside its media; audio-only mode plays from it. It is a copy of the sound already in the media, not a re-encoding. Sessions recorded before it existed have none.
+_Avoid_: Audio track, audio variant, audio copy
+
 **Resume position**:
 The one saved playback position per recording, shared by every viewer of the app, where playback starts when the recording is opened. It exists only while the viewer is away from the live edge and short of the end: following, reaching the end, or a capture finishing within 30 s of it discards it.
 _Avoid_: Watch progress, bookmark, last position
