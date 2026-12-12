@@ -221,7 +221,9 @@ public sealed class CustomChapterJourneyTests : IAsyncLifetime
         await SeekForwardAsync(page, steps: 2);
         int second = await AddChapterWithKeyAsync(page, "Viewer highlight");
         string recordingUrl = page.Url;
-        string recordingId = recordingUrl[(recordingUrl.LastIndexOf('/') + 1)..];
+        // The address names the broadcast, so the record id comes from the player rather than the URL.
+        string recordingId = await page.Locator("[data-sk-player]").First.GetAttributeAsync("data-sk-recording")
+            ?? throw new InvalidOperationException("The player names no recording.");
 
         await page.GetByRole(AriaRole.Button, new() { Name = "Twitch account: Mock Admin" }).ClickAsync();
         await page.GetByRole(AriaRole.Menuitem, new() { Name = "Disconnect" }).ClickAsync();

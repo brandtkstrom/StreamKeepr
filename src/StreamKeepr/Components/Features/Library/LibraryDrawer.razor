@@ -677,7 +677,18 @@ else
         if (query >= 0)
             id = id[..query];
 
-        return id.Length == 0 ? null : Uri.UnescapeDataString(id);
+        if (id.Length == 0)
+            return null;
+
+        // A recording is addressed by its broadcast, r/{channel}/{streamId}, so the open row is
+        // whichever recording the library holds for that broadcast. The legacy r/{id} form names the
+        // row directly and is still accepted here.
+        int slash = id.IndexOf('/');
+        if (slash < 0)
+            return Uri.UnescapeDataString(id);
+
+        string streamId = Uri.UnescapeDataString(id[(slash + 1)..]);
+        return streamId.Length == 0 ? null : Library.FindByStreamId(streamId)?.Id;
     }
 
     public async ValueTask DisposeAsync()

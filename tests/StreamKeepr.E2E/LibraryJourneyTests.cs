@@ -131,9 +131,10 @@ public sealed class LibraryJourneyTests(MockAppFixture app)
 
         // Enter on a recording opens it; Tab leaves the channels list in one step.
         await session.OpenFocusedChannelAsync();
-        string? id = await page.EvaluateAsync<string?>("document.activeElement.dataset.recordingId");
+        string id = await page.EvaluateAsync<string?>("document.activeElement.dataset.recordingId")
+            ?? throw new InvalidOperationException("The focused row has no data-recording-id.");
         await page.Keyboard.PressAsync("Enter");
-        await Journey.WaitForUrlAsync(page, url => url.EndsWith($"/r/{id}", StringComparison.Ordinal));
+        await Journey.WaitForUrlAsync(page, url => Journey.IsRecordingUrl(url, id));
         await ExpandLibraryOnWatchPageAsync(page);
         await LibraryHooks.OpenLibraryAsync(page);
         await first.FocusAsync();

@@ -162,14 +162,13 @@ bUnit:
 
 Vitest:
 
-- `library-keys.js` channel and row movement, select and focus-in, back, Delete, focus after delete, the deleted row's collapse (and none after Cancel or under reduced motion), the current row scrolled into view; `shortcuts.js` `/`/Esc and editable guards; search debounce; `LibraryDrawer.razor.js` focus once present.
+- `library-keys.js` channel and row movement, select and focus-in, back, Delete, focus after delete, the deleted row's collapse (and none after Cancel or under reduced motion), the current row scrolled into view; `shortcuts.js` `/`/Esc and editable guards; search debounce; `LibraryDrawer.razor.js` focus once present; `HomeRows.razor.js` `scrollRow` (both directions, reduced motion, a missing row).
 
 Playwright:
 
 - Drawer expand/rail/theater; search debounce/highlight/clear; filters; sort; keyboard channels and pane; the wide prompt; the rail pick clearing a stale search/state; row delete visible without hover; reload restores `sk-ui`/URL; live update/reconnect note; axe clean; keyboard-only.
 - Home: an open session stopped from another tab moves from Recording now to Recent recordings without a reload; at 375 a touch swipe scrolls a row with no sideways page or main-column scroll and the cards are 85%/60% of the screen; at 1280 the chevron pages the row; Show all opens the Saved library at 1280 and 375; axe clean.
 
-Vitest: `HomeRows.razor.js` `scrollRow` (both directions, reduced motion, a missing row).
 - No visual regression; it is dropped for now (#106).
 
 No automatic retries; flaky tests are fixed or quarantined per the testing contract.

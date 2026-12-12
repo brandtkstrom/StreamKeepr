@@ -39,7 +39,7 @@ public sealed class PlayerJourneyTests(MockAppFixture app)
         string first = (await saved.Nth(0).GetAttributeAsync("data-recording-id"))!;
         await session.WaitForReconnectAsync();
         await saved.Nth(0).ClickAsync();
-        await Journey.WaitForUrlAsync(page, url => url.EndsWith($"/r/{first}", StringComparison.Ordinal));
+        await Journey.WaitForUrlAsync(page, url => Journey.IsRecordingUrl(url, first));
         await ExpandLibraryOnWatchPageAsync(page);
         await page.Locator(Ready).WaitForAsync(new() { Timeout = 20_000 });
 
@@ -87,7 +87,7 @@ public sealed class PlayerJourneyTests(MockAppFixture app)
         string secondTitle = (await next.Locator("[data-row-title]").InnerTextAsync()).Trim();
         await session.WaitForReconnectAsync();
         await next.ClickAsync();
-        await Journey.WaitForUrlAsync(page, url => url.EndsWith($"/r/{second}", StringComparison.Ordinal));
+        await Journey.WaitForUrlAsync(page, url => Journey.IsRecordingUrl(url, second));
         await page.WaitForFunctionAsync(
             "t => document.querySelector('[data-sk=title]').textContent === t", secondTitle);
         Assert.True(await Video(page, "v => v.__skMarker === true"));
@@ -106,7 +106,7 @@ public sealed class PlayerJourneyTests(MockAppFixture app)
         string first = (await saved.Nth(0).GetAttributeAsync("data-recording-id"))!;
         await session.WaitForReconnectAsync();
         await saved.Nth(0).ClickAsync();
-        await Journey.WaitForUrlAsync(page, url => url.EndsWith($"/r/{first}", StringComparison.Ordinal));
+        await Journey.WaitForUrlAsync(page, url => Journey.IsRecordingUrl(url, first));
         await ExpandLibraryOnWatchPageAsync(page);
         await page.Locator(Ready).WaitForAsync(new() { Timeout = 20_000 });
         await WaitForPlayingAsync(page);
@@ -119,7 +119,7 @@ public sealed class PlayerJourneyTests(MockAppFixture app)
         string secondTitle = (await next.Locator("[data-row-title]").InnerTextAsync()).Trim();
         await session.WaitForReconnectAsync();
         await next.ClickAsync();
-        await Journey.WaitForUrlAsync(page, url => url.EndsWith($"/r/{second}", StringComparison.Ordinal));
+        await Journey.WaitForUrlAsync(page, url => Journey.IsRecordingUrl(url, second));
         await page.WaitForFunctionAsync(
             "t => document.querySelector('[data-sk=title]').textContent === t", secondTitle);
         await page.Locator(Ready).WaitForAsync(new() { Timeout = 20_000 });
@@ -141,7 +141,7 @@ public sealed class PlayerJourneyTests(MockAppFixture app)
         string first = (await saved.Nth(0).GetAttributeAsync("data-recording-id"))!;
         await session.WaitForReconnectAsync();
         await saved.Nth(0).ClickAsync();
-        await Journey.WaitForUrlAsync(page, url => url.EndsWith($"/r/{first}", StringComparison.Ordinal));
+        await Journey.WaitForUrlAsync(page, url => Journey.IsRecordingUrl(url, first));
         await ExpandLibraryOnWatchPageAsync(page);
         await page.Locator(Ready).WaitForAsync(new() { Timeout = 20_000 });
         await WaitForPlayingAsync(page);
@@ -156,7 +156,7 @@ public sealed class PlayerJourneyTests(MockAppFixture app)
         string secondTitle = (await next.Locator("[data-row-title]").InnerTextAsync()).Trim();
         await session.WaitForReconnectAsync();
         await next.ClickAsync();
-        await Journey.WaitForUrlAsync(page, url => url.EndsWith($"/r/{second}", StringComparison.Ordinal));
+        await Journey.WaitForUrlAsync(page, url => Journey.IsRecordingUrl(url, second));
         await page.WaitForFunctionAsync(
             "t => document.querySelector('[data-sk=title]').textContent === t", secondTitle);
         await page.Locator(Ready).WaitForAsync(new() { Timeout = 20_000 });
@@ -290,7 +290,7 @@ public sealed class PlayerJourneyTests(MockAppFixture app)
         Assert.Equal(id, await current.GetAttributeAsync("data-recording-id"));
         await session.WaitForReconnectAsync();
         await current.ClickAsync();
-        await Journey.WaitForUrlAsync(page, url => url.EndsWith($"/r/{id}", StringComparison.Ordinal));
+        await Journey.WaitForUrlAsync(page, url => Journey.IsRecordingUrl(url, id));
         await page.Locator(Ready).WaitForAsync(new() { Timeout = 20_000 });
         await WaitForPlayingAsync(page);
 
@@ -309,7 +309,7 @@ public sealed class PlayerJourneyTests(MockAppFixture app)
         string id = (await card.GetAttributeAsync("data-recording-id"))!;
         await session.WaitForReconnectAsync();
         await card.ClickAsync();
-        await Journey.WaitForUrlAsync(page, url => url.EndsWith($"/r/{id}", StringComparison.Ordinal));
+        await Journey.WaitForUrlAsync(page, url => Journey.IsRecordingUrl(url, id));
         await page.Locator(Ready).WaitForAsync(new() { Timeout = 20_000 });
         await WaitForPlayingAsync(page);
 
@@ -376,7 +376,7 @@ public sealed class PlayerJourneyTests(MockAppFixture app)
         });
 
         await saved.First.ClickAsync();
-        await Journey.WaitForUrlAsync(page, url => url.EndsWith($"/r/{id}", StringComparison.Ordinal));
+        await Journey.WaitForUrlAsync(page, url => Journey.IsRecordingUrl(url, id));
 
         ILocator overlay = page.Locator("[data-sk='overlay']");
         await overlay.WaitForAsync(new() { State = WaitForSelectorState.Visible, Timeout = 30_000 });

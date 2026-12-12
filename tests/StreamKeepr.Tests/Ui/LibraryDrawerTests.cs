@@ -280,6 +280,33 @@ public sealed class LibraryDrawerTests
     }
 
     [Fact]
+    public async Task Marks_the_row_current_from_a_broadcast_address()
+    {
+        var view = new TestLibraryView
+        {
+            StreamerItems = [Streamer("alpha", "Alpha", recording: false, count: 2, last: Now)],
+        };
+        view.RecordingsByLogin["alpha"] =
+        [
+            Recording("r1", "alpha", RecordingState.Saved, Now.AddHours(-1), streamId: "111"),
+            Recording("r2", "alpha", RecordingState.Saved, Now.AddHours(-2), streamId: "222"),
+        ];
+        view.FindById["r1"] = view.RecordingsByLogin["alpha"][0];
+        view.FindById["r2"] = view.RecordingsByLogin["alpha"][1];
+
+        await using BunitContext context = CreateContext(view);
+        NavigationManager navigation = context.Services.GetRequiredService<NavigationManager>();
+        // The address links carry: a recording is shared by its broadcast, not by its record id.
+        navigation.NavigateTo("/r/alpha/222");
+
+        IRenderedComponent<LibraryDrawer> cut = context.Render<LibraryDrawer>();
+        Open(cut, "alpha");
+
+        Assert.Equal("true", cut.Find("[data-recording-id='r2']").GetAttribute("aria-current"));
+        Assert.Null(cut.Find("[data-recording-id='r1']").GetAttribute("aria-current"));
+    }
+
+    [Fact]
     public async Task Groups_rows_under_viewer_zone_day_headers()
     {
         var view = new TestLibraryView

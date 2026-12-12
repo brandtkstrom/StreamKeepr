@@ -207,7 +207,7 @@ public sealed class SettingsJourneyTests(MockAppFixture app)
         await page.Locator("[data-settings-exit][data-sk-ready]").WaitForAsync(
             new() { State = WaitForSelectorState.Attached });
         await page.GetByRole(AriaRole.Button, new() { Name = "Exit settings" }).ClickAsync();
-        await Journey.WaitForUrlAsync(page, url => new Uri(url).AbsolutePath == $"/r/{id}");
+        await Journey.WaitForUrlAsync(page, url => Journey.IsRecordingUrl(url, id));
 
         // Opened directly, there is no StreamKeepr page to go back to: Esc goes Home.
         await session.GotoAsync($"{app.BaseUrl}/settings", JourneyReady.Shell);
