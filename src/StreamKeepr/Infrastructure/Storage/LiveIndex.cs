@@ -3,6 +3,7 @@ using System.Diagnostics.CodeAnalysis;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using StreamKeepr.Configuration;
+using StreamKeepr.Infrastructure.Media;
 
 namespace StreamKeepr.Infrastructure.Storage;
 
@@ -20,7 +21,7 @@ namespace StreamKeepr.Infrastructure.Storage;
 /// entry is removed. A build that raced the removal finishes on the orphaned entry and is never
 /// served.
 /// </remarks>
-public sealed class LiveIndex
+public sealed class LiveIndex : IAudioOnlyAvailability
 {
     private const double MaxBackoffSeconds = 30;
 
@@ -75,7 +76,13 @@ public sealed class LiveIndex
     /// the authority: a Complete session serves its session index even while its live entry still
     /// exists, and a Recording session serves only its published body, however old.
     /// </summary>
-    public LiveIndexLookup Lookup(string channel, string id)
+    /// <remarks>
+    /// The <see cref="PlaylistRendition.AudioOnly"/> rendition is offered only when it exists: a
+    /// Complete session with an audio-only index, or a Recording session with a published
+    /// audio-only body. Anything else is <see cref="LiveIndexLookup.NotFound"/>, never a wait.
+    /// </remarks>
+    public LiveIndexLookup Lookup(
+        string channel, string id, PlaylistRendition rendition = PlaylistRendition.Media)
     {
         ArgumentNullException.ThrowIfNull(channel);
         ArgumentNullException.ThrowIfNull(id);
@@ -94,14 +101,37 @@ public sealed class LiveIndex
             if (!TryResolveScope(summary, out SessionScope? scope))
                 return new LiveIndexLookup.NotFound();
 
-            string indexPath = Path.Combine(scope.Folder, SessionStore.IndexFileName);
+            string indexPath = rendition == PlaylistRendition.AudioOnly
+                ? AudioRendition.IndexPath(scope.Folder)
+                : Path.Combine(scope.Folder, SessionStore.IndexFileName);
             return File.Exists(indexPath)
                 ? new LiveIndexLookup.SessionIndex(indexPath)
                 : new LiveIndexLookup.NotFound();
         }
 
+        if (rendition == PlaylistRendition.AudioOnly)
+        {
+            return _entries.TryGetValue(summary.Id, out Entry? entry) && entry.AudioOnlyPublished is { } audio
+                ? Live(audio)
+                : new LiveIndexLookup.NotFound();
+        }
+
         if (Find(summary.Id) is not { } snapshot)
             return new LiveIndexLookup.Unavailable("no live snapshot is cached");
+
+        return Live(snapshot);
+    }
+
+    /// <inheritdoc/>
+    public string? AudioOnlyPlaylistUrl(string channel, string recordingId) =>
+        Lookup(channel, recordingId, PlaylistRendition.AudioOnly)
+            is LiveIndexLookup.SessionIndex or LiveIndexLookup.Live
+            && _library.Find(recordingId) is { } summary
+            ? summary.AudioOnlyPlaylistUrl
+            : null;
+
+    private LiveIndexLookup.Live Live(LiveIndexSnapshot snapshot)
+    {
 
         TimeSpan age = _clock.GetUtcNow() - snapshot.PublishedAt;
         return new LiveIndexLookup.Live(snapshot, age, Stale: age >= _staleAfter);
@@ -181,14 +211,12 @@ public sealed class LiveIndex
 
                 string body = read.Body!;
                 LiveIndexSnapshot? current = entry.Published;
-                if (current is not null && string.Equals(current.Body, body, StringComparison.Ordinal))
-                {
-                    entry.Succeed();
-                    return current.Body;
-                }
+                if (current is null || !string.Equals(current.Body, body, StringComparison.Ordinal))
+                    entry.Published = LiveIndexSnapshot.Create(summary.Id, body, _clock.GetUtcNow());
 
-                entry.Published = LiveIndexSnapshot.Create(summary.Id, body, _clock.GetUtcNow());
                 entry.Succeed();
+                await RefreshAudioOnlyAsync(summary, entry, read.Folder!, ct, linked.Token)
+                    .ConfigureAwait(false);
                 return body;
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
@@ -267,8 +295,70 @@ public sealed class LiveIndex
                 ct)
             .ConfigureAwait(false);
         entry.Composition = built;
-        return new SessionRead(SessionReadKind.Live, built.Body);
+        return new SessionRead(SessionReadKind.Live, built.Body, scope.Folder);
     }
+
+    /// <summary>
+    /// Rebuilds the audio-only body after the media published (ADR-0023). It is best effort: a
+    /// failure is logged and keeps the last audio-only body, and never touches the media's
+    /// backoff. A body is published only while every media part with segments has its rendition,
+    /// so a lagging rendition keeps its last body instead of offering a hole the media lacks. Only
+    /// the newest media part may lag: an earlier part without its rendition never gets one, so the
+    /// mode is withdrawn rather than left to stall at that part.
+    /// </summary>
+    private async Task RefreshAudioOnlyAsync(
+        RecordingSummary summary,
+        Entry entry,
+        string folder,
+        CancellationToken ct,
+        CancellationToken refresh)
+    {
+        try
+        {
+            LiveComposition audio = await LiveIndexComposer
+                .BuildAsync(
+                    entry.AudioOnlyComposition,
+                    PartPlaylistScan.Observe(PartFiles.AudioDirectory(folder)),
+                    _store.MinTargetDuration,
+                    _source,
+                    refresh)
+                .ConfigureAwait(false);
+            entry.AudioOnlyComposition = audio;
+
+            int[] mediaParts = SegmentedParts(entry.Composition!);
+            HashSet<int> audioParts = SegmentedParts(audio).ToHashSet();
+            if (!AudioRendition.Covers(mediaParts, audioParts))
+            {
+                // Parts are numbered in recording order, so only the last one is still being written.
+                if (!mediaParts.SkipLast(1).All(audioParts.Contains))
+                    entry.AudioOnlyPublished = null;
+                return;
+            }
+
+            LiveIndexSnapshot? current = entry.AudioOnlyPublished;
+            if (current is null || !string.Equals(current.Body, audio.Body, StringComparison.Ordinal))
+                entry.AudioOnlyPublished = LiveIndexSnapshot.Create(summary.Id, audio.Body, _clock.GetUtcNow());
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex) when (ex is OperationCanceledException || IsRefreshFailure(ex))
+        {
+            // Debug, not Warning: this runs every refresh tick, and the outcome is surfaced where it
+            // matters, as the mode not being offered and as finalize's Warning when it is final.
+            _logger.LogDebug(
+                ex,
+                "Audio-only live index refresh failed for session {SessionId}; keeping its last body.",
+                summary.Id);
+        }
+    }
+
+    private static int[] SegmentedParts(LiveComposition composition) =>
+        composition.Parts
+            .Where(part => part.Parsed.HasSegments)
+            .Select(part => part.PartNumber)
+            .ToArray();
 
     /// <summary>The scope of the session's folder, refusing ids that would leave the recordings root.</summary>
     private bool TryResolveScope(RecordingSummary summary, [NotNullWhen(true)] out SessionScope? scope) =>
@@ -318,7 +408,7 @@ public sealed class LiveIndex
         Missing,
     }
 
-    private readonly record struct SessionRead(SessionReadKind Kind, string? Body)
+    private readonly record struct SessionRead(SessionReadKind Kind, string? Body, string? Folder = null)
     {
         public static SessionRead Missing => new(SessionReadKind.Missing, null);
     }
@@ -330,12 +420,22 @@ public sealed class LiveIndex
     private sealed class Entry
     {
         private LiveIndexSnapshot? _published;
+        private LiveIndexSnapshot? _audioOnlyPublished;
         private int _failures;
         private long _nextAttemptUtcTicks;
 
         public SemaphoreSlim Gate { get; } = new(1, 1);
 
         public LiveComposition? Composition { get; set; }
+
+        /// <summary>The audio-only rendition's last build; the gate holder alone sets it.</summary>
+        public LiveComposition? AudioOnlyComposition { get; set; }
+
+        public LiveIndexSnapshot? AudioOnlyPublished
+        {
+            get => Volatile.Read(ref _audioOnlyPublished);
+            set => Volatile.Write(ref _audioOnlyPublished, value);
+        }
 
         public LiveIndexSnapshot? Published
         {

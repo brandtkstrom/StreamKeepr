@@ -26,8 +26,9 @@ One `RecorderJob` run records exactly one part of one session. It runs Streamlin
 | Media segment | `p{part:D3}_%05d.m4s` |
 
 - Titles never appear in paths.
-- `PartFiles.Delete` removes every `p{part:D3}*` and `init_{part:D3}*`, including `.tmp` files.
-- Before starting, if any file matching `p{part:D3}*` or `init_{part:D3}*` exists, return an `Exited` outcome without overwriting. The reducer should have assigned the next part; this is a backstop.
+- **Audio-only rendition** (ADR-0023): the same FFmpeg run writes the part's sound again, under the same names, in the session's `audio/` subfolder. The job creates that folder before starting FFmpeg; if it cannot, it logs a warning and the part records without the rendition. The rendition never counts toward the part's media: `PartFiles.HasSegments` and `TotalBytes` ignore it, and part health, part outcome and the exit kind never depend on it.
+- `PartFiles.Delete` removes every `p{part:D3}*` and `init_{part:D3}*`, including `.tmp` files, in the session folder and in `audio/`.
+- Before starting, if any file matching `p{part:D3}*` or `init_{part:D3}*` exists in the session folder or in `audio/`, return an `Exited` outcome without overwriting. The reducer should have assigned the next part; this is a backstop.
 - FFmpeg's `+temp_file` writes segments and the EVENT playlist through `.tmp` + atomic rename. A hard kill may leave `.tmp` and orphan complete segments; recovery cleans them.
 
 ## 4. Arguments
@@ -42,16 +43,13 @@ One `RecorderJob` run records exactly one part of one session. It runs Streamlin
 -map 0:v -map 0:a?
 -c copy
 -bsf:a aac_adtstoasc
--f hls
--hls_segment_type fmp4
--hls_time {SegmentSeconds}
--hls_list_size 0
--hls_playlist_type event
--hls_flags +temp_file+independent_segments+program_date_time
--hls_fmp4_init_filename init_{part:D3}.mp4
--hls_segment_filename {dir}/p{part:D3}_%05d.m4s
-{dir}/p{part:D3}.m3u8
+-f tee
+[{hls}]p{part:D3}.m3u8|[select=a:onfail=ignore:{hls with segments in audio/}]audio/p{part:D3}.m3u8
 ```
+
+`{hls}` is `f=hls:hls_segment_type=fmp4:hls_time={SegmentSeconds}:hls_list_size=0:hls_playlist_type=event:hls_flags=+temp_file+independent_segments+program_date_time:hls_fmp4_init_filename=init_{part:D3}.mp4:hls_segment_filename=p{part:D3}_%05d.m4s`; the audio-only output's `hls_segment_filename` is `audio/p{part:D3}_%05d.m4s`.
+
+FFmpeg runs with the session folder as its working directory, so every output path is relative and no configured path passes through the tee muxer's escaping. The tee muxer writes both outputs from the same copied packets, so the rendition shares the media's timestamps. The media output keeps the default `onfail=abort`; the audio-only output takes only the audio stream and is dropped on any failure (no audio stream, an unwritable folder, a full disk) while the media carries on.
 
 `-bsf:a aac_adtstoasc` is always present. It is harmless for fMP4 and required when Streamlink emits MPEG-TS/AAC.
 

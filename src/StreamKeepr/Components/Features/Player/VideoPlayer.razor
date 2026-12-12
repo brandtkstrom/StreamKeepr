@@ -8,6 +8,7 @@
 @inject StreamKeepr.Infrastructure.Storage.IProgressStore Progress
 @inject ILogger<VideoPlayer> Logger
 @inject StreamKeepr.Infrastructure.Storage.IRecordingAdmin Admin
+@inject StreamKeepr.Infrastructure.Storage.IAudioOnlyAvailability AudioOnly
 
 @* Rendered once. VideoPlayer.razor.js owns hls.js, every control, and all dynamic player DOM;
    Blazor never re-renders this markup, so it cannot overwrite JS-owned attributes or text.
@@ -178,6 +179,13 @@
                     aria-pressed="false"
                     hidden>@IslandIcon.Svg("Chat")</button>
             <button type="button" class="sk-player-btn" data-sk="pip" data-pip aria-label="Picture in picture" hidden>@IslandIcon.Svg("PictureInPictureAlt")</button>
+            @* Audio-only mode (ADR-0023): shown by the module while the recording offers it. *@
+            <button type="button"
+                    class="sk-player-btn"
+                    data-sk="audio-only"
+                    aria-label="Audio only"
+                    aria-pressed="false"
+                    hidden>@IslandIcon.Svg("Headphones")</button>
             <button type="button"
                     class="sk-player-btn"
                     data-sk="theater"
@@ -348,6 +356,9 @@
     {
         recordingId = recording.Id,
         playlistUrl = recording.PlaylistUrl,
+        // Null when the recording does not offer audio-only mode (ADR-0023); asked on each
+        // payload, so a live recording offers it once its rendition is published.
+        audioOnlyUrl = AudioOnly.AudioOnlyPlaylistUrl(recording.StreamerLogin, recording.Id),
         title = recording.Title,
         streamerLogin = recording.StreamerLogin,
         streamerName = string.IsNullOrWhiteSpace(StreamerDisplayName) ? recording.StreamerLogin : StreamerDisplayName,

@@ -3,6 +3,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using StreamKeepr.Configuration;
 using StreamKeepr.Domain;
+using StreamKeepr.Infrastructure.Media;
 using StreamKeepr.Infrastructure.Storage;
 using StreamKeepr.Tests.Hosting;
 
@@ -103,6 +104,48 @@ public sealed class RecoveryServiceTests : IDisposable
         Assert.False(File.Exists(temp));
         Assert.True(File.Exists(Path.Combine(session.Directory, "p001_00000.m4s")));
         Assert.True(File.Exists(Path.Combine(session.Directory, "init_001.mp4")));
+    }
+
+    [Fact]
+    public async Task Recording_session_cleans_temp_files_and_orphans_of_the_audio_only_rendition()
+    {
+        Session session = CreateSession("445", SessionStoreTestContext.StartedAt);
+        await WriteRecordingAsync(session, "445");
+        string audio = Path.Combine(session.Directory, PartFiles.AudioFolder);
+        WriteAudioPart(session);
+        string orphanSegment = Path.Combine(audio, "p001_00001.m4s");
+        string temp = Path.Combine(audio, "p001.m3u8.tmp");
+        await File.WriteAllBytesAsync(orphanSegment, [9, 9]);
+        await File.WriteAllTextAsync(temp, "stale");
+
+        IReadOnlyDictionary<string, RecoveredChannel> recovered =
+            await _recovery.RecoverAsync(Watched, CancellationToken.None);
+
+        Assert.NotNull(recovered[Channel].Unfinished);
+        Assert.False(File.Exists(orphanSegment));
+        Assert.False(File.Exists(temp));
+        Assert.True(File.Exists(Path.Combine(audio, "p001_00000.m4s")));
+        Assert.True(File.Exists(Path.Combine(audio, "init_001.mp4")));
+        Assert.True(File.Exists(Path.Combine(session.Directory, "p001_00000.m4s")));
+    }
+
+    [Fact]
+    public async Task A_broken_audio_only_part_keeps_its_rendition_and_never_skips_the_session()
+    {
+        Session session = CreateSession("446", SessionStoreTestContext.StartedAt);
+        await WriteRecordingAsync(session, "446");
+        string audio = Path.Combine(session.Directory, PartFiles.AudioFolder);
+        WriteAudioPart(session);
+        string playlist = await File.ReadAllTextAsync(Path.Combine(audio, "p001.m3u8"));
+        await File.WriteAllTextAsync(Path.Combine(audio, "p001.m3u8"), playlist[..^1]);
+        string unlisted = Path.Combine(audio, "p001_00001.m4s");
+        await File.WriteAllBytesAsync(unlisted, [9, 9]);
+
+        IReadOnlyDictionary<string, RecoveredChannel> recovered =
+            await _recovery.RecoverAsync(Watched, CancellationToken.None);
+
+        Assert.NotNull(recovered[Channel].Unfinished);
+        Assert.True(File.Exists(unlisted));
     }
 
     [Fact]
@@ -845,5 +888,18 @@ public sealed class RecoveryServiceTests : IDisposable
         File.WriteAllText(Path.Combine(session.Directory, "p001.m3u8"), playlist);
         File.WriteAllBytes(Path.Combine(session.Directory, "init_001.mp4"), [1, 2, 3]);
         File.WriteAllBytes(Path.Combine(session.Directory, "p001_00000.m4s"), [4, 5, 6]);
+    }
+
+    private static void WriteAudioPart(Session session)
+    {
+        string audio = Directory.CreateDirectory(
+            Path.Combine(session.Directory, PartFiles.AudioFolder)).FullName;
+        File.WriteAllText(
+            Path.Combine(audio, "p001.m3u8"),
+            "#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-TARGETDURATION:6\n"
+                + "#EXT-X-MEDIA-SEQUENCE:0\n#EXT-X-PLAYLIST-TYPE:EVENT\n"
+                + "#EXT-X-MAP:URI=\"init_001.mp4\"\n#EXTINF:6.0,\np001_00000.m4s\n");
+        File.WriteAllBytes(Path.Combine(audio, "init_001.mp4"), [1, 2]);
+        File.WriteAllBytes(Path.Combine(audio, "p001_00000.m4s"), [3, 4]);
     }
 }

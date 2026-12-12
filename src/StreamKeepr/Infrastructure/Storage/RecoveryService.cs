@@ -1,6 +1,7 @@
 using Microsoft.Extensions.Options;
 using StreamKeepr.Configuration;
 using StreamKeepr.Domain;
+using StreamKeepr.Infrastructure.Media;
 
 namespace StreamKeepr.Infrastructure.Storage;
 
@@ -335,10 +336,77 @@ public sealed class RecoveryService(
                 directory);
         }
 
+        await CleanupAudioRenditionAsync(directory, ct);
+
         return new CleanedSession(
             lastPart,
             HasSegments: parts.Any(part => part.HasSegments),
             HasSegmentMedia: Directory.EnumerateFiles(directory, "*.m4s").Any());
+    }
+
+    /// <summary>
+    /// Cleans the audio-only rendition (ADR-0023) by the same rules as the media: temp files go,
+    /// then segments and init files no audio-only part playlist or index names. The rendition is
+    /// best effort, so a rendition that cannot be read keeps all of its files and never skips the
+    /// session.
+    /// </summary>
+    private async Task CleanupAudioRenditionAsync(string sessionDirectory, CancellationToken ct)
+    {
+        string directory = PartFiles.AudioDirectory(sessionDirectory);
+        if (!Directory.Exists(directory))
+            return;
+
+        try
+        {
+            foreach (string temp in Directory.EnumerateFiles(directory, "*.tmp").ToArray())
+                File.Delete(temp);
+
+            SessionPartsRead read = await SessionParts.ReadAsync(
+                directory, FilePartPlaylistSource.Instance, logger, ct).ConfigureAwait(false);
+            if (read.Parts.Any(part => part.Health is PartHealth.Unreadable or PartHealth.Malformed))
+            {
+                logger.LogWarning(
+                    "Keeping every audio-only file at {Directory}: a part playlist is not whole or cannot be read.",
+                    directory);
+                return;
+            }
+
+            var referenced = new HashSet<string>(StringComparer.Ordinal);
+            foreach (PartRead part in read.Parts)
+                referenced.UnionWith(PlaylistStitcher.ReferencedMedia(part.Text));
+
+            string indexPath = Path.Combine(directory, SessionStore.IndexFileName);
+            if (File.Exists(indexPath))
+            {
+                referenced.UnionWith(PlaylistStitcher.ReferencedMedia(
+                    await PartPlaylistReader.ReadAllTextAsync(indexPath, ct)));
+            }
+
+            int removed = 0;
+            IEnumerable<string> media = Directory.EnumerateFiles(directory, "*.m4s")
+                .Concat(Directory.EnumerateFiles(directory, "init_*.mp4"));
+            foreach (string file in media.ToArray())
+            {
+                if (referenced.Contains(Path.GetFileName(file)))
+                    continue;
+
+                File.Delete(file);
+                removed++;
+            }
+
+            if (removed > 0)
+            {
+                logger.LogWarning(
+                    "Removed {Count} unreferenced audio-only files from {Directory}.",
+                    removed,
+                    directory);
+            }
+        }
+        catch (Exception ex) when (IsReadFailure(ex))
+        {
+            logger.LogWarning(
+                ex, "Keeping the audio-only files at {Directory}: they could not be cleaned.", directory);
+        }
     }
 
     private async Task<List<ScannedPart>?> ScanPartsAsync(

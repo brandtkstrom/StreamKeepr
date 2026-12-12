@@ -45,6 +45,7 @@ The Auth column is for an empty `Auth:AllowedTwitchLogins`. With a non-empty lis
 | Library/player pages | `/`, `/r/{id}` | Public |
 | Recording media | `/media/{channel}/{id}/...` | Public |
 | Live/final index | `/media/{channel}/{id}/index.m3u8` | Public |
+| Audio-only live/final index (ADR-0023) | `/media/{channel}/{id}/audio/index.m3u8` | Public |
 | Progress write | `PUT /api/recordings/{id}/progress` | Public (viewing is open) |
 | Chat read | `GET /api/recordings/{id}/chat` | Public (viewing is open) |
 | Emote catalog read | `GET /api/recordings/{id}/emotes` | Public (viewing is open) |
@@ -81,6 +82,7 @@ ADR-0002 applies.
 - Cache headers: `.m3u8` → `no-cache`; segments, init files, and thumbnails → `public, max-age=31536000, immutable`.
 - Static files handle GET/HEAD and Range requests. No directory listing; a missing file is 404, never a 500.
 - `index.m3u8`: `LiveIndex.Lookup` decides what to serve and the endpoint maps it to HTTP. A Complete session serves the physical finalized file with HEAD and Range. A Recording session serves the immutable snapshot published by `LiveIndex`; the request performs no session-folder I/O and takes neither the session manifest lock nor the live refresh gate. `RecordingLibrary` is the authority for Recording/Complete/removed: finalize, reopen, and delete do not invalidate the cache, so a finalized session switches to the index immediately and a deleted session returns 404 immediately; the background refresher prunes on its next tick.
+- `audio/index.m3u8` (ADR-0023) follows the same rules through `LiveIndex.Lookup(channel, id, PlaylistRendition.AudioOnly)`, with one difference: a session that does not offer audio-only mode (no `audio/index.m3u8` when Complete, no published audio-only body when Recording) is `404`. A Recording session without a published audio-only body is not a cold cache, so it is `404` rather than `503`; only an unloaded library is `503`. Its segments and init files under `audio/` are ordinary media files.
 - Live index status policy:
   - Warm Recording snapshot: `200` with the cached body and `Cache-Control: no-cache`.
   - Last-known-good (LKG): the cached snapshot is the LKG. When `TimeProvider.GetUtcNow() - LiveIndexSnapshot.PublishedAt` (when the current body was first published) is at or above `LivePlaylist:StaleAfterSeconds` (validated 1–3600, default 10), the response is still `200` with `no-cache` plus `X-StreamKeepr-Stale: true`; a fresh snapshot omits the header. The request never waits on a refresh or rebuild for LKG.

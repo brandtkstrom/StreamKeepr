@@ -37,6 +37,7 @@ const MARKUP = `
     <form data-sk="chapter-popover" hidden><p>Add chapter at <span data-sk="chapter-popover-time"></span></p><input type="text" data-sk="chapter-popover-input" maxlength="120"><p data-sk="chapter-popover-error" data-failed-message="Could not save the chapter. Try again." role="alert" hidden></p><button type="button" data-sk="chapter-popover-cancel">Cancel</button><button type="submit" data-sk="chapter-popover-save">Save</button></form>
     <button data-sk="chat" aria-label="Chat" aria-pressed="false" aria-keyshortcuts="C" hidden><svg data-icon="Chat"></svg></button>
     <button data-sk="pip" aria-label="Picture in picture" hidden><svg data-icon="PictureInPictureAlt"></svg></button>
+    <button data-sk="audio-only" aria-label="Audio only" aria-pressed="false" hidden><svg data-icon="Headphones"></svg></button>
     <button data-sk="theater" aria-label="Theater mode" aria-pressed="false"><svg data-icon="WidthWide"></svg></button>
     <button data-sk="fullscreen" aria-label="Full screen"><svg data-icon="Fullscreen"></svg></button>
   </div>`;
@@ -2058,6 +2059,81 @@ describe("VideoPlayer.razor.js", () => {
 
       player.setTheater(true);
       expect(hook("theater").getAttribute("aria-pressed")).toBe("true");
+    });
+
+    describe("audio-only mode", () => {
+      const audioUrl = "/media/ann/r1/audio/index.m3u8";
+      const sources = () => hls.instances.map((instance) => instance.loadSource.mock.calls[0]?.[0]);
+
+      it("is not offered when the recording has no audio-only rendition", async () => {
+        await start(view({ audioOnlyUrl: null }));
+
+        expect(hook("audio-only").hidden).toBe(true);
+        hook("audio-only").click();
+        expect(hls.instances).toHaveLength(1);
+      });
+
+      it("switches to the rendition and back at the same position, keeping play state", async () => {
+        await start(view({ audioOnlyUrl: audioUrl }));
+        media.metadata(120);
+        media.time(42);
+        await hook("video").play();
+
+        expect(hook("audio-only").hidden).toBe(false);
+        hook("audio-only").click();
+        await vi.runAllTicks();
+
+        expect(hook("audio-only").getAttribute("aria-pressed")).toBe("true");
+        expect(root().hasAttribute("data-sk-audio-only")).toBe(true);
+        expect(sources()).toEqual(["/media/ann/r1/index.m3u8", audioUrl]);
+        media.paused = true; // the detached element resets to paused
+        media.metadata(120);
+        expect(media.currentTime).toBe(42);
+        expect(media.paused).toBe(false);
+
+        media.time(50);
+        hook("audio-only").click();
+        await vi.runAllTicks();
+
+        expect(hook("audio-only").getAttribute("aria-pressed")).toBe("false");
+        expect(root().hasAttribute("data-sk-audio-only")).toBe(false);
+        expect(sources()).toEqual(["/media/ann/r1/index.m3u8", audioUrl, "/media/ann/r1/index.m3u8"]);
+        media.metadata(120);
+        expect(media.currentTime).toBe(50);
+      });
+
+      it("is never remembered: the next recording opens with video", async () => {
+        await start(view({ audioOnlyUrl: audioUrl }));
+        hook("audio-only").click();
+        await vi.runAllTicks();
+
+        await player.load(view({
+          recordingId: "r2",
+          playlistUrl: "/media/ann/r2/index.m3u8",
+          audioOnlyUrl: "/media/ann/r2/audio/index.m3u8",
+        }));
+
+        expect(hook("audio-only").getAttribute("aria-pressed")).toBe("false");
+        expect(root().hasAttribute("data-sk-audio-only")).toBe(false);
+        expect(sources().at(-1)).toBe("/media/ann/r2/index.m3u8");
+      });
+
+      it("is offered once a live recording publishes its rendition, and leaves it if withdrawn", async () => {
+        await start(view({ state: "recording", audioOnlyUrl: null }));
+        expect(hook("audio-only").hidden).toBe(true);
+
+        player.update(view({ state: "recording", audioOnlyUrl: audioUrl }));
+        expect(hook("audio-only").hidden).toBe(false);
+        hook("audio-only").click();
+        await vi.runAllTicks();
+        expect(sources().at(-1)).toBe(audioUrl);
+
+        player.update(view({ state: "recording", audioOnlyUrl: null }));
+        await vi.runAllTicks();
+        expect(hook("audio-only").hidden).toBe(true);
+        expect(hook("audio-only").getAttribute("aria-pressed")).toBe("false");
+        expect(sources().at(-1)).toBe("/media/ann/r1/index.m3u8");
+      });
     });
 
     it("ignores theater when it is not available", async () => {

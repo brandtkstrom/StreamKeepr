@@ -369,6 +369,7 @@ public sealed class HomePlayerTests
         context.Services.AddSingleton<IEmoteProviderSettings>(new FakeEmoteProviderSettings());
         context.Services.AddScoped<IEmoteSettingsView, EmoteSettingsView>();
         context.Services.AddSingleton<IRecordingAdmin>(new TestRecordingAdmin());
+        context.Services.AddSingleton<StreamKeepr.Infrastructure.Storage.IAudioOnlyAvailability>(new TestAudioOnlyAvailability());
         if (signedIn)
             context.AddAuthorization().SetAuthorized("mock_admin");
         else

@@ -4,6 +4,7 @@ using Microsoft.Extensions.Options;
 using Microsoft.Extensions.Time.Testing;
 using StreamKeepr.Configuration;
 using StreamKeepr.Domain;
+using StreamKeepr.Infrastructure.Media;
 using StreamKeepr.Infrastructure.Records;
 using StreamKeepr.Infrastructure.Storage;
 using StreamKeepr.Tests.Records;
@@ -127,6 +128,40 @@ internal sealed class SessionStoreTestContext : IDisposable
     {
         System.IO.Directory.CreateDirectory(Directory);
         File.WriteAllBytes(SegmentPath(part, index), new byte[length]);
+    }
+
+    /// <summary>The folder of the session's audio-only rendition (ADR-0023).</summary>
+    public string AudioDirectory => Path.Combine(Directory, PartFiles.AudioFolder);
+
+    public string AudioIndexPath => Path.Combine(AudioDirectory, SessionStore.IndexFileName);
+
+    public string AudioPartPath(int part) => Path.Combine(AudioDirectory, $"p{part:D3}.m3u8");
+
+    /// <summary>Writes a whole audio-only part playlist and its 2-byte init file.</summary>
+    public void WriteAudioPart(int part, params string[][] segments)
+    {
+        System.IO.Directory.CreateDirectory(AudioDirectory);
+        File.WriteAllText(
+            AudioPartPath(part),
+            PlaylistTestData.Playlist(6, $"init_{part:D3}.mp4", segments));
+        File.WriteAllBytes(Path.Combine(AudioDirectory, $"init_{part:D3}.mp4"), [1, 2]);
+    }
+
+    /// <summary>Writes an audio-only part playlist without ENDLIST, as while recording.</summary>
+    public void WriteLiveAudioPart(int part, params string[][] segments)
+    {
+        System.IO.Directory.CreateDirectory(AudioDirectory);
+        File.WriteAllText(
+            AudioPartPath(part),
+            PlaylistTestData.LivePlaylist(6, $"init_{part:D3}.mp4", segments));
+        File.WriteAllBytes(Path.Combine(AudioDirectory, $"init_{part:D3}.mp4"), [1, 2]);
+    }
+
+    public void WriteAudioSegment(int part, int index, int length = 4)
+    {
+        System.IO.Directory.CreateDirectory(AudioDirectory);
+        File.WriteAllBytes(
+            Path.Combine(AudioDirectory, $"p{part:D3}_{index:D5}.m4s"), new byte[length]);
     }
 
     public void Dispose()

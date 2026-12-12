@@ -10,6 +10,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using StreamKeepr.Configuration;
 using StreamKeepr.Domain;
 using StreamKeepr.Hosting;
+using StreamKeepr.Infrastructure.Media;
 using StreamKeepr.Infrastructure.Storage;
 using StreamKeepr.Tests.Storage;
 
@@ -240,6 +241,65 @@ public sealed class LiveIndexEndpointTests
         Assert.Equal(
             await File.ReadAllTextAsync(Path.Combine(session.Directory, "index.m3u8")),
             body);
+    }
+
+    [Fact]
+    public async Task Recording_session_serves_its_audio_only_live_body()
+    {
+        using var factory = CreateFactory();
+        using var client = factory.CreateClient();
+        Session session = await OpenSessionAsync(factory, "133456789");
+        await WritePartAsync(Path.Combine(session.Directory, PartFiles.AudioFolder), "p001_00001.m4s");
+        await PublishAsync(factory, session, "p001_00001.m4s");
+        string url = $"/media/{session.Channel}/{session.Id}/audio/index.m3u8";
+
+        using var get = await client.GetAsync(url);
+
+        Assert.Equal(HttpStatusCode.OK, get.StatusCode);
+        Assert.Equal(RecordingsMedia.PlaylistContentType, get.Content.Headers.ContentType?.MediaType);
+        Assert.Equal("no-cache", get.Headers.CacheControl?.ToString());
+        Assert.Equal(LiveBody("p001_00001.m4s"), await get.Content.ReadAsStringAsync());
+    }
+
+    [Fact]
+    public async Task A_session_without_the_audio_only_rendition_is_404_for_it()
+    {
+        using var factory = CreateFactory();
+        using var client = factory.CreateClient();
+        Session session = await OpenSessionAsync(factory, "143456789");
+        await PublishAsync(factory, session, "p001_00001.m4s");
+
+        using var live = await client.GetAsync(
+            $"/media/{session.Channel}/{session.Id}/audio/index.m3u8");
+        Assert.Equal(HttpStatusCode.NotFound, live.StatusCode);
+        Assert.Equal("no-cache", live.Headers.CacheControl?.ToString());
+
+        await factory.Services.GetRequiredService<SessionStore>()
+            .FinalizeAsync(session, CancellationToken.None);
+        using var complete = await client.GetAsync(
+            $"/media/{session.Channel}/{session.Id}/audio/index.m3u8");
+        Assert.Equal(HttpStatusCode.NotFound, complete.StatusCode);
+    }
+
+    [Fact]
+    public async Task Complete_session_serves_its_audio_only_index()
+    {
+        using var factory = CreateFactory();
+        using var client = factory.CreateClient();
+        Session session = await OpenSessionAsync(factory, "153456789");
+        await WritePartAsync(session, "p001_00001.m4s");
+        await WritePartAsync(Path.Combine(session.Directory, PartFiles.AudioFolder), "p001_00001.m4s");
+        await factory.Services.GetRequiredService<SessionStore>()
+            .FinalizeAsync(session, CancellationToken.None);
+
+        using var response = await client.GetAsync(
+            $"/media/{session.Channel}/{session.Id}/audio/index.m3u8");
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal(
+            await File.ReadAllTextAsync(
+                Path.Combine(session.Directory, PartFiles.AudioFolder, "index.m3u8")),
+            await response.Content.ReadAsStringAsync());
     }
 
     [Fact]
@@ -530,11 +590,14 @@ public sealed class LiveIndexEndpointTests
         return session;
     }
 
-    private static Task WritePartAsync(Session session, params string[] segments)
+    private static Task WritePartAsync(Session session, params string[] segments) =>
+        WritePartAsync(session.Directory, segments);
+
+    private static Task WritePartAsync(string folder, params string[] segments)
     {
-        Directory.CreateDirectory(session.Directory);
+        Directory.CreateDirectory(folder);
         return AtomicPartPlaylist.WriteAsync(
-            Path.Combine(session.Directory, "p001.m3u8"),
+            Path.Combine(folder, "p001.m3u8"),
             PlaylistTestData.LivePlaylist(
                 6,
                 "init_001.mp4",

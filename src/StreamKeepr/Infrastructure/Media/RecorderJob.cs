@@ -118,6 +118,21 @@ public sealed class RecorderJob(
         if (stopRequested.IsCancellationRequested)
             return new PartOutcome(RecorderExitKind.Stopped, "stop requested before start");
 
+        // FFmpeg's HLS muxer does not create folders. The audio-only rendition is best effort
+        // (ADR-0023): without its folder, FFmpeg drops that output and the part still records.
+        // A leftover rendition of this part from an earlier run is cleared rather than refusing the
+        // part, so it can never mix into this run's audio-only playlist.
+        try
+        {
+            Directory.CreateDirectory(PartFiles.AudioDirectory(session.Directory));
+            PartFiles.DeleteAudioOnly(session.Directory, job.Part);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            logger.LogWarning(
+                ex, "Could not create the audio-only folder; part {Part:D3} records without it", job.Part);
+        }
+
         var tail = new StderrTail(StderrCapacity);
         var parser = new FfmpegProgressParser();
         var byteTracker = new PartByteTracker(session.Directory, job.Part);
@@ -212,7 +227,7 @@ public sealed class RecorderJob(
         var ffmpegLaunch = new ToolLaunch(
             "ffmpeg",
             recorder.FfmpegPath,
-            FfmpegArgs.ForPart(session.Directory, job.Part, recorder.SegmentSeconds),
+            FfmpegArgs.ForPart(job.Part, recorder.SegmentSeconds),
             session.Directory,
             StandardInput: pipe.Reader.AsStream());
         var streamlinkLaunch = new ToolLaunch(

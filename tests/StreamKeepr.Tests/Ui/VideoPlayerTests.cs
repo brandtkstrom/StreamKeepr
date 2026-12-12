@@ -124,6 +124,24 @@ public sealed class VideoPlayerTests
     }
 
     [Fact]
+    public void The_payload_carries_the_audio_only_url_only_when_the_recording_offers_it()
+    {
+        using BunitContext context = CreateContext(out _);
+        var availability = (TestAudioOnlyAvailability)context.Services
+            .GetRequiredService<IAudioOnlyAvailability>();
+        availability.Offered.Add("r2");
+
+        IRenderedComponent<VideoPlayer> cut = context.Render<VideoPlayer>(
+            p => p.Add(c => c.Recording, Recording("r1", "First")));
+        JsonElement boot = Assert.Single(context.IslandCalls(Player), call => call.Verb == "boot").Json(1);
+        Assert.Equal(JsonValueKind.Null, boot.GetProperty("audioOnlyUrl").ValueKind);
+
+        cut.Render(p => p.Add(c => c.Recording, Recording("r2", "Second")));
+        JsonElement load = context.IslandCalls(Player).Last(call => call.Verb == "load").Json(0);
+        Assert.Equal("/media/ann/r2/audio/index.m3u8", load.GetProperty("audioOnlyUrl").GetString());
+    }
+
+    [Fact]
     public void Initializes_the_module_with_the_camel_case_payload()
     {
         using BunitContext context = CreateContext(out _);
@@ -495,6 +513,7 @@ public sealed class VideoPlayerTests
         context.Services.AddScoped<PlayerBridge>();
         context.Services.AddSingleton<IProgressStore>(new TestProgressStore());
         context.Services.AddSingleton<IRecordingAdmin>(new TestRecordingAdmin());
+        context.Services.AddSingleton<IAudioOnlyAvailability>(new TestAudioOnlyAvailability());
         auth = context.AddAuthorization();
         if (signedIn)
             auth.SetAuthorized("mock_admin");

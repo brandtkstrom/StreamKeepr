@@ -465,6 +465,95 @@ describe("player-engine.js", () => {
     engine.dispose();
   });
 
+  it("switches the source at the same position, keeping play state (audio-only mode)", async () => {
+    const { video, state } = createFakeVideo();
+    const { FakeHls, instances } = createFakeHlsClass();
+    const engine = createPlayerEngine(video, {
+      loadHls: async () => FakeHls,
+      hasMediaSource: () => true,
+    });
+
+    await engine.load({ playlistUrl: "/media/ann/r1/index.m3u8", live: false });
+    state.duration = 100;
+    state.readyState = 1;
+    video.dispatchEvent(new Event("loadedmetadata"));
+    state.paused = false;
+    state.currentTime = 42;
+
+    await engine.switchSource("/media/ann/r1/audio/index.m3u8");
+
+    expect(instances).toHaveLength(2);
+    expect(instances[0].destroyed).toBe(true);
+    expect(instances[1].sources).toEqual(["/media/ann/r1/audio/index.m3u8"]);
+    state.paused = true; // the detached element resets to paused
+    const playsBefore = state.playCalls;
+    video.dispatchEvent(new Event("loadedmetadata"));
+    expect(state.currentTime).toBe(42);
+    expect(state.playCalls).toBe(playsBefore + 1);
+
+    // A retry reloads the playlist now playing, not the one the recording opened with.
+    engine.retry();
+    await vi.runAllTicks();
+    expect(instances[2].sources).toEqual(["/media/ann/r1/audio/index.m3u8"]);
+
+    engine.dispose();
+  });
+
+  it("switches the source paused when paused, and is a no-op for the current source", async () => {
+    const { video, state } = createFakeVideo();
+    const { FakeHls, instances } = createFakeHlsClass();
+    const engine = createPlayerEngine(video, {
+      loadHls: async () => FakeHls,
+      hasMediaSource: () => true,
+    });
+
+    await engine.load({ playlistUrl: "/media/ann/r1/index.m3u8", live: false });
+    state.duration = 100;
+    state.readyState = 1;
+    video.dispatchEvent(new Event("loadedmetadata"));
+    state.currentTime = 30;
+
+    await engine.switchSource("/media/ann/r1/index.m3u8");
+    expect(instances).toHaveLength(1);
+
+    await engine.switchSource("/media/ann/r1/audio/index.m3u8");
+    video.dispatchEvent(new Event("loadedmetadata"));
+    expect(state.currentTime).toBe(30);
+    expect(state.playCalls).toBe(0);
+
+    engine.dispose();
+  });
+
+  it("switches a live source back to the live edge while following", async () => {
+    const { video, state } = createFakeVideo();
+    const { FakeHls, instances } = createFakeHlsClass();
+    const progressEvents = [];
+    const engine = createPlayerEngine(video, {
+      loadHls: async () => FakeHls,
+      hasMediaSource: () => true,
+      onProgress: (e) => progressEvents.push(e),
+    });
+
+    await engine.load({ playlistUrl: "/media/ann/r1/index.m3u8", live: true, startAt: LIVE_EDGE });
+    instances[0].liveSyncPosition = 88;
+    state.duration = 100;
+    state.seekableEnd = 100;
+    state.readyState = 1;
+    video.dispatchEvent(new Event("loadedmetadata"));
+    expect(engine.getState().following).toBe(true);
+
+    await engine.switchSource("/media/ann/r1/audio/index.m3u8");
+    instances[1].liveSyncPosition = 90;
+    video.dispatchEvent(new Event("loadedmetadata"));
+
+    expect(engine.getState().live).toBe(true);
+    expect(engine.getState().following).toBe(true);
+    expect(state.currentTime).toBe(90);
+    expect(progressEvents).not.toContain("rejoinedLive");
+
+    engine.dispose();
+  });
+
   it("handles resume clamping, autoplay, queued seek, replay, and media prefs", async () => {
     const { video, state } = createFakeVideo();
     const { FakeHls } = createFakeHlsClass();

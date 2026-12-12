@@ -123,6 +123,7 @@ public sealed class RequestLogPolicyTests
     [InlineData(ChatEndpoint.Route)]
     [InlineData(EmoteEndpoint.Route)]
     [InlineData(LiveIndexEndpoint.Route)]
+    [InlineData(LiveIndexEndpoint.AudioOnlyRoute)]
     public void The_app_s_player_and_media_routes_are_quiet(string route)
     {
         string path = route.Replace("{id}", "r1").Replace("{channel}", "ann");

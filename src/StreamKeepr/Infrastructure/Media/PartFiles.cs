@@ -5,7 +5,9 @@ namespace StreamKeepr.Infrastructure.Media;
 
 /// <summary>
 /// Names and cleanup rules for the files of one recorded part. Part numbers are zero-padded
-/// and titles never enter a path.
+/// and titles never enter a path. A part's audio-only rendition (ADR-0023) uses the same names
+/// inside <see cref="AudioFolder"/>; it is never part of the part's own media, so
+/// <see cref="HasSegments"/> and <see cref="TotalBytes"/> ignore it.
 /// </summary>
 public static class PartFiles
 {
@@ -17,6 +19,12 @@ public static class PartFiles
 
     private static readonly Regex InitName = new(
         @"^init_(?<part>\d{3})\.mp4$", RegexOptions.CultureInvariant);
+
+    /// <summary>
+    /// The session subfolder holding the audio-only rendition: its part playlists, init and
+    /// segments under the part names above, and its own <c>index.m3u8</c>.
+    /// </summary>
+    public const string AudioFolder = "audio";
 
     public const int FirstPart = 1;
     public const int LastPart = 999;
@@ -45,8 +53,17 @@ public static class PartFiles
 
     public static string SegmentPattern(int part) => $"p{part:D3}_%05d.m4s";
 
-    /// <summary>True when any file from the part exists, including a leftover temporary file.</summary>
-    public static bool Exists(string directory, int part)
+    /// <summary>The folder of the session's audio-only rendition.</summary>
+    public static string AudioDirectory(string directory) => Path.Combine(directory, AudioFolder);
+
+    /// <summary>
+    /// True when any media file from the part exists, including a leftover temporary file. The
+    /// audio-only rendition is ignored: it is best effort and never decides a part's outcome
+    /// (ADR-0023), so a leftover is removed with <see cref="DeleteAudioOnly"/> instead.
+    /// </summary>
+    public static bool Exists(string directory, int part) => OwnFilesExist(directory, part);
+
+    private static bool OwnFilesExist(string directory, int part)
     {
         if (!Directory.Exists(directory))
             return false;
@@ -57,9 +74,20 @@ public static class PartFiles
 
     /// <summary>
     /// Removes every file of a part that produced no media, including <c>.tmp</c> files from
-    /// FFmpeg's atomic rename. Does nothing when the directory does not exist.
+    /// FFmpeg's atomic rename and its audio-only rendition. Does nothing when the directory does
+    /// not exist.
     /// </summary>
     public static void Delete(string directory, int part)
+    {
+        DeleteOwnFiles(directory, part);
+        DeleteAudioOnly(directory, part);
+    }
+
+    /// <summary>Deletes only the part's audio-only rendition, leaving its media alone.</summary>
+    public static void DeleteAudioOnly(string directory, int part) =>
+        DeleteOwnFiles(AudioDirectory(directory), part);
+
+    private static void DeleteOwnFiles(string directory, int part)
     {
         if (!Directory.Exists(directory))
             return;

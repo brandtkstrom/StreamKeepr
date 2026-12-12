@@ -232,6 +232,8 @@ try
     // The live index is refreshed off the request path; requests only read its published bodies.
     builder.Services.AddSingleton<IPartPlaylistSource>(FilePartPlaylistSource.Instance);
     builder.Services.AddSingleton<LiveIndex>();
+    builder.Services.AddSingleton<IAudioOnlyAvailability>(
+        services => services.GetRequiredService<LiveIndex>());
     builder.Services.AddSingleton<LiveIndexRefresher>();
     builder.Services.AddSingleton<ChannelStore>();
     builder.Services.AddSingleton<ProgressStore>();
@@ -524,6 +526,9 @@ try
     app.MapMethods(LiveIndexEndpoint.Route,
                    [HttpMethods.Get, HttpMethods.Head],
                    LiveIndexEndpoint.HandleAsync);
+    app.MapMethods(LiveIndexEndpoint.AudioOnlyRoute,
+                   [HttpMethods.Get, HttpMethods.Head],
+                   LiveIndexEndpoint.HandleAudioOnlyAsync);
 
     app.MapPut(ProgressEndpoint.Route, ProgressEndpoint.HandleAsync);
     app.MapGet(ChatEndpoint.Route, ChatEndpoint.Handle);

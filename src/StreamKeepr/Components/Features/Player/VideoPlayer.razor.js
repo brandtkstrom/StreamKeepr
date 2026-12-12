@@ -64,7 +64,7 @@ export const HOOKS = [
   "video", "title", "streamer", "chapter", "chapter-title", "chip", "center", "spinner", "overlay", "overlay-message",
   "retry", "seek", "buffered", "played", "ticks", "knob", "hover-time", "play", "back",
   "forward", "mute", "volume", "volume-level", "current", "duration", "speed", "speed-menu",
-  "stats", "chat", "edge", "live", "waiting", "pip", "theater", "fullscreen",
+  "stats", "chat", "edge", "live", "waiting", "pip", "audio-only", "theater", "fullscreen",
   "add-chapter", "chapter-popover", "chapter-popover-time", "chapter-popover-input",
   "chapter-popover-error", "chapter-popover-cancel", "chapter-popover-save",
 ];
@@ -145,6 +145,7 @@ export function createPlayer(
   let prefs = readPlayerPrefs(storage); // read once; applied on every load
   let theater = false;
   let theaterAvailable = true;
+  let audioOnly = false; // audio-only mode (ADR-0023): per open recording, never remembered
   let idleTimer = 0;
   let pointerOnStats = false;
   let wasFullscreen = false;
@@ -514,6 +515,23 @@ export function createPlayer(
     writePlayerPrefs(prefs, storage);
   }
 
+  function renderAudioOnly() {
+    if (el["audio-only"]) {
+      el["audio-only"].hidden = !view?.audioOnlyUrl;
+      el["audio-only"].setAttribute("aria-pressed", audioOnly ? "true" : "false");
+    }
+    root.toggleAttribute("data-sk-audio-only", audioOnly);
+  }
+
+  /** Plays the open recording's sound alone, or its media again, from where the viewer is. */
+  function setAudioOnly(next) {
+    const target = next ? view?.audioOnlyUrl : view?.playlistUrl;
+    if (!target || next === audioOnly) return;
+    audioOnly = next;
+    renderAudioOnly();
+    void engine.switchSource(target);
+  }
+
   function renderTheater() {
     if (!el.theater) return;
     el.theater.setAttribute("aria-pressed", theater ? "true" : "false");
@@ -753,6 +771,7 @@ export function createPlayer(
   on(el.live, "click", () => engine.goLive(true));
   on(el.mute, "click", toggleMute);
   on(el.theater, "click", toggleTheater);
+  on(el["audio-only"], "click", () => setAudioOnly(!audioOnly));
   on(el.fullscreen, "click", () => void toggleFullscreen());
   on(el.pip, "click", () => void togglePip());
   on(doc, "fullscreenchange", renderFullscreen);
@@ -1127,6 +1146,8 @@ export function createPlayer(
       setStatsPressed(Boolean(next.statsOpen));
       theater = Boolean(next.theater);
       theaterAvailable = next.theaterAvailable !== false;
+      audioOnly = false;
+      renderAudioOnly();
       renderTheater();
       renderPip();
       renderFullscreen();
@@ -1146,6 +1167,10 @@ export function createPlayer(
       // Same recording: refresh what it shows, never the source or the position.
       view = { ...next, resumeSec: view.resumeSec };
       theaterAvailable = next.theaterAvailable !== false;
+      // A live recording offers audio-only mode once its rendition is published; if the offer is
+      // withdrawn while the viewer is using it, playback returns to video.
+      if (audioOnly && !next.audioOnlyUrl) setAudioOnly(false);
+      renderAudioOnly();
       setCanAddChapter(next.canAddChapter);
       stats.setView(view);
       renderView();

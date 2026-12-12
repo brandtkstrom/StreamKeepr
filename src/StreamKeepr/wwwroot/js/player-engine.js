@@ -599,6 +599,21 @@ export function createPlayerEngine(
       await start(openAt(startAt));
     },
 
+    /**
+     * Plays the same recording from another playlist (audio-only mode, ADR-0023): the renditions
+     * share timestamps, so the new source opens where the viewer is, or at the live edge while
+     * following, and keeps play/pause. A switch to the current source does nothing.
+     */
+    async switchSource(nextUrl) {
+      if (disposed || !playlistUrl || !nextUrl || nextUrl === playlistUrl) return;
+      const at = live && following
+        ? LIVE_EDGE_SEEK
+        : hasMetadata() ? video.currentTime : (pendingSeek ?? lastKnownTime);
+      playlistUrl = nextUrl;
+      playWhenReady = playWhenReady || (!video.paused && !video.ended);
+      await start(at);
+    },
+
     setLive(nowLive) {
       if (disposed || !playlistUrl) return;
       const nextLive = Boolean(nowLive);

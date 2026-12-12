@@ -68,6 +68,7 @@ Commit executable scripts under `tests/fixtures/`:
 
 - `fake-streamlink` — generates a short test stream to stdout with ffmpeg (for example 5–10 s of `testsrc2` + sine, MPEG-TS). The plan's 10-minute script is for manual/soak runs; automated variants use short media.
 - `fake-live-streamlink` — streams until stopped, for user-stop, runtime, and Mock captures.
+- `fake-streamlink-video-only` — like `fake-streamlink` with no audio track, so a part records without its audio-only rendition (ADR-0023).
 - `fake-streamlink-broken` — answers `--version` but exits 1 otherwise, so preflight passes and recording fails.
 - `fake-streamlink-slow` — writes a partial source to exercise backpressure.
 - `fake-hanging-streamlink` / `fake-hanging-ffmpeg` — ignore their graceful signal, for the worst-case stop budget and the process runner's force kill.

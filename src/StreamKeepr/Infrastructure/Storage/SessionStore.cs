@@ -472,6 +472,12 @@ public sealed class SessionStore(
         if (File.Exists(indexPath))
             File.Delete(indexPath);
 
+        // The audio-only index stitches the same parts, so it goes with the session index; the
+        // next finalize writes it again if the session still offers the rendition.
+        string audioIndexPath = AudioRendition.IndexPath(directory);
+        if (File.Exists(audioIndexPath))
+            File.Delete(audioIndexPath);
+
         var reopened = record with
         {
             Status = SessionStatus.Recording,
@@ -509,6 +515,7 @@ public sealed class SessionStore(
 
         string index = PlaylistStitcher.Stitch(parts, MinTargetDuration, final: true);
         await WriteAtomicAsync(Path.Combine(directory, IndexFileName), index, ct);
+        await TryWriteAudioOnlyIndexAsync(directory, parts, record.Id, ct);
 
         PlaylistTimeline timeline = PlaylistTimeline.Parse(index);
         var complete = record with
@@ -538,6 +545,37 @@ public sealed class SessionStore(
             parts.Count,
             complete.SizeBytes,
             directory);
+    }
+
+    /// <summary>
+    /// Stitches the audio-only index beside the session index when every published part has its
+    /// rendition (ADR-0023). The rendition is best effort: a session without it, or a rendition
+    /// that cannot be read or written, finalizes normally and does not offer audio-only mode.
+    /// </summary>
+    private async Task TryWriteAudioOnlyIndexAsync(
+        string directory, IReadOnlyList<PartPlaylist> parts, string sessionId, CancellationToken ct)
+    {
+        string path = AudioRendition.IndexPath(directory);
+        try
+        {
+            SessionPartsRead audio = await ReadPartsAsync(PartFiles.AudioDirectory(directory), ct);
+            if (AudioRendition.Match(parts, audio) is not { } audioParts)
+            {
+                if (File.Exists(path))
+                    File.Delete(path);
+                return;
+            }
+
+            string index = PlaylistStitcher.Stitch(audioParts, MinTargetDuration, final: true);
+            await WriteAtomicAsync(path, index, ct);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
+        {
+            logger.LogWarning(
+                ex,
+                "Session {SessionId} finalized without its audio-only rendition; audio-only mode is not offered.",
+                sessionId);
+        }
     }
 
     private async Task<SessionRecord> RequireRecordAsync(string sessionId, CancellationToken ct) =>
@@ -831,7 +869,14 @@ public sealed class SessionStore(
     private static Task<string?> TryReadFileAsync(string path, CancellationToken ct) =>
         PartPlaylistReader.TryReadAllTextAsync(path, ct);
 
-    private static long MediaSize(string directory)
+    /// <summary>
+    /// The session's media bytes: its playlists' segments and init files and its index, plus the
+    /// same files of its audio-only rendition (ADR-0023).
+    /// </summary>
+    private static long MediaSize(string directory) =>
+        MediaFilesSize(directory) + MediaFilesSize(PartFiles.AudioDirectory(directory));
+
+    private static long MediaFilesSize(string directory)
     {
         if (!Directory.Exists(directory))
             return 0;

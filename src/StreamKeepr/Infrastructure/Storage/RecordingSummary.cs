@@ -23,6 +23,9 @@ public sealed record RecordingSummary(
 {
     public string PlaylistUrl => $"/media/{Channel}/{Id}/index.m3u8";
 
+    /// <summary>The audio-only rendition's playlist; see <see cref="IAudioOnlyAvailability"/>.</summary>
+    public string AudioOnlyPlaylistUrl => $"/media/{Channel}/{Id}/audio/index.m3u8";
+
     public string? ThumbnailUrl => HasThumbnail ? $"/media/{Channel}/{Id}/thumb.jpg" : null;
 
     /// <summary>

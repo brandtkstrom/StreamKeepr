@@ -51,7 +51,7 @@ A record is one `Sessions` row plus its `SessionMetadataChanges` rows in time or
 
 - `PartCount`: number of `pNNN.m3u8` files that have segments (`ParsedPart.HasSegments`: at least one complete segment line).
 - `SegmentCount`: number of segment URI lines across the part playlists.
-- `SizeBytes`: sum of `init_*.mp4`, `*.m4s`, and `index.m3u8`; excludes `thumb.jpg` and part playlists.
+- `SizeBytes`: sum of `init_*.mp4`, `*.m4s`, and `index.m3u8`, in the session folder and in its `audio/` rendition (§7.6); excludes `thumb.jpg` and part playlists.
 - `DurationSeconds` and `EndedAt`: null.
 
 Once Complete, `PartCount`, `SegmentCount`, `DurationSeconds` (`PlaylistTimeline.Duration` of the session index), `SizeBytes`, and `EndedAt` come from the record; the library load reads no media for them. A Complete session whose `index.m3u8` is missing is not listed.
@@ -191,6 +191,7 @@ Recovery iterates the session records (ADR-0014) and reconciles only their folde
    - Delete `*.m4s` and `init_*.mp4` referenced by neither a part playlist nor an existing `index.m3u8` (`PlaylistStitcher.ReferencedMedia`). Init files come from `PlaylistTimeline.TryReadMapUri`, the same `#EXT-X-MAP` rule thumbnails use, so a map with trailing attributes such as `BYTERANGE` still names its file. The set is deliberately looser than `ParsePart`: an unterminated last line still counts, so media whose playlist line was still being written is never deleted.
    - Part playlists and the index are read through `PartPlaylistReader`.
    - If `index.m3u8` is a final index, this is the finalize crash window (index written, record not yet Complete) or a reopen that died between its record write and the index delete; no recorder ran after the index. If a part has segments, re-finalize as in step 3 (the record becomes Complete with recomputed aggregates) and add to finished; otherwise log and skip, keeping the media.
+   - Clean the audio-only rendition (§7.6) by the same rules: delete its `*.tmp`, then its `*.m4s` and `init_*.mp4` named by neither an audio-only part playlist nor `audio/index.m3u8`. A rendition part playlist that is unreadable or not whole keeps every audio-only file, with a warning; a rendition never causes the session to be skipped.
    - Otherwise add `Resumable(Session, LastPart + 1, Complete: false)` to unfinished.
 5. Per watched channel:
    - For watched, unpaused channels, keep the newest unfinished session as `Unfinished`, even one without media yet; its next part still comes from the part files.
@@ -250,6 +251,14 @@ The supervisor maps `Unfinished` to `Idle.Resume` and `Finished` to `Idle.Finish
 - Custom chapters are rows in the record store's `CustomChapters` table (ADR-0014): id, session id, whole-second `StartSeconds`, `Title` (1–120 characters, trimmed), `CreatedAt` (UTC). Rows cascade when the session record is deleted (manual delete or retention) and never touch the Kept flag. `SessionRecord.CustomChapters` carries them.
 - `AddCustomChapterAsync`, `RenameCustomChapterAsync`, and `DeleteCustomChapterAsync` work on open and complete sessions under the session lock, then re-summarize the session and upsert the library entry, so open views get the new chapter list through `ILibraryView.Changed` without reloading playback. Rename and delete address a row by id within the session; an id from another session, or an automatic chapter, throws `KeyNotFoundException`.
 - `ChapterTimeline.Merge` orders all chapters by whole-second position (`0:00` allowed). Within one second automatic chapters come first in their own order, then custom chapters by `CreatedAt` (id breaks ties). A custom chapter has an empty `Game` and a `CustomId`.
+
+### 7.6 Audio-only rendition (ADR-0023, #435)
+
+- The recorder writes each part's sound again in the session's `audio/` folder, under the part's own file names (`docs/recorder-contract.md` §3). It is best effort: nothing about it can fail a part, a finalize, a refresh, or recovery.
+- A session **offers** audio-only mode when it has media and every media part with segments has an audio-only part playlist that reads whole and has segments (`AudioRendition.Covers`/`Match`). One missing part would leave a hole the media does not have, so the playhead could not carry across a switch.
+- `FinalizeAsync` stitches `audio/index.m3u8` from the matching audio-only parts, by the same rules and in the same order as `index.m3u8`, and deletes it when the session does not offer the rendition; a read or write failure is logged and the session finalizes without it. `ReopenAsync` deletes `audio/index.m3u8` with the session index.
+- `LiveIndex` builds the audio-only live body after each media publish, from `audio/`, with its own composition and snapshot. It publishes only while the parts cover the media. Only the newest media part may lag: while it does, the last body stays; once an earlier media part lacks its rendition, that part never gets one, so the body is withdrawn and the session stops offering the mode. A failing rendition keeps its last body and never touches the media's backoff.
+- `LiveIndex.Lookup(channel, id, PlaylistRendition.AudioOnly)` serves `audio/index.m3u8` for a Complete session that has one and the published audio-only body for a Recording session; anything else is `NotFound`, never a wait. `IAudioOnlyAvailability.AudioOnlyPlaylistUrl` (implemented by `LiveIndex`) answers the same question for the player payload; the answer is never stored.
 
 ## 8. Recording library
 

@@ -83,6 +83,73 @@ public sealed class RecorderJobTests : IDisposable
     }
 
     [Fact]
+    public async Task Records_an_audio_only_rendition_beside_the_part()
+    {
+        string ffmpeg = RequireFfmpeg();
+        Session session = NewSession();
+
+        (PartOutcome outcome, _) = await RunAsync(session, NewOptions(ffmpeg));
+
+        Assert.Equal(RecorderExitKind.Exited, outcome.Kind);
+        Assert.False(outcome.Failed);
+        string audio = Path.Combine(session.Directory, PartFiles.AudioFolder);
+        string playlistPath = Path.Combine(audio, PartFiles.Playlist(1));
+        string playlist = await File.ReadAllTextAsync(playlistPath);
+        Assert.Contains("#EXT-X-MAP:URI=\"init_001.mp4\"", playlist);
+        Assert.Contains("#EXT-X-ENDLIST", playlist);
+        Assert.NotEmpty(Directory.GetFiles(audio, "p001_*.m4s"));
+        Assert.Empty(Directory.GetFiles(audio, "*.tmp"));
+
+        string streams = await DescribeStreamsAsync(ffmpeg, playlistPath);
+        Assert.Contains("Audio: aac", streams, StringComparison.Ordinal);
+        Assert.DoesNotContain("Video:", streams, StringComparison.Ordinal);
+
+        // The rendition is not part of the part's own size.
+        Assert.Equal(PartFiles.TotalBytes(session.Directory, 1), outcome.Bytes);
+    }
+
+    [Fact]
+    public async Task A_stream_without_audio_still_records_its_part_and_has_no_rendition()
+    {
+        string ffmpeg = RequireFfmpeg();
+        Session session = NewSession();
+        RecorderOptions options = NewOptions(ffmpeg);
+        options.StreamlinkPath = FixturePath("fake-streamlink-video-only");
+
+        (PartOutcome outcome, IReadOnlyList<DvrEvent> events) = await RunAsync(session, options);
+
+        Assert.Equal(RecorderExitKind.Exited, outcome.Kind);
+        Assert.False(outcome.Failed);
+        Assert.Single(events.OfType<DvrEvent.PartProducingMedia>());
+        string playlistPath = Path.Combine(session.Directory, PartFiles.Playlist(1));
+        Assert.Contains("#EXT-X-ENDLIST", await File.ReadAllTextAsync(playlistPath));
+        await AssertPlayableAsync(ffmpeg, playlistPath);
+
+        string audio = Path.Combine(session.Directory, PartFiles.AudioFolder);
+        Assert.Empty(Directory.Exists(audio) ? Directory.GetFiles(audio, "*.m4s") : []);
+    }
+
+    [Fact]
+    public async Task A_leftover_audio_only_file_never_refuses_the_part_and_is_replaced()
+    {
+        string ffmpeg = RequireFfmpeg();
+        Session session = NewSession();
+        string audio = Directory.CreateDirectory(
+            Path.Combine(session.Directory, PartFiles.AudioFolder)).FullName;
+        string stale = Path.Combine(audio, "p001_00099.m4s");
+        await File.WriteAllTextAsync(stale, "left by an earlier run");
+
+        (PartOutcome outcome, IReadOnlyList<DvrEvent> events) = await RunAsync(
+            session, NewOptions(ffmpeg));
+
+        Assert.DoesNotContain("already exists", outcome.Detail, StringComparison.Ordinal);
+        Assert.False(outcome.Failed);
+        Assert.Single(events.OfType<DvrEvent.PartProducingMedia>());
+        Assert.False(File.Exists(stale), "the earlier run's audio-only file must not mix into this part");
+        Assert.NotEmpty(Directory.GetFiles(audio, "p001_*.m4s"));
+    }
+
+    [Fact]
     public async Task Existing_part_is_reported_without_starting_processes_or_overwriting_any_file()
     {
         Session session = NewSession();
@@ -1507,6 +1574,29 @@ public sealed class RecorderJobTests : IDisposable
     private static string FixturePath(string name) => TestPaths.FixturePath(name);
 
     private static string? FindExecutable(string executable) => TestPaths.FindExecutable(executable);
+
+    /// <summary>FFmpeg's description of the input's streams (it exits non-zero with no output).</summary>
+    private static async Task<string> DescribeStreamsAsync(string ffmpeg, string playlistPath)
+    {
+        using var process = new Process
+        {
+            StartInfo = new ProcessStartInfo(ffmpeg)
+            {
+                RedirectStandardError = true,
+                RedirectStandardOutput = true,
+                UseShellExecute = false,
+            },
+        };
+        process.StartInfo.ArgumentList.Add("-hide_banner");
+        process.StartInfo.ArgumentList.Add("-i");
+        process.StartInfo.ArgumentList.Add(playlistPath);
+        process.Start();
+        Task<string> stdout = process.StandardOutput.ReadToEndAsync();
+        string stderr = await process.StandardError.ReadToEndAsync();
+        await stdout;
+        await process.WaitForExitAsync();
+        return stderr;
+    }
 
     private static async Task AssertPlayableAsync(string ffmpeg, string playlistPath)
     {

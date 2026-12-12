@@ -13,6 +13,12 @@ public static class LiveIndexEndpoint
 {
     public const string Route = "/media/{channel}/{id}/index.m3u8";
 
+    /// <summary>
+    /// The audio-only rendition's playlist (ADR-0023), beside the audio-only part playlists in the
+    /// session's <c>audio</c> folder. A 404 means the session does not offer audio-only mode.
+    /// </summary>
+    public const string AudioOnlyRoute = "/media/{channel}/{id}/audio/index.m3u8";
+
     /// <summary>Marks a 200 body that is last-known-good rather than freshly refreshed.</summary>
     public const string StaleHeaderName = "X-StreamKeepr-Stale";
 
@@ -21,6 +27,23 @@ public static class LiveIndexEndpoint
     public static Task<IResult> HandleAsync(
         string channel,
         string id,
+        HttpContext context,
+        LiveIndex liveIndex,
+        ILoggerFactory loggers) =>
+        Handle(channel, id, PlaylistRendition.Media, context, liveIndex, loggers);
+
+    public static Task<IResult> HandleAudioOnlyAsync(
+        string channel,
+        string id,
+        HttpContext context,
+        LiveIndex liveIndex,
+        ILoggerFactory loggers) =>
+        Handle(channel, id, PlaylistRendition.AudioOnly, context, liveIndex, loggers);
+
+    private static Task<IResult> Handle(
+        string channel,
+        string id,
+        PlaylistRendition rendition,
         HttpContext context,
         LiveIndex liveIndex,
         ILoggerFactory loggers)
@@ -42,7 +65,7 @@ public static class LiveIndexEndpoint
         // Playlists change while recording; this applies to 404s as well.
         context.Response.Headers.CacheControl = "no-cache";
 
-        IResult result = liveIndex.Lookup(channel, id) switch
+        IResult result = liveIndex.Lookup(channel, id, rendition) switch
         {
             LiveIndexLookup.NotFound => Results.NotFound(),
             LiveIndexLookup.Unavailable unavailable =>

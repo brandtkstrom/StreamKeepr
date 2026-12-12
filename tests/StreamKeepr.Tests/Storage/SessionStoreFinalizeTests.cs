@@ -277,4 +277,93 @@ public sealed class SessionStoreFinalizeTests
         var manifest = await context.Store.TryLoadAsync(context.Scope, CancellationToken.None);
         Assert.Equal(SessionStatus.Recording, manifest!.Status);
     }
+
+    [Fact]
+    public async Task Finalize_stitches_the_audio_only_rendition_and_counts_it_in_the_size()
+    {
+        using var context = new SessionStoreTestContext();
+        WriteTwoPartsWithAudio(context);
+
+        await context.Store.OpenAsync(context.Session, context.Live, CancellationToken.None);
+        await context.Store.FinalizeAsync(context.Session, CancellationToken.None);
+
+        string audio = await File.ReadAllTextAsync(context.AudioIndexPath);
+        Assert.Contains("#EXT-X-MAP:URI=\"init_001.mp4\"", audio, StringComparison.Ordinal);
+        Assert.Contains("#EXT-X-MAP:URI=\"init_002.mp4\"", audio, StringComparison.Ordinal);
+        Assert.Equal(1, SessionStoreTestContext.Occurrences(audio, "#EXT-X-DISCONTINUITY"));
+        Assert.EndsWith("#EXT-X-ENDLIST\n", audio, StringComparison.Ordinal);
+        Assert.True(
+            audio.IndexOf("p001_00001.m4s", StringComparison.Ordinal)
+            < audio.IndexOf("p002_00001.m4s", StringComparison.Ordinal));
+        Assert.False(File.Exists(context.AudioIndexPath + ".tmp"));
+
+        // Media: two 3-byte inits, 10 + 20 bytes of segments and the index. Audio-only: two
+        // 2-byte inits, 4 + 4 bytes of segments and its index.
+        var manifest = await context.Store.TryLoadAsync(context.Scope, CancellationToken.None);
+        long media = 3 + 3 + 10 + 20 + new FileInfo(context.IndexPath).Length;
+        long rendition = 2 + 2 + 4 + 4 + new FileInfo(context.AudioIndexPath).Length;
+        Assert.Equal(media + rendition, manifest!.SizeBytes);
+    }
+
+    [Fact]
+    public async Task Finalize_writes_no_audio_only_index_when_a_media_part_lacks_its_rendition()
+    {
+        using var context = new SessionStoreTestContext();
+        WriteTwoPartsWithAudio(context);
+        File.Delete(context.AudioPartPath(2));
+
+        await context.Store.OpenAsync(context.Session, context.Live, CancellationToken.None);
+        await context.Store.FinalizeAsync(context.Session, CancellationToken.None);
+
+        Assert.True(File.Exists(context.IndexPath));
+        Assert.False(File.Exists(context.AudioIndexPath));
+    }
+
+    [Fact]
+    public async Task Finalize_writes_no_audio_only_index_when_a_rendition_part_is_not_whole()
+    {
+        using var context = new SessionStoreTestContext();
+        WriteTwoPartsWithAudio(context);
+
+        // The audio-only output stopped mid-write; the media is unaffected and still publishes.
+        string audio = await File.ReadAllTextAsync(context.AudioPartPath(2));
+        await File.WriteAllTextAsync(context.AudioPartPath(2), audio[..^1]);
+
+        await context.Store.OpenAsync(context.Session, context.Live, CancellationToken.None);
+        await context.Store.FinalizeAsync(context.Session, CancellationToken.None);
+
+        Assert.True(File.Exists(context.IndexPath));
+        Assert.False(File.Exists(context.AudioIndexPath));
+        var manifest = await context.Store.TryLoadAsync(context.Scope, CancellationToken.None);
+        Assert.Equal(SessionStatus.Complete, manifest!.Status);
+    }
+
+    [Fact]
+    public async Task Reopen_removes_the_audio_only_index_with_the_session_index()
+    {
+        using var context = new SessionStoreTestContext();
+        WriteTwoPartsWithAudio(context);
+        await context.Store.OpenAsync(context.Session, context.Live, CancellationToken.None);
+        await context.Store.FinalizeAsync(context.Session, CancellationToken.None);
+        Assert.True(File.Exists(context.AudioIndexPath));
+
+        await context.Store.ReopenAsync(context.Session, CancellationToken.None);
+
+        Assert.False(File.Exists(context.IndexPath));
+        Assert.False(File.Exists(context.AudioIndexPath));
+    }
+
+    private static void WriteTwoPartsWithAudio(SessionStoreTestContext context)
+    {
+        string[] first = PlaylistTestData.Segment("p001_00001.m4s", "2026-11-10T16:35:00Z", 1.5);
+        string[] second = PlaylistTestData.Segment("p002_00001.m4s", "2026-11-10T16:35:03Z", 2.5);
+        context.WritePart(1, first);
+        context.WritePart(2, second);
+        context.WriteSegment(1, 1, 10);
+        context.WriteSegment(2, 1, 20);
+        context.WriteAudioPart(1, first);
+        context.WriteAudioPart(2, second);
+        context.WriteAudioSegment(1, 1);
+        context.WriteAudioSegment(2, 1);
+    }
 }

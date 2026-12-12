@@ -55,6 +55,25 @@ public sealed class PartFilesTests : IDisposable
     }
 
     [Fact]
+    public void Delete_also_removes_the_parts_audio_only_rendition()
+    {
+        string audio = Directory.CreateDirectory(Path.Combine(_directory, PartFiles.AudioFolder)).FullName;
+        string[] targetFiles = ["p001.m3u8", "p001.m3u8.tmp", "p001_00000.m4s", "init_001.mp4"];
+        string[] otherFiles = ["p002.m3u8", "p002_00000.m4s", "init_002.mp4", "index.m3u8"];
+
+        foreach (string file in targetFiles.Concat(otherFiles))
+            File.WriteAllText(Path.Combine(audio, file), file);
+
+        PartFiles.Delete(_directory, 1);
+
+        foreach (string file in targetFiles)
+            Assert.False(File.Exists(Path.Combine(audio, file)), $"audio/{file} should be deleted");
+
+        foreach (string file in otherFiles)
+            Assert.True(File.Exists(Path.Combine(audio, file)), $"audio/{file} should be kept");
+    }
+
+    [Fact]
     public void Delete_does_nothing_when_the_directory_is_missing()
     {
         PartFiles.Delete(Path.Combine(_directory, "missing"), 1);
@@ -73,6 +92,40 @@ public sealed class PartFilesTests : IDisposable
 
         Assert.True(PartFiles.Exists(_directory, 1));
         Assert.False(PartFiles.Exists(_directory, 2));
+    }
+
+    [Theory]
+    [InlineData("p001.m3u8")]
+    [InlineData("p001_00000.m4s")]
+    [InlineData("init_001.mp4.tmp")]
+    public void Exists_ignores_a_leftover_audio_only_rendition_which_DeleteAudioOnly_removes(string file)
+    {
+        string audio = Directory.CreateDirectory(Path.Combine(_directory, PartFiles.AudioFolder)).FullName;
+        File.WriteAllText(Path.Combine(audio, file), file);
+        File.WriteAllText(Path.Combine(audio, "p002_00000.m4s"), "other part");
+        File.WriteAllText(Path.Combine(_directory, "p001_00000.m4s"), "media");
+
+        Assert.True(PartFiles.Exists(_directory, 1));
+        File.Delete(Path.Combine(_directory, "p001_00000.m4s"));
+        Assert.False(PartFiles.Exists(_directory, 1));
+
+        File.WriteAllText(Path.Combine(_directory, "init_001.mp4"), "media");
+        PartFiles.DeleteAudioOnly(_directory, 1);
+
+        Assert.False(File.Exists(Path.Combine(audio, file)));
+        Assert.True(File.Exists(Path.Combine(audio, "p002_00000.m4s")));
+        Assert.True(File.Exists(Path.Combine(_directory, "init_001.mp4")));
+    }
+
+    [Fact]
+    public void The_audio_only_rendition_never_counts_toward_the_parts_media()
+    {
+        string audio = Directory.CreateDirectory(Path.Combine(_directory, PartFiles.AudioFolder)).FullName;
+        File.WriteAllText(Path.Combine(audio, "init_001.mp4"), "1234");
+        File.WriteAllText(Path.Combine(audio, "p001_00000.m4s"), "123456");
+
+        Assert.False(PartFiles.HasSegments(_directory, 1));
+        Assert.Equal(0, PartFiles.TotalBytes(_directory, 1));
     }
 
     [Fact]
