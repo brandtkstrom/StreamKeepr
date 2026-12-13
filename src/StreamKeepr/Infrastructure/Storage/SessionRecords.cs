@@ -1,4 +1,5 @@
 using System.Collections.Immutable;
+using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using StreamKeepr.Domain;
 using StreamKeepr.Infrastructure.Records;
@@ -65,9 +66,31 @@ internal sealed class SessionRecords(IDbContextFactory<RecordStoreDbContext> con
     }
 
     /// <summary>
+    /// The id of the session already recording a broadcast, or <c>null</c> when it has none. A
+    /// stream id names one broadcast, so this answers whether <paramref name="session"/> may open.
+    /// Callers that create a folder check this first: a refused session must not leave one behind.
+    /// </summary>
+    public async Task<string?> FindIdForStreamAsync(
+        string channel, string streamId, CancellationToken ct)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(channel);
+        ArgumentException.ThrowIfNullOrWhiteSpace(streamId);
+
+        await using RecordStoreDbContext db = await contexts.CreateDbContextAsync(ct);
+        return await ForStream(db, channel, streamId)
+            .OrderBy(session => session.StartedAt)
+            .ThenBy(session => session.Id)
+            .Select(session => session.Id)
+            .FirstOrDefaultAsync(ct);
+    }
+
+    /// <summary>
     /// Inserts a Recording session and its metadata history in one transaction. An
     /// <paramref name="endedAt"/> is kept for the finalize that follows (Mock seeding only).
     /// </summary>
+    /// <exception cref="DuplicateStreamSessionException">
+    /// <paramref name="session"/> claims a broadcast that another session already records.
+    /// </exception>
     public async Task CreateAsync(
         Session session,
         IReadOnlyList<MetadataChange> metadata,
@@ -78,6 +101,15 @@ internal sealed class SessionRecords(IDbContextFactory<RecordStoreDbContext> con
             throw new ArgumentException("A session starts with at least one metadata entry.", nameof(metadata));
 
         await using RecordStoreDbContext db = await contexts.CreateDbContextAsync(ct);
+        if (await ForStream(db, session.Channel, session.StreamId)
+                .OrderBy(row => row.StartedAt)
+                .ThenBy(row => row.Id)
+                .Select(row => row.Id)
+                .FirstOrDefaultAsync(ct) is { } existingId)
+        {
+            throw new DuplicateStreamSessionException(session, existingId);
+        }
+
         db.Sessions.Add(new SessionRow
         {
             Id = session.Id,
@@ -88,8 +120,61 @@ internal sealed class SessionRecords(IDbContextFactory<RecordStoreDbContext> con
             EndedAt = endedAt,
         });
         db.SessionMetadataChanges.AddRange(metadata.Select(change => ToRow(session.Id, change)));
-        await db.SaveChangesAsync(ct);
+
+        try
+        {
+            await db.SaveChangesAsync(ct);
+        }
+        catch (DbUpdateException exception) when (IsUniqueViolation(exception))
+        {
+            // The check above and this insert are not one atomic step, so a concurrent start can win
+            // in between; the unique index then refuses the row. Report it as the duplicate the check
+            // would have caught, and rethrow anything the index was not about.
+            db.ChangeTracker.Clear();
+            string? winner = await ForStream(db, session.Channel, session.StreamId)
+                .OrderBy(row => row.StartedAt)
+                .ThenBy(row => row.Id)
+                .Select(row => row.Id)
+                .FirstOrDefaultAsync(ct);
+
+            if (winner is null)
+            {
+                throw;
+            }
+
+            throw new DuplicateStreamSessionException(session, winner);
+        }
     }
+
+    /// <summary>
+    /// The sessions that claim one broadcast. The single expression of the uniqueness rule, so the
+    /// pre-insert refusal and the pre-folder check in <see cref="SessionStore"/> cannot diverge.
+    /// </summary>
+    private static IQueryable<SessionRow> ForStream(
+        RecordStoreDbContext db, string channel, string streamId) =>
+        db.Sessions.Where(session => session.Channel == channel && session.StreamId == streamId);
+
+    /// <summary>
+    /// The start time of the session already recording this broadcast, if there is one. Uses
+    /// <see cref="ForStream"/> so it names the same session the refusal would.
+    /// </summary>
+    public async Task<DateTimeOffset?> FindStartedAtForStreamAsync(
+        string channel, string streamId, CancellationToken ct)
+    {
+        await using RecordStoreDbContext db = await contexts.CreateDbContextAsync(ct);
+        SessionRow? row = await ForStream(db, channel, streamId)
+            .OrderBy(session => session.StartedAt)
+            .FirstOrDefaultAsync(ct);
+        return row is null ? null : row.StartedAt;
+    }
+
+    /// <summary>
+    /// Whether a write was refused because a unique index already held the value. SQLite reports 2067
+    /// (<c>SQLITE_CONSTRAINT_UNIQUE</c>) as the extended code; the primary code is the generic
+    /// constraint failure, which a check constraint would match just as well.
+    /// </summary>
+    private static bool IsUniqueViolation(DbUpdateException exception) =>
+        exception.InnerException is SqliteException { SqliteExtendedErrorCode: 2067 };
 
     public async Task AppendMetadataAsync(string sessionId, MetadataChange change, CancellationToken ct)
     {

@@ -20,7 +20,9 @@ public sealed class RecordingCardTests
             durationSec: 3725, title: "Late-night speedrun practice", category: "Speedrunning"));
 
         IElement link = cut.Find("a");
-        Assert.Equal("/r/r%201?autoplay=1", link.GetAttribute("href"));
+        // The link addresses the broadcast, not the record: the record id has a space in it and
+        // would need escaping, while the stream id is what the streamer shares.
+        Assert.Equal("/r/nightjar_tv/431290118?autoplay=1", link.GetAttribute("href"));
         // The same data-state words as the drawer rows.
         Assert.Equal("rec", link.GetAttribute("data-state"));
         Assert.Equal("Late-night speedrun practice, Nightjar TV, recording", AccessibleName(link));
@@ -164,10 +166,11 @@ public sealed class RecordingCardTests
         string title = "Recording",
         string? category = "Game",
         string login = "nightjar_tv",
-        string? thumbnail = null) =>
+        string? thumbnail = null,
+        string streamId = "431290118") =>
         new(id, login, title, category, startedAt ?? Now.AddHours(-1), null, durationSec, state,
             4, state == RecordingState.Partial ? 2 : 1, null, thumbnail, $"/media/{login}/{id}/index.m3u8",
-            resumeSec, Array.Empty<Chapter>());
+            resumeSec, Array.Empty<Chapter>(), StreamId: streamId);
 
     private static BunitContext CreateContext()
     {

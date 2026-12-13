@@ -115,7 +115,11 @@ public sealed class LibrarySearchTests
         IRenderedComponent<LibraryDrawer> cut = context.Render<LibraryDrawer>();
         cut.Find("[data-library-channel='ann']").Click();
 
-        Assert.Equal("/r/r1?q=chef&sort=oldest&autoplay=1", cut.Find("a[data-recording-id='r1']").GetAttribute("href"));
+        // The link keeps the view's query and adds the canonical watch path, so a selection does
+        // not reset the filter the viewer set up.
+        Assert.Equal(
+            "/r/ann/431290118?q=chef&sort=oldest&autoplay=1",
+            cut.Find("a[data-recording-id='r1']").GetAttribute("href"));
     }
 
     [Fact]
@@ -213,7 +217,7 @@ public sealed class LibrarySearchTests
             new RecordingView(
                 "r1", "ann", "Night chef special", "Food", Now.AddHours(-2), Now.AddHours(-1),
                 3600, RecordingState.Saved, 8, 1, 1024, null, "/media/ann/r1/index.m3u8",
-                null, []),
+                null, [], StreamId: "431290118"),
         ];
         return view;
     }

@@ -154,7 +154,7 @@ public sealed class ShellJourneyTests(MockAppFixture app)
 
         string id = await row.GetAttributeAsync("data-recording-id") ?? "";
         await row.ClickAsync();
-        await Journey.WaitForUrlAsync(page, url => new Uri(url).AbsolutePath == $"/r/{id}", 30_000);
+        await Journey.WaitForUrlAsync(page, url => Journey.IsRecordingUrl(url, id), 30_000);
         await ExpandLibraryOnWatchPageAsync(page);
 
         // Picking it closed the column; reopened, the row is marked current.
@@ -255,7 +255,7 @@ public sealed class ShellJourneyTests(MockAppFixture app)
         string firstId = (await first.GetAttributeAsync("data-recording-id"))!;
         await first.ClickAsync();
         await Journey.WaitForUrlAsync(
-            page, url => url.EndsWith($"/r/{firstId}", StringComparison.Ordinal), 30_000);
+            page, url => Journey.IsRecordingUrl(url, firstId), 30_000);
         await ExpandLibraryOnWatchPageAsync(page);
 
         ILocator details = page.Locator("[data-slot='details'] [data-recording-details]");
@@ -366,7 +366,7 @@ public sealed class ShellJourneyTests(MockAppFixture app)
         string secondId = (await second.GetAttributeAsync("data-recording-id"))!;
         await second.ClickAsync();
         await Journey.WaitForUrlAsync(
-            page, url => url.EndsWith($"/r/{secondId}", StringComparison.Ordinal), 30_000);
+            page, url => Journey.IsRecordingUrl(url, secondId), 30_000);
         await page.WaitForFunctionAsync(
             "() => document.querySelector('[data-details-title]').textContent.trim().startsWith('Co-op horror night')",
             null,

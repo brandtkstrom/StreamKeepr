@@ -77,6 +77,28 @@ public sealed class SessionStoreRecordTests
     }
 
     [Fact]
+    public async Task Open_reports_the_part_after_the_last_one_the_folder_holds()
+    {
+        using var context = new SessionStoreTestContext();
+
+        Assert.Equal(
+            new SessionOpen(Reopened: false, NextPart: 1),
+            await context.Store.OpenAsync(context.Session, context.Live, CancellationToken.None));
+
+        context.WritePart(1, PlaylistTestData.Segment(
+            "p001_00001.m4s", "2026-11-10T16:30:00Z", 6));
+        context.WritePart(2, PlaylistTestData.Segment(
+            "p002_00002.m4s", "2026-11-10T16:30:06Z", 6));
+
+        SessionOpen reopened = await context.Store.OpenAsync(
+            context.Session, context.Live, CancellationToken.None);
+
+        // Part one is occupied: restarting there would record over media the session still holds.
+        Assert.True(reopened.Reopened);
+        Assert.Equal(3, reopened.NextPart);
+    }
+
+    [Fact]
     public async Task Open_reopens_an_existing_session_instead_of_overwriting_it()
     {
         using var context = new SessionStoreTestContext();

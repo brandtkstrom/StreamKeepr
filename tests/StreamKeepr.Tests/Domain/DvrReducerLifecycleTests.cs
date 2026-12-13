@@ -114,6 +114,24 @@ public sealed class DvrReducerLifecycleTests
     }
 
     [Fact]
+    public void Session_reopened_parks_the_recorder_on_the_part_the_store_reported()
+    {
+        var live = DomainTestData.Live();
+        var session = DomainTestData.Resumable(live).Session;
+        var recording = new DvrState.Recording(
+            session, new JobId(session.Id, 1), live, Attempt: 0, HasMedia: false, Streak: 0);
+
+        var step = DvrReducer.Transition(
+            recording, new DvrEvent.SessionReopened(session, 4), DomainTestData.Settings);
+
+        // Part one is taken, so the recorder is parked where the folder ends and retries name the
+        // part after it.
+        var parked = Assert.IsType<DvrState.Recording>(step.Next);
+        Assert.Equal(4, parked.Job.Part);
+        Assert.Empty(step.Commands);
+    }
+
+    [Fact]
     public void Stop_while_cooling_down_without_a_resumable_enters_paused()
     {
         var cooling = new DvrState.CoolingDown(

@@ -34,12 +34,12 @@ public sealed class LibraryDrawerTests
 
         view.RecordingsByLogin["live"] =
         [
-            Recording("r1", "live", RecordingState.Recording, Now.AddMinutes(-5)),
-            Recording("r2", "live", RecordingState.Saved, Now.AddDays(-2)),
+            Recording("r1", "live", RecordingState.Recording, Now.AddMinutes(-5), streamId: "431290118"),
+            Recording("r2", "live", RecordingState.Saved, Now.AddDays(-2), streamId: "431290119"),
         ];
         view.RecordingsByLogin["idle"] =
         [
-            Recording("r3", "idle", RecordingState.Saved, Now.AddDays(-3)),
+            Recording("r3", "idle", RecordingState.Saved, Now.AddDays(-3), streamId: "431290120"),
         ];
 
         await using BunitContext context = CreateContext(view);
@@ -56,7 +56,7 @@ public sealed class LibraryDrawerTests
 
         Open(cut, "live");
         Assert.Equal(2, cut.FindAll("a[data-recording-id]").Count);
-        Assert.Equal("/r/r1?autoplay=1", cut.Find("a[data-recording-id='r1']").GetAttribute("href"));
+        Assert.Equal("/r/live/431290118?autoplay=1", cut.Find("a[data-recording-id='r1']").GetAttribute("href"));
     }
 
     [Fact]
@@ -277,6 +277,33 @@ public sealed class LibraryDrawerTests
             Assert.Equal("true", cut.Find("[data-recording-id='r1']").GetAttribute("aria-current"));
             Assert.Null(cut.Find("[data-recording-id='r2']").GetAttribute("aria-current"));
         });
+    }
+
+    [Fact]
+    public async Task Marks_the_row_current_from_a_broadcast_address()
+    {
+        var view = new TestLibraryView
+        {
+            StreamerItems = [Streamer("alpha", "Alpha", recording: false, count: 2, last: Now)],
+        };
+        view.RecordingsByLogin["alpha"] =
+        [
+            Recording("r1", "alpha", RecordingState.Saved, Now.AddHours(-1), streamId: "111"),
+            Recording("r2", "alpha", RecordingState.Saved, Now.AddHours(-2), streamId: "222"),
+        ];
+        view.FindById["r1"] = view.RecordingsByLogin["alpha"][0];
+        view.FindById["r2"] = view.RecordingsByLogin["alpha"][1];
+
+        await using BunitContext context = CreateContext(view);
+        NavigationManager navigation = context.Services.GetRequiredService<NavigationManager>();
+        // The address links carry: a recording is shared by its broadcast, not by its record id.
+        navigation.NavigateTo("/r/alpha/222");
+
+        IRenderedComponent<LibraryDrawer> cut = context.Render<LibraryDrawer>();
+        Open(cut, "alpha");
+
+        Assert.Equal("true", cut.Find("[data-recording-id='r2']").GetAttribute("aria-current"));
+        Assert.Null(cut.Find("[data-recording-id='r1']").GetAttribute("aria-current"));
     }
 
     [Fact]
@@ -654,7 +681,8 @@ public sealed class LibraryDrawerTests
         string login,
         RecordingState state,
         DateTimeOffset startedAt,
-        int parts = 1)
+        int parts = 1,
+        string streamId = "431290118")
     {
         bool incomplete = state is RecordingState.Recording or RecordingState.Reconnecting;
 
@@ -673,7 +701,8 @@ public sealed class LibraryDrawerTests
             ThumbnailUrl: null,
             PlaylistUrl: $"/media/{login}/{id}/index.m3u8",
             ResumeSec: null,
-            Chapters: []);
+            Chapters: [],
+            StreamId: streamId);
     }
 }
 
@@ -721,6 +750,14 @@ internal sealed class TestLibraryView : ILibraryView
     ];
 
     public RecordingView? Find(string id) => FindById.GetValueOrDefault(id);
+
+    /// <summary>Stand-in for the real stream-id index: every seeded recording, by its stream id.</summary>
+    public RecordingView? FindByStreamId(string streamId) =>
+        RecordingsByLogin.Values
+            .SelectMany(recordings => recordings)
+            .Concat(FindById.Values)
+            .FirstOrDefault(recording =>
+                string.Equals(recording.StreamId, streamId, StringComparison.Ordinal));
 
     public void RaiseChanged() => Changed?.Invoke();
 

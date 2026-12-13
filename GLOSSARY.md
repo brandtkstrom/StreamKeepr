@@ -307,3 +307,7 @@ _Avoid_: Metadata chapter, stream chapter, Twitch chapter
 **Custom chapter**:
 A chapter created by a signed-in admin at a chosen playback position on an open or complete session. Custom chapters are shared by every viewer, carry a title with no game, and can be renamed or deleted.
 _Avoid_: User chapter, manual chapter, bookmark, pin
+
+**Watch URL**:
+A recording's address, `/r/{channel}/{streamId}`: the channel it was recorded from, then the broadcast's Twitch stream ID. The stream ID is what the address means, so it survives the session's internal record id and never points at another broadcast. The older `/r/{id}` form stays valid and redirects to it permanently; a recording recorded before stream IDs were stored keeps that older form as its address.
+_Avoid_: Deep link, playback page, player URL, watch page (that is the screen; the watch URL is its address)

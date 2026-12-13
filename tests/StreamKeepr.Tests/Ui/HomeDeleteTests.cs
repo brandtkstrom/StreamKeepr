@@ -24,7 +24,8 @@ public sealed class HomeDeleteTests
 
         var snackbars = context.Services.GetRequiredService<MudBlazor.ISnackbar>();
         Assert.Equal("Recording deleted", snackbars.CurrentMessage());
-        Assert.EndsWith("/r/r2", navigation.Uri, StringComparison.Ordinal);
+        // The next one opens at its own canonical address, not at the deleted recording's.
+        Assert.EndsWith("/r/ann/431290119", navigation.Uri, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -60,8 +61,8 @@ public sealed class HomeDeleteTests
 
     private static void SetLibrary(TestLibraryView view)
     {
-        RecordingView first = VideoPlayerTests.Recording("r1", "First");
-        RecordingView second = VideoPlayerTests.Recording("r2", "Second");
+        RecordingView first = VideoPlayerTests.Recording("r1", "First", streamId: "431290118");
+        RecordingView second = VideoPlayerTests.Recording("r2", "Second", streamId: "431290119");
         view.FindById["r1"] = first;
         view.FindById["r2"] = second;
         view.RecordingsByLogin["ann"] = [first, second];

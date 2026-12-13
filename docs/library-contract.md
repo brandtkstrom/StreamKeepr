@@ -138,7 +138,7 @@ Timings include Playwright round trips, so they err slow. Budgets are several ti
 
 ## 10. Home rows
 
-`Home` renders `HomeRows` at `/` when no recording is open; a watch page (`/r/{id}`) has no rows.
+`Home` renders `HomeRows` at `/` when no recording is open; a watch address (`/r/{channel}/{streamId}`, or the older `/r/{id}`) has no rows.
 
 - **Recording now** holds every open session (`state=recording`: `Recording` and `Reconnecting`), never truncated. **Recent recordings** holds the 20 newest complete sessions (`state=saved`: `Saved` and `Partial`). Both come from `ILibraryView.AllRecordings`, which merges every streamer's matching recordings in the library's order (§3: `StartedAt` descending, ties by `Id`).
 - The rows re-read the library on `ILibraryView.Changed`, so a session moves from the first row to the second when it completes, without a reload.
@@ -147,7 +147,7 @@ Timings include Playwright round trips, so they err slow. Budgets are several ti
 - While `IsLoaded` is false, each row shows three `MudSkeleton` cards (`[data-card-skeleton]`, hidden from assistive technology).
 - "Show all" calls `AppShell.ShowLibraryAsync("/?state=saved")` (the shell cascades itself to the page): it navigates and then opens the library (over the page Md and up, the temporary drawer below Md). Outside the shell it only navigates.
 - Rows scroll sideways and never wrap (`scroll-snap-type: x`, `space-4` gap); the page itself never scrolls sideways, and the main column has no width cap on Home. Cards are 360px in Recording now and 264px in Recent recordings; below Md (960px) they are 85% and 60% of the screen width (`vw`: there is no persistent drawer below Md).
-- `RecordingCard` is a real link to `/r/{id}?autoplay=1` (`data-recording-id`, `data-state` = the drawer row's `rec`/`reconnecting`/`partial`/`saved`, from `RecordingStates.Hook`, `data-card-size` = `large`/`default`); selecting a card opens the recording playing once (player contract §4). Its name comes from its content: the title, then a visually hidden ", streamer, state" ("Late-night speedrun practice, Nightjar TV, recording"). The thumbnail (latest frame, lazy, or `Movie` on `surface-raised`; REC or Reconnecting chip top left; the timecode duration, elapsed while open; a 3px strip, full `rec` while open or `player-accent` to `ResumeSec` when it is above 0) is `aria-hidden`. The body has the decorative `ChannelAvatar` (32px), the title (`subtitle2`, `subtitle1` at Medium on large cards, two lines) and the meta line, which is the link's `aria-describedby`: "Name · Category · Started 9:04 PM" while open, "Name · Yesterday, 8:30 PM" once complete, in the viewer's time zone and the drawer's 12-hour time. A Partial chip sits under the meta line; Saved has none.
+- `RecordingCard` is a real link to the recording's `AddressPath` with `?autoplay=1` — the watch URL `/r/{channel}/{streamId}`, or `/r/{id}` for a recording recorded before stream IDs were stored (`data-recording-id`, `data-state` = the drawer row's `rec`/`reconnecting`/`partial`/`saved`, from `RecordingStates.Hook`, `data-card-size` = `large`/`default`); selecting a card opens the recording playing once (player contract §4). Its name comes from its content: the title, then a visually hidden ", streamer, state" ("Late-night speedrun practice, Nightjar TV, recording"). The thumbnail (latest frame, lazy, or `Movie` on `surface-raised`; REC or Reconnecting chip top left; the timecode duration, elapsed while open; a 3px strip, full `rec` while open or `player-accent` to `ResumeSec` when it is above 0) is `aria-hidden`. The body has the decorative `ChannelAvatar` (32px), the title (`subtitle2`, `subtitle1` at Medium on large cards, two lines) and the meta line, which is the link's `aria-describedby`: "Name · Category · Started 9:04 PM" while open, "Name · Yesterday, 8:30 PM" once complete, in the viewer's time zone and the drawer's 12-hour time. A Partial chip sits under the meta line; Saved has none.
 
 ## 11. Test matrix
 
@@ -162,14 +162,13 @@ bUnit:
 
 Vitest:
 
-- `library-keys.js` channel and row movement, select and focus-in, back, Delete, focus after delete, the deleted row's collapse (and none after Cancel or under reduced motion), the current row scrolled into view; `shortcuts.js` `/`/Esc and editable guards; search debounce; `LibraryDrawer.razor.js` focus once present.
+- `library-keys.js` channel and row movement, select and focus-in, back, Delete, focus after delete, the deleted row's collapse (and none after Cancel or under reduced motion), the current row scrolled into view; `shortcuts.js` `/`/Esc and editable guards; search debounce; `LibraryDrawer.razor.js` focus once present; `HomeRows.razor.js` `scrollRow` (both directions, reduced motion, a missing row).
 
 Playwright:
 
 - Drawer expand/rail/theater; search debounce/highlight/clear; filters; sort; keyboard channels and pane; the wide prompt; the rail pick clearing a stale search/state; row delete visible without hover; reload restores `sk-ui`/URL; live update/reconnect note; axe clean; keyboard-only.
 - Home: an open session stopped from another tab moves from Recording now to Recent recordings without a reload; at 375 a touch swipe scrolls a row with no sideways page or main-column scroll and the cards are 85%/60% of the screen; at 1280 the chevron pages the row; Show all opens the Saved library at 1280 and 375; axe clean.
 
-Vitest: `HomeRows.razor.js` `scrollRow` (both directions, reduced motion, a missing row).
 - No visual regression; it is dropped for now (#106).
 
 No automatic retries; flaky tests are fixed or quarantined per the testing contract.

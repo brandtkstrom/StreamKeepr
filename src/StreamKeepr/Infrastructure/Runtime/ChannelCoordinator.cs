@@ -211,13 +211,37 @@ public sealed class ChannelCoordinator
         // A failed open must suppress the StartRecorder that follows it in the same step.
         bool skipRecorder = false;
 
+        // Set when the store reports that the session already holds parts: the recorder must start
+        // at that part, and the reducer has been parked on it so retries name the part after it.
+        (string SessionId, int Part)? reopenedPart = null;
+
         foreach (DvrCommand command in commands)
         {
             switch (command)
             {
                 case DvrCommand.OpenSession open:
+                    SessionOpen? opened = null;
                     skipRecorder = await TrySessionCommandAsync(
-                        () => _store.OpenAsync(open.Session, open.Stream, ct), "open", ct);
+                        async () =>
+                        {
+                            opened = await _store.OpenAsync(open.Session, open.Stream, ct);
+                        },
+                        "open",
+                        ct);
+
+                    // The store is the authority on whether this broadcast already has parts. When it
+                    // does, the reducer's part one is wrong, so it adopts the part the folder ends at.
+                    if (!skipRecorder && opened is { Reopened: true } known)
+                    {
+                        _state = DvrReducer
+                            .Transition(
+                                _state,
+                                new DvrEvent.SessionReopened(open.Session, known.NextPart),
+                                _settings)
+                            .Next;
+                        _status.Applied(_channel, null, _state, _clock.GetUtcNow());
+                        reopenedPart = (open.Session.Id, known.NextPart);
+                    }
                     break;
 
                 case DvrCommand.ReopenSession reopen:
@@ -245,17 +269,23 @@ public sealed class ChannelCoordinator
                     break; // A stale stop for a job that already ended.
 
                 case DvrCommand.StartRecorder start:
+                    JobId job = reopenedPart is { } reopened
+                        && reopened.SessionId == start.Job.SessionId
+                        ? new JobId(start.Job.SessionId, reopened.Part)
+                        : start.Job;
+                    reopenedPart = null;
+
                     if (skipRecorder)
                     {
                         skipRecorder = false;
 
                         // The open failure already set the last error; this only ends the part.
                         await CompletePartAsync(
-                            start.Job, new PartOutcome(RecorderExitKind.Exited, "open failed"));
+                            job, new PartOutcome(RecorderExitKind.Exited, "open failed"));
                         break;
                     }
 
-                    await StartJobAsync(start.Session, start.Job, ct);
+                    await StartJobAsync(start.Session, job, ct);
                     break;
 
                 case DvrCommand.ScheduleRetry retry:

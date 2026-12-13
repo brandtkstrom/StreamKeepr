@@ -245,10 +245,27 @@ internal sealed class Journey : IAsyncDisposable
         string id = await row.GetAttributeAsync("data-recording-id")
             ?? throw new InvalidOperationException("The recording row has no data-recording-id.");
         await ActAsync(() => row.ClickAsync());
-        await WaitForUrlAsync(
-            Page, url => new Uri(url).AbsolutePath == $"/r/{id}", timeoutMs);
+        await WaitForUrlAsync(Page, url => IsRecordingUrl(url, id), timeoutMs);
         await WaitForRecordingAsync(id, timeoutMs);
     }
+
+    /// <summary>
+    /// Whether an address names the given recording. A recording is addressed by its broadcast —
+    /// <c>/r/{channel}/{streamId}</c> — and the broadcast id is the recording id's suffix, so the last
+    /// segment is what identifies it. The legacy <c>/r/{id}</c> form satisfies this too, which is what
+    /// these journeys want: they assert which recording is open, not which address shape produced it.
+    /// Address shape is asserted by its own tests.
+    /// </summary>
+    public static bool IsRecordingUrl(string url, string recordingId)
+    {
+        string path = new Uri(url).AbsolutePath;
+        return path.EndsWith($"/{recordingId}", StringComparison.Ordinal)
+            || path.EndsWith($"/{BroadcastId(recordingId)}", StringComparison.Ordinal);
+    }
+
+    /// <summary>The broadcast a recording id names: its suffix after the recording date.</summary>
+    public static string BroadcastId(string recordingId) =>
+        recordingId[(recordingId.LastIndexOf('_') + 1)..];
 
     /// <summary>
     /// Waits out a transient reconnect before acting. A hard loss (the modal states) fails the

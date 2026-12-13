@@ -97,7 +97,9 @@ public sealed class HomeJourneyTests(MockAppFixture app)
         ILocator card = HomeRows.Cards(recent).First;
         await card.WaitForAsync();
         string cardId = (await card.GetAttributeAsync("data-recording-id"))!;
-        Assert.Equal($"/r/{cardId}?autoplay=1", await card.GetAttributeAsync("href"));
+        // The card links to its broadcast, /r/{channel}/{streamId}; the id's suffix is the broadcast id.
+        string href = (await card.GetAttributeAsync("href"))!;
+        Assert.EndsWith($"/{Journey.BroadcastId(cardId)}?autoplay=1", href);
         Assert.True(await HomeRows.Cards(HomeRows.Now(page)).CountAsync() >= 1, "the growing capture is recording");
 
         // The mouse-only chevron pages the row by its visible width.

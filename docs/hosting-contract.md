@@ -42,7 +42,7 @@ The Auth column is for an empty `Auth:AllowedTwitchLogins`. With a non-empty lis
 
 | Surface | Path | Auth |
 |---|---|---|
-| Library/player pages | `/`, `/r/{id}` | Public |
+| Library/player pages | `/`, `/r/{channel}/{streamId}`, and `/r/{id}` (redirected) | Public |
 | Recording media | `/media/{channel}/{id}/...` | Public |
 | Live/final index | `/media/{channel}/{id}/index.m3u8` | Public |
 | Audio-only live/final index (ADR-0023) | `/media/{channel}/{id}/audio/index.m3u8` | Public |
@@ -270,7 +270,7 @@ Container:
 
 - Image builds with pinned versions; runs as UID 1654.
 - `/recordings` and `/data` volumes, both owned by UID 1654; secrets not in image; `.dockerignore` excludes secrets/tests/recordings/tooling.
-- Healthcheck passes after startup; deep links `/r/{id}` render after restart.
+- Healthcheck passes after startup; watch URLs `/r/{channel}/{streamId}` render after restart, and the older `/r/{id}` redirects to them.
 - `docker stop` finalizes within the grace period; restart recovers.
 - One startup summary and one stopping breadcrumb, with no secrets (`HostLifecycleLogHostTests`).
 

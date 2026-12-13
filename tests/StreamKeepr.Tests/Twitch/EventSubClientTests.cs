@@ -416,6 +416,169 @@ public sealed class EventSubClientTests : IDisposable
     }
 
     [Fact]
+    public async Task Online_takes_its_start_time_from_the_payload_not_the_clock()
+    {
+        // The start time is half the session id, so taking it from the payload is what keeps the id
+        // the broadcast's own rather than the observation's.
+        _poller.Info = new ChannelInfo("Title", "Game");
+        using var logs = new ListLoggerProvider();
+        using ILoggerFactory factory = TestLogging.Factory(logs);
+        var observations = Channel.CreateUnbounded<(string Login, StreamObservation Observation)>();
+        EventSubClient client = CreateClient(logger: factory.CreateLogger<EventSubClient>());
+        using var stop = new CancellationTokenSource();
+        Task run = client.RunAsync(
+            (login, observation, _) =>
+            {
+                observations.Writer.TryWrite((login, observation));
+                return ValueTask.CompletedTask;
+            },
+            stop.Token);
+
+        await _socketFactory.LastSocket!.Connected.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        _socketFactory.LastSocket.Push(Welcome("session-1"));
+        await _socketFactory.LastSocket.Subscribed.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        _socketFactory.LastSocket.Push(Notification(
+            "stream.online", broadcastType: "live", startedAt: "2026-11-10T10:00:00Z"));
+
+        (_, StreamObservation observation) = await observations.Reader.ReadAsync()
+            .AsTask()
+            .WaitAsync(TimeSpan.FromSeconds(5));
+
+        var live = Assert.IsType<StreamObservation.Live>(observation);
+        Assert.Equal(
+            new DateTimeOffset(2026, 11, 10, 10, 0, 0, TimeSpan.Zero), live.Stream.StartedAt);
+        Assert.DoesNotContain(
+            logs.Entries, entry => entry.Message.Contains("started_at", StringComparison.Ordinal));
+
+        stop.Cancel();
+        await run.WaitAsync(TimeSpan.FromSeconds(5));
+    }
+
+    [Theory]
+    [InlineData(null, true, "carried no started_at")]
+    [InlineData("", false, "carried an empty started_at")]
+    [InlineData("yesterday", false, "carried an unparsable started_at")]
+    public async Task Online_names_the_clock_substitute_and_which_failure_caused_it(
+        string? startedAt, bool omit, string expected)
+    {
+        // A missing property, a JSON null, an empty string and an unparsable one all used to arrive
+        // as the same null and be replaced by the clock silently. Three of those are now three
+        // warnings, because "why is this session's id wrong" has to be answerable from the log.
+        _poller.Info = new ChannelInfo("Title", "Game");
+        using var logs = new ListLoggerProvider();
+        using ILoggerFactory factory = TestLogging.Factory(logs);
+        var observations = Channel.CreateUnbounded<(string Login, StreamObservation Observation)>();
+        EventSubClient client = CreateClient(logger: factory.CreateLogger<EventSubClient>());
+        using var stop = new CancellationTokenSource();
+        Task run = client.RunAsync(
+            (login, observation, _) =>
+            {
+                observations.Writer.TryWrite((login, observation));
+                return ValueTask.CompletedTask;
+            },
+            stop.Token);
+
+        await _socketFactory.LastSocket!.Connected.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        _socketFactory.LastSocket.Push(Welcome("session-1"));
+        await _socketFactory.LastSocket.Subscribed.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        _socketFactory.LastSocket.Push(Notification(
+            "stream.online",
+            broadcastType: "live",
+            startedAt: startedAt,
+            omitStartedAt: omit));
+
+        (_, StreamObservation observation) = await observations.Reader.ReadAsync()
+            .AsTask()
+            .WaitAsync(TimeSpan.FromSeconds(5));
+
+        var live = Assert.IsType<StreamObservation.Live>(observation);
+        Assert.Equal(_clock.GetUtcNow(), live.Stream.StartedAt);
+        await logs.WaitForAsync(expected);
+        Assert.Contains(
+            logs.Entries,
+            entry => entry.Level == LogLevel.Warning
+                && entry.Message.Contains("streamer", StringComparison.Ordinal)
+                && entry.Message.Contains(expected, StringComparison.Ordinal));
+
+        stop.Cancel();
+        await run.WaitAsync(TimeSpan.FromSeconds(5));
+    }
+
+    [Fact]
+    public async Task Online_without_started_at_keeps_the_start_the_broadcast_was_recorded_at()
+    {
+        // The clock substitute is half of the session id, so a reconnect would name a second session
+        // for a broadcast already on disk. Keeping the recorded start makes it a reopen instead.
+        var recorded = new DateTimeOffset(2026, 11, 10, 9, 30, 0, TimeSpan.Zero);
+        var recordedStarts = new FakeRecordedBroadcastStarts(recorded);
+        _poller.Info = new ChannelInfo("Title", "Game");
+        var observations = Channel.CreateUnbounded<(string Login, StreamObservation Observation)>();
+        EventSubClient client = CreateClient(recordedStarts: recordedStarts);
+        using var stop = new CancellationTokenSource();
+        Task run = client.RunAsync(
+            (login, observation, _) =>
+            {
+                observations.Writer.TryWrite((login, observation));
+                return ValueTask.CompletedTask;
+            },
+            stop.Token);
+
+        await _socketFactory.LastSocket!.Connected.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        _socketFactory.LastSocket.Push(Welcome("session-1"));
+        await _socketFactory.LastSocket.Subscribed.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        _socketFactory.LastSocket.Push(Notification(
+            "stream.online", broadcastType: "live", omitStartedAt: true));
+
+        (_, StreamObservation observation) = await observations.Reader.ReadAsync()
+            .AsTask()
+            .WaitAsync(TimeSpan.FromSeconds(5));
+
+        var live = Assert.IsType<StreamObservation.Live>(observation);
+        Assert.Equal(recorded, live.Stream.StartedAt);
+        Assert.Equal(("streamer", "987"), Assert.Single(recordedStarts.Lookups));
+
+        stop.Cancel();
+        await run.WaitAsync(TimeSpan.FromSeconds(5));
+    }
+
+    [Fact]
+    public async Task Online_with_a_started_at_does_not_read_the_record_store()
+    {
+        // Only a substituted start can disagree with what is on disk, so a normal connect does not
+        // pay for the lookup.
+        var recordedStarts = new FakeRecordedBroadcastStarts(
+            new DateTimeOffset(2026, 11, 10, 9, 30, 0, TimeSpan.Zero));
+        _poller.Info = new ChannelInfo("Title", "Game");
+        var observations = Channel.CreateUnbounded<(string Login, StreamObservation Observation)>();
+        EventSubClient client = CreateClient(recordedStarts: recordedStarts);
+        using var stop = new CancellationTokenSource();
+        Task run = client.RunAsync(
+            (login, observation, _) =>
+            {
+                observations.Writer.TryWrite((login, observation));
+                return ValueTask.CompletedTask;
+            },
+            stop.Token);
+
+        await _socketFactory.LastSocket!.Connected.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        _socketFactory.LastSocket.Push(Welcome("session-1"));
+        await _socketFactory.LastSocket.Subscribed.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        _socketFactory.LastSocket.Push(Notification("stream.online", broadcastType: "live"));
+
+        (_, StreamObservation observation) = await observations.Reader.ReadAsync()
+            .AsTask()
+            .WaitAsync(TimeSpan.FromSeconds(5));
+
+        var live = Assert.IsType<StreamObservation.Live>(observation);
+        Assert.Equal(
+            new DateTimeOffset(2026, 11, 10, 16, 30, 0, TimeSpan.Zero), live.Stream.StartedAt);
+        Assert.Empty(recordedStarts.Lookups);
+
+        stop.Cancel();
+        await run.WaitAsync(TimeSpan.FromSeconds(5));
+    }
+
+    [Fact]
     public async Task Missing_online_type_routes_offline()
     {
         var observations = Channel.CreateUnbounded<(string Login, StreamObservation Observation)>();
@@ -1712,7 +1875,8 @@ public sealed class EventSubClientTests : IDisposable
         IAdminTokenStore? tokens = null,
         IHttpClientFactory? httpFactory = null,
         ILogger<EventSubClient>? logger = null,
-        ILogger<WebSocketEventSubBinding>? bindingLogger = null) =>
+        ILogger<WebSocketEventSubBinding>? bindingLogger = null,
+        IRecordedBroadcastStarts? recordedStarts = null) =>
         new(
             socketFactory ?? _socketFactory,
             new WebSocketEventSubBinding(
@@ -1728,6 +1892,7 @@ public sealed class EventSubClientTests : IDisposable
             _schedule,
             jitter ?? new NoJitter(),
             _clock,
+            recordedStarts ?? new NoRecordedBroadcastStarts(),
             logger ?? NullLogger<EventSubClient>.Instance,
             _telemetry.Value);
 

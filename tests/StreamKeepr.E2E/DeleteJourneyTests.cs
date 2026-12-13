@@ -58,7 +58,7 @@ public sealed class DeleteJourneyTests : IAsyncLifetime
         await page.Locator("[data-delete-confirm]").ClickAsync();
 
         await Feedback.Snackbar(page, "Recording deleted").WaitForAsync();
-        await Journey.WaitForUrlAsync(page, url => url.EndsWith($"/r/{topId}", StringComparison.Ordinal));
+        await Journey.WaitForUrlAsync(page, url => Journey.IsRecordingUrl(url, topId));
         await page.Locator($"[data-selected-recording='{deletedId}']")
             .WaitForAsync(new() { State = WaitForSelectorState.Detached });
         // The next recording is a plain navigation, so it opens paused with Play and no intent.

@@ -133,8 +133,22 @@ public sealed class LibraryView : ILibraryView
     public RecordingView? Find(string id)
     {
         ArgumentNullException.ThrowIfNull(id);
+        return Project(_library.Find(id), id);
+    }
 
-        RecordingSummary? summary = _library.Find(id);
+    /// <summary>
+    /// The view of the recording of one broadcast: what a watch URL addresses. The cache stays
+    /// keyed by recording id, so both lookups share one entry per recording.
+    /// </summary>
+    public RecordingView? FindByStreamId(string streamId)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(streamId);
+        RecordingSummary? summary = _library.FindByStreamId(streamId);
+        return summary is null ? null : Project(summary, summary.Id);
+    }
+
+    private RecordingView? Project(RecordingSummary? summary, string id)
+    {
         if (summary is null)
             return null;
 
@@ -333,7 +347,8 @@ public sealed class LibraryView : ILibraryView
             // Kept by its own flag or by its channel (ADR-0018); the view says which only so the
             // Keep control can explain why it is disabled.
             isKept,
-            keptByChannel);
+            keptByChannel,
+            StreamId: summary.StreamId);
     }
 
     private static StreamerView BuildStreamer(

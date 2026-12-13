@@ -30,6 +30,7 @@ public sealed class SessionStore(
     TimeProvider clock,
     ILogger<SessionStore> logger,
     Func<TimeSpan, CancellationToken, Task> retryDelay)
+    : IRecordedBroadcastStarts
 {
     public const string IndexFileName = "index.m3u8";
     public const string ThumbnailFileName = "thumb.jpg";
@@ -54,7 +55,10 @@ public sealed class SessionStore(
     /// Creates a session, or reopens the existing one. Never overwrites an existing record or
     /// its metadata history. A failed record write throws, so the recorder does not start.
     /// </summary>
-    public async Task OpenAsync(Session session, LiveStream live, CancellationToken ct)
+    /// <exception cref="DuplicateStreamSessionException">
+    /// A different session already records this broadcast. Refused before the folder is created.
+    /// </exception>
+    public async Task<SessionOpen> OpenAsync(Session session, LiveStream live, CancellationToken ct)
     {
         SessionScope scope = SessionScope.For(session);
         string directory = scope.Folder;
@@ -65,7 +69,34 @@ public sealed class SessionStore(
             if (await _records.FindAsync(session.Id, ct) is { } existing)
             {
                 await ReopenCoreAsync(scope, existing, ct);
-                return;
+
+                // The folder's parts, not the caller's assumption, decide where recording continues:
+                // a re-observed session appends after its last part instead of restarting at one
+                // over media it already holds.
+                SessionPartsRead parts = await ReadPartsAsync(directory, ct);
+                int nextPart = parts.Parts.Count == 0
+                    ? 1
+                    : parts.Parts.Max(part => part.PartNumber) + 1;
+                logger.LogInformation(
+                    "Reopened session {SessionId} in {Directory}, continuing at part {Part}.",
+                    session.Id,
+                    directory,
+                    nextPart);
+                return new SessionOpen(Reopened: true, NextPart: nextPart);
+            }
+
+            // A stream id names one broadcast, so a second session for it is refused here and not
+            // only by the insert below: the insert runs after the folder exists, and a refused
+            // session must not leave a folder that nothing ever reads.
+            if (await _records.FindIdForStreamAsync(session.Channel, session.StreamId, ct) is { } existingId)
+            {
+                logger.LogWarning(
+                    "Refusing session {SessionId}: stream {StreamId} on {Channel} is already recorded by session {ExistingSessionId}.",
+                    session.Id,
+                    session.StreamId,
+                    session.Channel,
+                    existingId);
+                throw new DuplicateStreamSessionException(session, existingId);
             }
 
             // The folder comes first: a failed insert leaves an empty folder that nothing
@@ -82,6 +113,7 @@ public sealed class SessionStore(
 
             await UpsertLibraryAsync(directory, opened, ct);
             logger.LogInformation("Opened session {SessionId} in {Directory}.", session.Id, directory);
+            return new SessionOpen(Reopened: false, NextPart: 1);
         }
         finally
         {
@@ -343,6 +375,11 @@ public sealed class SessionStore(
     /// <summary>Every session record, for startup recovery. Order is unspecified.</summary>
     public Task<IReadOnlyList<SessionRecord>> LoadRecordsAsync(CancellationToken ct) =>
         _records.AllAsync(ct);
+
+    /// <inheritdoc />
+    public Task<DateTimeOffset?> FindStartedAtAsync(
+        string channel, string streamId, CancellationToken ct) =>
+        _records.FindStartedAtForStreamAsync(channel, streamId, ct);
 
     /// <summary>
     /// The scope of a record, or null when its channel or id would leave the recordings root. The
@@ -758,7 +795,8 @@ public sealed class SessionStore(
             record.HasThumbnail,
             ChapterTimeline.Merge(chapters, record.CustomChapters),
             HasChat: record.HasChatSession,
-            IsKept: record.IsKept);
+            IsKept: record.IsKept,
+            StreamId: record.StreamId);
     }
 
     private async Task UpsertLibraryAsync(string directory, SessionRecord record, CancellationToken ct)

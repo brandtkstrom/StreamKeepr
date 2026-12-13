@@ -59,7 +59,23 @@ public sealed record RecordingView(
     bool HasChat = false,
     DateTimeOffset? ExpiresAt = null,
     bool IsKept = false,
-    bool IsKeptByChannel = false);
+    bool IsKeptByChannel = false,
+    /// <summary>The broadcast's Twitch stream id, the second segment of its watch URL.</summary>
+    string StreamId = "")
+{
+    /// <summary>
+    /// The canonical watch URL, or <c>null</c> when this row has no stream id to address it by.
+    /// </summary>
+    public string? WatchPath =>
+        string.IsNullOrWhiteSpace(StreamId) ? null : WatchUrl.For(StreamerLogin, StreamId);
+
+    /// <summary>
+    /// The address this recording is linked under: the canonical watch URL, or the older record-id
+    /// address for a recording that predates the stream id column. Every listed recording is
+    /// addressable, so a selection never falls back to a page that is about nothing.
+    /// </summary>
+    public string AddressPath => WatchPath ?? WatchUrl.ByRecordingId(Id);
+}
 
 /// <summary>Free and total bytes for the recordings volume.</summary>
 public sealed record StorageView(long FreeBytes, long TotalBytes);
@@ -88,7 +104,15 @@ public interface ILibraryView : IDisposable
     /// </summary>
     IReadOnlyList<RecordingView> AllRecordings(LibraryQuery query);
 
+    /// <summary>The recording with this record id, or <c>null</c>.</summary>
     RecordingView? Find(string id);
+
+    /// <summary>
+    /// The recording of one broadcast, by its Twitch stream id: what a watch URL addresses. The
+    /// channel in the URL is not consulted, so a mismatched one still resolves and can be
+    /// corrected to the canonical path rather than becoming a dead end.
+    /// </summary>
+    RecordingView? FindByStreamId(string streamId);
 
     StorageView Storage { get; }
 }

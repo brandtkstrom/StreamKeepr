@@ -95,7 +95,9 @@
     /// <summary>The viewer's current time, for "Today" and "Yesterday".</summary>
     [Parameter] public DateTimeOffset Now { get; set; }
 
-    private string Href => LibraryUrl.WithAutoplay($"/r/{Uri.EscapeDataString(Recording.Id)}");
+    // A selection opens the player playing once; the address is the canonical one, or the older
+    // record-id address for a recording that predates the stream id column.
+    private string Href => LibraryUrl.WithAutoplay(Recording.AddressPath);
 
     private bool IsOpen => Recording.State.IsOpen();
 

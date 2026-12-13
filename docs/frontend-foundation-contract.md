@@ -29,7 +29,7 @@ The frontend foundation is the Blazor Web App host, routes, app shell, design-sy
 
 ## 3. Routing and query state
 
-- `/` and `/r/{RecordingId}` are handled by `Home.razor`; `RecordingId` is optional.
+- `/` and the watch addresses are handled by `Home.razor`: `/r/{Channel}/{StreamId}`, and the older `/r/{RecordingId}`, which redirects to the canonical form. Every route parameter is optional.
 - Library query state lives in the URL: `?q=` search, `?state=` filter, `?sort=` sort. Invalid or missing values fall back to no search, no filter, `newest`.
 - `Home` resolves the selected recording through `ILibraryView.Find`; an unknown id shows a message and a link back, not a 500.
 - Navigation uses `NavigationManager`; filters/search/sort update the URL and the `LibraryView` query without a full reload.
@@ -48,13 +48,13 @@ MudBreakpointProvider
       MudMainContent
         ReconnectNotice
         main
-          .sk-main-inner: Home rows/Settings, or the /r/{id} watch view
+          .sk-main-inner: Home rows/Settings, or the watch address (/r/{channel}/{streamId})
                           (player, title block, Chapters, stats + chat drawer; below Md: player, summary, tabs)
       BottomNav (compact or breakpoint not yet known; not on watch pages)
 ```
 
 - **Breakpoints.** Compact is MudBlazor's `Xs` and `Sm` (below 960px); wide is `Md` and up. `MudBreakpointProvider` reports the breakpoint after the circuit starts and the shell mirrors it as `data-layout="compact|wide"`, adding `data-breakpoint-known` once it has reported. The server renders the wide layout; `components.css` hides the wide-only controls and the mini drawer below 960px, so a phone's first paint already fits.
-- **Watch pages** are `/r/{id}` (`LibraryUrl.RecordingId`); the shell marks them `data-watching`.
+- **Watch pages** are `/r/{channel}/{streamId}` (`WatchUrl`). The older `/r/{id}` is still routed, and a link with a wrong or missing channel is redirected to the canonical address; the shell marks every watch address `data-watching` through `WatchUrl.TryAddress`.
 - **Top app bar**, in order: the labeled Library toggle (wide only; a `MudButton` with `VideoLibrary` and a stable accessible name, `aria-expanded`, `aria-controls="sk-drawer"`; disabled in theater), the wordmark linking to `/` (the logo mark `img/streamkeepr-mark.svg`, then "Stream**Keepr**"; the logo carries no state and no red), the recording tally (wide only; `[data-recording-tally]` with a pulsing `rec` dot `[data-rec-dot]`, "N channels recording" in sentence case, tabular numerals; opens the library filtered to `state=recording` on the current page; a status span in theater), then the actions: a Search icon (`[data-library-search]`; opens the library and focuses its search field), Settings (wide only), and the auth slot last. Compact watch pages replace the wordmark with an `ArrowBack` link to `/` named "Back to Home" and the recording title (`[data-watch-title]`); the library toggle and tally are hidden below 960px. There is no capture schedule control.
 - **Links.** GitHub (`Icons.Custom.Brands.GitHub`) and Twitch live in Settings › About, not the app bar. They open in a new tab (`target="_blank"`, `rel="noopener"`) and are named "StreamKeepr on GitHub (opens in a new tab)" and "Twitch (opens in a new tab)". Their URLs come from configuration (`Links:GitHub`, `Links:Twitch`, `LinksOptions`), validated at startup as absolute http(s) URLs. The Twitch icon is Twitch's Glitch mark from `wwwroot/img/twitch-glitch.svg`, used unmodified in its supplied full colour; the mark is never redrawn.
 - **Settings** is a real link to `/settings`. It is ordinary navigation (ADR-0016). Every link in the bars, the wordmark, the back arrow, and Connect with Twitch are real `<a>` elements that work before the circuit connects. The logout `<form>` is a real antiforgery POST in the page, but its trigger, Disconnect in the account menu, needs the circuit.
@@ -78,7 +78,7 @@ public enum DrawerMode { Expanded, Rail, Hidden }
 public sealed class UiPreferences
 {
     public DrawerMode Drawer { get; }        // Home and other pages
-    public DrawerMode WatchDrawer { get; }   // watch pages (/r/{id})
+    public DrawerMode WatchDrawer { get; }   // watch addresses (/r/{channel}/{streamId})
     public DrawerMode DrawerFor(bool watching);
     public bool Theater { get; }
     public bool StatsOpen { get; }
@@ -111,7 +111,7 @@ public sealed class UiPreferences
 - Scoped `LibraryView : ILibraryView` over `RecordingLibrary`, `DvrStatus`, `ProgressStore`, and `StorageMonitor`; it builds the view models from `docs/backend-ui-contract.md`.
 - `Changed` is throttled to at most every 500 ms; subscriptions and the throttle dispose with the circuit.
 - `Streamers` includes streamers with at least one recording; `RecordingCount`, `LastRecordedAt?`, `IsWatched`, and current recording/paused state.
-- `Recordings` applies state/search/sort with the deterministic rules; `Find` resolves `/r/{id}`. `Storage` reads `StorageMonitor.Current`.
+- `Recordings` applies state/search/sort with the deterministic rules; `Find` resolves a recording by its id and `FindByStreamId` by the broadcast's stream ID. The watch URL shape lives in `WatchUrl`; no caller builds one.
 - The state derivation is Recording/Reconnecting/Partial/Saved exactly as the backend-ui contract defines.
 - The shell uses `Streamers` for the REC dot and the library drawer uses `Storage` for its footer meter; components never read files or backend stores directly.
 

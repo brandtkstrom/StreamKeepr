@@ -1,19 +1,18 @@
 @page "/"
 @page "/r/{RecordingId}"
+@page "/r/{Channel}/{StreamId}"
 @implements IDisposable
-@using Microsoft.Extensions.Options
-@using StreamKeepr.Configuration
 @inject ILibraryView Library
 @inject UiPreferences Preferences
-@inject MudBlazor.ISnackbar Snackbars
-@inject NavigationManager Navigation
-@inject IOptions<ChatOptions> ChatOptions
-@inject PlayerBridge Bridge
 
-<PageTitle>@(RecordingId is null ? "Stream Keepr" : $"{RecordingId} · Stream Keepr")</PageTitle>
+@* This page owns the library and the three recording addresses. The attributes stay here rather
+   than on WatchPage so the router has one target per URL shape; the watch view itself — player,
+   chat, details, delete-then-next — lives in WatchPage, which renders below when an address is
+   present. *@
 
-@if (RecordingId is null)
+@if (Addressed is null)
 {
+    <PageTitle>Stream Keepr</PageTitle>
     <h1 class="sk-visually-hidden">Stream Keepr library</h1>
     @* HomeRows renders nothing for a loaded, empty library; the empty state covers it. *@
     @if (Library.IsLoaded && Library.Streamers(new LibraryQuery()).Count == 0)
@@ -22,216 +21,50 @@
     }
     <HomeRows />
 }
-else if (!Library.IsLoaded)
-{
-    <h1 class="sk-visually-hidden">Recording</h1>
-    <p class="body-medium" data-recording-loading>Loading recording…</p>
-}
-else if (Selected is { } recording)
-{
-    <h1 class="sk-visually-hidden">@recording.Title</h1>
-}
 else
 {
-    @* Design system: EmptyStates, recording not found. It leads with Search. *@
-    <section class="sk-empty-state sk-empty-state-page" data-unknown-recording data-empty-icon="search">
-        <MudBlazor.MudIcon Icon="@MudBlazor.Icons.Material.Rounded.Search" Class="sk-empty-icon" aria-hidden="true" />
-        <MudBlazor.MudText Typo="MudBlazor.Typo.h4" HtmlTag="h1">Recording not found</MudBlazor.MudText>
-        <MudBlazor.MudText Typo="MudBlazor.Typo.body1">
-            That recording is not in the library.
-            <a href="/">Back to library</a>
-        </MudBlazor.MudText>
-    </section>
-}
-
-@* The watch view (player contract §2a, #175, #332; design system: AppShell, TheaterMode, PhoneLayout).
-   Md and up the player (with the Statistics overlay inside it) leads; under it the title block
-   (with the viewer chip's chart drawer inside it) sits beside Chapters when the column is wide,
-   and above it when it is narrow. Chat is a full-height drawer docked to the right edge under the app bar. The
-   content reserves the drawer's width while it is open; theater lets the player span the view
-   up to the drawer's divider. Below Md the player is edge to edge under the app bar and the
-   Chat/Info/Stats tabs fill the rest of the screen, each panel scrolling on its own. The
-   VideoPlayer stays the first child of the top row at every width, so a breakpoint change never
-   reloads it. *@
-@if (RecordingId is not null)
-{
-    <div class="sk-watch" data-watch>
-        <div class="sk-watch-top" data-watch-top data-watch-has-chat="@(ShowChat ? "" : null)">
-            <div class="sk-watch-player" data-slot="player" data-selected-recording="@Selected?.Id">
-                @if (Selected is { } playing)
-                {
-                    <VideoPlayer Recording="playing"
-                                 StreamerDisplayName="@StreamerFor(playing)?.DisplayName"
-                                 Autoplay="@(_autoplayRecordingId == RecordingId)"
-                                 StatsOpen="@Preferences.StatsOpen"
-                                 TheaterAvailable="@(!Compact)" />
-                }
-            </div>
-
-            @if (!Compact && Selected is { } chatRecording && ShowChat)
-            {
-                <div class="sk-watch-chat" data-watch-chat>
-                    <ChatPane Recording="chatRecording" Open="@Preferences.ChatOpen" />
-                </div>
-            }
-        </div>
-
-        @if (Compact)
-        {
-            @if (Selected is { } phone)
-            {
-                @* The tabs fill the screen under the player. Chat leads, so reading chat costs no
-                   space for anything else; the title block, export row and chapters wait in Info,
-                   and the viewer chart and playback stats in Stats. The chat preferences control
-                   sits in the tab bar's free end, so the pane gets the whole panel. *@
-                <MudBlazor.MudTabs Class="sk-watch-tabs"
-                                   SliderColor="MudBlazor.Color.Primary"
-                                   MinimumTabWidth="0"
-                                   KeepPanelsAlive="true"
-                                   data-watch-tabs="true">
-                    <Header>
-                        @if (ShowChat)
-                        {
-                            <ChatPreferencesPopover Tab="true" />
-                        }
-                    </Header>
-                    <ChildContent>
-                        @if (ShowChat)
-                        {
-                            <MudBlazor.MudTabPanel @key="@("chat")" Text="Chat">
-                                <div class="sk-watch-tab-panel sk-watch-chat-tab" data-chat-tab>
-                                    <ChatPane Recording="phone" Open="true" HideHeader="true" />
-                                </div>
-                            </MudBlazor.MudTabPanel>
-                        }
-                        <MudBlazor.MudTabPanel @key="@("info")" Text="Info">
-                            <div class="sk-watch-tab-panel sk-watch-info-tab" data-watch-summary data-info-tab>
-                                <RecordingDetailsSummary Recording="phone" Compact="true" Streamer="@StreamerFor(phone)" />
-                                <RecordingDetailsBody Recording="phone" />
-                                @if (ChapterList.Visible(phone).Count > 0)
-                                {
-                                    <section class="sk-info-chapters" aria-labelledby="sk-info-chapters-title" data-chapters-tab>
-                                        <h3 id="sk-info-chapters-title" class="sk-info-heading">Chapters</h3>
-                                        <ChapterList Recording="phone" />
-                                    </section>
-                                }
-                            </div>
-                        </MudBlazor.MudTabPanel>
-                        <MudBlazor.MudTabPanel @key="@("stats")" Text="Stats">
-                            <div class="sk-watch-tab-panel sk-watch-stats-tab">
-                                <ViewersPanel Recording="phone" Tab="true" />
-                                <StatsPanel Recording="phone" Tab="true" />
-                            </div>
-                        </MudBlazor.MudTabPanel>
-                    </ChildContent>
-                </MudBlazor.MudTabs>
-            }
-        }
-        else
-        {
-            <div class="sk-watch-info" data-slot="details">
-                @if (Selected is { } detailed)
-                {
-                    <RecordingDetails Recording="detailed" Streamer="@StreamerFor(detailed)" />
-                    <ChaptersPanel Recording="detailed" />
-                }
-            </div>
-        }
-    </div>
+    <WatchPage RecordingId="@RecordingId" StreamId="@StreamId" Autoplay="@Autoplay" />
 }
 
 @code {
+    /// <summary>The older <c>/r/{RecordingId}</c> address. Still routed so links shared before the
+    /// watch URL existed keep working; the canonical address is the two-segment form below.</summary>
     [Parameter] public string? RecordingId { get; set; }
 
+    /// <summary>The streamer's login, the first segment of the canonical watch URL.</summary>
+    [Parameter] public string? Channel { get; set; }
+
+    /// <summary>The broadcast's Twitch stream id, the second segment of the canonical watch URL.</summary>
+    [Parameter] public string? StreamId { get; set; }
+
+    /// <summary>The address this page was opened with, in either shape.</summary>
+    private string? Addressed => StreamId ?? RecordingId;
+
     /// <summary>
-    /// The one-shot player-open intent a library selection adds to its watch link. Home consumes
-    /// it for this recording once, then removes it from the URL so a reload, back/forward, or
-    /// the next recording opens paused. A direct link without it stays paused.
+    /// The one-shot player-open intent a library selection adds to its watch link. Only a routable
+    /// page is handed a query value, so it is read here and forwarded to <see cref="WatchPage"/>,
+    /// which consumes it and strips it from the URL.
     /// </summary>
     [SupplyParameterFromQuery(Name = LibraryUrl.AutoplayKey)]
     public string? Autoplay { get; set; }
 
-    // Md and up keep the desktop watch layout; below Md the shell reports compact (#175).
-    [CascadingParameter(Name = AppShell.CompactCascade)]
-    private bool Compact { get; set; }
-
-    private string? _lastRecordingId;
-    private string? _autoplayRecordingId;
-    private bool _resolved;
     private bool _theaterResetPending;
-    private bool _stripAutoplay;
-    private bool _playOnRender;
 
-    private RecordingView? Selected =>
-        RecordingId is not null && Library.IsLoaded ? Library.Find(RecordingId) : null;
-
-    // The channel's identity for the title block, the same pair the drawer shows. A channel
-    // missing from the index falls back to the recording's login in the component.
-    private StreamerView? StreamerFor(RecordingView recording) =>
-        Library.Streamers(new LibraryQuery())
-            .FirstOrDefault(streamer => streamer.Login == recording.StreamerLogin);
-
-    // Captured chat always replays; a live recording only waits for chat while capture is on.
-    private bool ShowChat => Selected is { } recording &&
-        (recording.HasChat ||
-         (ChatOptions.Value.Enabled &&
-          recording.State is RecordingState.Recording or RecordingState.Reconnecting));
-
-    protected override void OnInitialized()
-    {
-        Library.Changed += OnLibraryChanged;
-        Preferences.Changed += OnPreferencesChanged;
-    }
+    protected override void OnInitialized() => Library.Changed += OnLibraryChanged;
 
     protected override void OnParametersSet()
     {
         // Theater hides the drawer and the empty home has no player, so leaving it
         // on would show a blank main column. The layout preference is not useful here.
-        if (RecordingId is null && Preferences.Theater)
+        if (Addressed is null && Preferences.Theater)
         {
             Preferences.SetTheater(false);
             _theaterResetPending = true;
-        }
-
-        bool autoplay = LibraryUrl.IsAutoplayIntent(Autoplay);
-        bool sameRecording = string.Equals(_lastRecordingId, RecordingId, StringComparison.Ordinal);
-        if (autoplay && RecordingId is not null)
-        {
-            _autoplayRecordingId = RecordingId;
-            _stripAutoplay = true;
-            // A selection of the already-open recording gets no new load payload, so ask the
-            // attached player to start playing instead.
-            _playOnRender |= sameRecording;
-        }
-
-        if (!string.Equals(_lastRecordingId, RecordingId, StringComparison.Ordinal))
-        {
-            _lastRecordingId = RecordingId;
-            _resolved = Selected is not null;
-            if (!autoplay)
-                _autoplayRecordingId = null;
-        }
-        else if (Selected is not null)
-        {
-            _resolved = true;
         }
     }
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
-        if (_playOnRender)
-        {
-            _playOnRender = false;
-            await Bridge.PlayAsync();
-        }
-
-        if (_stripAutoplay)
-        {
-            _stripAutoplay = false;
-            if (LibraryUrl.AutoplayRequested(Navigation.Uri))
-                Navigation.NavigateTo(LibraryUrl.WithoutAutoplay(Navigation.Uri), replace: true);
-        }
-
         if (!_theaterResetPending)
             return;
 
@@ -239,53 +72,8 @@ else
         await Preferences.PersistAsync();
     }
 
-    private void OnLibraryChanged() => _ = InvokeAsync(ReactToLibraryChange);
+    // The library page renders the empty state once the index loads, so it has to hear about the load.
+    private void OnLibraryChanged() => _ = InvokeAsync(StateHasChanged);
 
-    private void OnPreferencesChanged() => _ = InvokeAsync(StateHasChanged);
-
-    private void ReactToLibraryChange()
-    {
-        if (Selected is not null)
-        {
-            _resolved = true;
-            StateHasChanged();
-            return;
-        }
-
-        // An id that never resolved is the unknown-recording message, not a deletion.
-        if (!_resolved || !Library.IsLoaded)
-        {
-            StateHasChanged();
-            return;
-        }
-
-        _resolved = false;
-        Snackbars.Show("Recording deleted");
-
-        string? next = NextRecordingId();
-        string target = next is null
-            ? "/"
-            : LibraryUrl.With(
-                $"/r/{Uri.EscapeDataString(next)}",
-                LibraryUrl.Parse(Navigation.Uri));
-        Navigation.NavigateTo(target, replace: true);
-    }
-
-    private string? NextRecordingId()
-    {
-        LibraryQuery query = LibraryUrl.Parse(Navigation.Uri);
-        foreach (StreamerView streamer in Library.Streamers(query))
-        {
-            if (Library.Recordings(streamer.Login, query).FirstOrDefault() is { } next)
-                return next.Id;
-        }
-
-        return null;
-    }
-
-    public void Dispose()
-    {
-        Library.Changed -= OnLibraryChanged;
-        Preferences.Changed -= OnPreferencesChanged;
-    }
+    public void Dispose() => Library.Changed -= OnLibraryChanged;
 }
