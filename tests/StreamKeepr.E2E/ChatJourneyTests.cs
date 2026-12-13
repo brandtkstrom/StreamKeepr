@@ -505,6 +505,11 @@ public sealed class ChatJourneyTests(MockAppFixture app)
         await page.Locator("[data-sk='chat-log']").GetByText("Welcome to the Mock stream")
             .WaitForAsync(new() { Timeout = 20_000 });
 
+        // The message text can be on screen while a seek refresh has already torn down the rows it
+        // came from, so measuring waits for the rows the measurement actually indexes.
+        await page.WaitForFunctionAsync(
+            "() => document.querySelectorAll('[data-sk=chat-log] [data-message-id]').length > 0");
+
         ShortLayout layout = await page.EvaluateAsync<ShortLayout>(
             """
             () => {
