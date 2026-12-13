@@ -639,9 +639,20 @@ cookie_after="$(awk '$6 == "sk-auth" { print $7 }' "$cookie_jar" | tail -1)"
 [ "$cookie_before" = "$cookie_after" ] || fail "the sk-auth cookie value changed across restart"
 echo "sk-auth cookie survived the restart unchanged"
 
-deep_link="http://127.0.0.1:$port/r/20261108T180000Z_9100001"
-assert_status "$deep_link" 200
-page="$(curl --fail --silent --show-error "$deep_link")"
+# The legacy address is a permanent redirect now, so the shell follows it the way a browser
+# would. Asserting 200 on the old form would pass only while the redirect was broken.
+legacy_link="http://127.0.0.1:$port/r/20261108T180000Z_9100001"
+assert_status "$legacy_link" 301
+redirect_headers="$(mktemp)"
+curl --silent --show-error --max-time 10 --dump-header "$redirect_headers" --output /dev/null "$legacy_link"
+canonical="$(awk 'BEGIN { IGNORECASE = 1 } /^location:/ { print $2 }' "$redirect_headers" | tr -d '\r' | tail -1)"
+rm -f "$redirect_headers"
+[ -n "$canonical" ] || fail "the legacy deep link answered 301 with no Location"
+case "$canonical" in
+    /*) canonical="http://127.0.0.1:$port$canonical" ;;
+esac
+assert_status "$canonical" 200
+page="$(curl --fail --silent --show-error "$canonical")"
 [[ "$page" == *'data-selected-recording="20261108T180000Z_9100001"'* ]] \
     || fail "the seeded Mock deep link did not render"
 assert_status "http://127.0.0.1:$port/media/mock_nova/20261108T180000Z_9100001/index.m3u8" 200
