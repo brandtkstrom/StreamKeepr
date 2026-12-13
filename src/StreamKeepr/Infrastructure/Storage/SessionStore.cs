@@ -30,6 +30,7 @@ public sealed class SessionStore(
     TimeProvider clock,
     ILogger<SessionStore> logger,
     Func<TimeSpan, CancellationToken, Task> retryDelay)
+    : IRecordedBroadcastStarts
 {
     public const string IndexFileName = "index.m3u8";
     public const string ThumbnailFileName = "thumb.jpg";
@@ -374,6 +375,11 @@ public sealed class SessionStore(
     /// <summary>Every session record, for startup recovery. Order is unspecified.</summary>
     public Task<IReadOnlyList<SessionRecord>> LoadRecordsAsync(CancellationToken ct) =>
         _records.AllAsync(ct);
+
+    /// <inheritdoc />
+    public Task<DateTimeOffset?> FindStartedAtAsync(
+        string channel, string streamId, CancellationToken ct) =>
+        _records.FindStartedAtForStreamAsync(channel, streamId, ct);
 
     /// <summary>
     /// The scope of a record, or null when its channel or id would leave the recordings root. The

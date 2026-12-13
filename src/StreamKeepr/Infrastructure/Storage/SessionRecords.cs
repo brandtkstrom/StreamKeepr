@@ -155,6 +155,20 @@ internal sealed class SessionRecords(IDbContextFactory<RecordStoreDbContext> con
         db.Sessions.Where(session => session.Channel == channel && session.StreamId == streamId);
 
     /// <summary>
+    /// The start time of the session already recording this broadcast, if there is one. Uses
+    /// <see cref="ForStream"/> so it names the same session the refusal would.
+    /// </summary>
+    public async Task<DateTimeOffset?> FindStartedAtForStreamAsync(
+        string channel, string streamId, CancellationToken ct)
+    {
+        await using RecordStoreDbContext db = await contexts.CreateDbContextAsync(ct);
+        SessionRow? row = await ForStream(db, channel, streamId)
+            .OrderBy(session => session.StartedAt)
+            .FirstOrDefaultAsync(ct);
+        return row is null ? null : row.StartedAt;
+    }
+
+    /// <summary>
     /// Whether a write was refused because a unique index already held the value. SQLite reports 2067
     /// (<c>SQLITE_CONSTRAINT_UNIQUE</c>) as the extended code; the primary code is the generic
     /// constraint failure, which a check constraint would match just as well.

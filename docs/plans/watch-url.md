@@ -2,9 +2,9 @@
 
 ## Status
 
-Accepted. **Phases 1 and 2 landed** (records below). Phase 3 (ADR, glossary, doc updates) not
-started. Phase 2 differs from its own text in one respect, recorded there: the `@page` attributes
-stay on `Home` and the watch view moved to its own component. Approved by the repository owner: the
+Accepted. **All three phases landed** (records below), plus the reviewer follow-ups in PR #484.
+Phase 2 differs from its own text in one respect, recorded there: the `@page` attributes stay on
+`Home` and the watch view moved to its own component. Approved by the repository owner: the
 contract, three phases, A1, A2, earliest-wins, and refuse-at-the-write.
 
 ## Context
@@ -228,11 +228,19 @@ build and test state carries from the phase 2 commit.
 ## Risks
 
 - **StreamId is unique by construction, not by enforcement.** No unique index on `StreamId`
-  (`RecordStoreDbContext.cs:80-88`). The only path to a duplicate is the defensive fallback at
-  `EventSubClient.cs:646-653`, where an unparseable `started_at` substitutes `clock.GetUtcNow()`.
-  If that ever fires for a broadcast already recorded, one `{streamId}` names two sessions.
-  Resolved by **earliest `StartedAt` wins**, which keeps the URL stable: a link shared before the
-  duplicate existed keeps resolving to the recording it named, rather than silently repointing.
+  (`RecordStoreDbContext.cs:80-88`). The one path to a duplicate was the defensive fallback at
+  `EventSubClient.ReadStartedAt`, where a missing or unusable `started_at` substitutes
+  `clock.GetUtcNow()` — and that substitute is half the session id. Two changes now close it from
+  both ends: a broadcast already on disk keeps the start it was recorded at
+  (`IRecordedBroadcastStarts`, read only when the value was actually substituted), so a reconnect
+  lands on the same session id and reopens instead of opening a second session; and a write for a
+  `(Channel, StreamId)` pair that is already recorded is refused before any folder exists.
+  **Accepted, not enforced.** The operator confirmed that the existing store holds no duplicate
+  `(Channel, StreamId)` rows, so no repair path is built for a state that does not occur.
+  **Earliest `StartedAt` wins** stays the documented tie-break and still governs the read side: were a
+  duplicate ever to appear, a link shared before it would keep resolving to the recording it named
+  rather than silently repointing. A unique index would settle it outright, but that is a schema
+  change, and it stays unproposed until the refusal is seen to be insufficient.
 - **Duplicates cannot occur once phase 1 lands.** The write is refused, so there is no orphan row and
   no wrong-recording link from the library. The refusal must happen **before any filesystem effect**:
   the pair check precedes directory creation, because a folder written for a refused session would
@@ -242,5 +250,6 @@ build and test state carries from the phase 2 commit.
   Ids and the shared `StreamId`, and the observation is treated as already covered, leaving the
   reducer idle for it.
 - A `WatchUrl` parse change silently breaks `data-watching` and the now-playing strip if it is wrong
-  — the existing parser fails to a quiet `null` rather than throwing (`LibraryUrl.cs:71,78`). Phase 1
-  needs an explicit test for the shell's watch detection, not only for the page.
+  — the parser fails to a quiet `null` rather than throwing. `WatchUrlTests` and an explicit test for
+  the shell's watch detection pin it, because the shell parses a URI string and has no route data to
+  fall back on.

@@ -1,6 +1,7 @@
 using System.Threading.Channels;
 using StreamKeepr.Domain;
 using StreamKeepr.Infrastructure.Runtime;
+using StreamKeepr.Infrastructure.Storage;
 using StreamKeepr.Infrastructure.Twitch;
 
 namespace StreamKeepr.Tests.Twitch;
@@ -252,5 +253,27 @@ internal sealed class FakeEventSubSocket : IEventSubSocket
         _messages.Writer.TryComplete();
         Disposed.TrySetResult();
         return ValueTask.CompletedTask;
+    }
+}
+
+/// <summary>No broadcast has a recorded start, so every derived start time is left alone.</summary>
+internal sealed class NoRecordedBroadcastStarts : IRecordedBroadcastStarts
+{
+    public Task<DateTimeOffset?> FindStartedAtAsync(
+        string channel, string streamId, CancellationToken ct) =>
+        Task.FromResult<DateTimeOffset?>(null);
+}
+
+/// <summary>Answers with one recorded start and records every lookup it was asked for.</summary>
+internal sealed class FakeRecordedBroadcastStarts(DateTimeOffset? startedAt = null)
+    : IRecordedBroadcastStarts
+{
+    public List<(string Channel, string StreamId)> Lookups { get; } = [];
+
+    public Task<DateTimeOffset?> FindStartedAtAsync(
+        string channel, string streamId, CancellationToken ct)
+    {
+        Lookups.Add((channel, streamId));
+        return Task.FromResult(startedAt);
     }
 }

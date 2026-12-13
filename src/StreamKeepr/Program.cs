@@ -229,6 +229,10 @@ try
     builder.Services.AddSingleton<Func<TimeSpan, CancellationToken, Task>>(
         _ => static (delay, ct) => Task.Delay(delay, ct));
     builder.Services.AddSingleton<SessionStore>();
+    // The same store, seen as the start times already on disk. The EventSub client is registered in
+    // every profile that has one, so the read must be resolvable in those profiles too.
+    builder.Services.AddSingleton<IRecordedBroadcastStarts>(services =>
+        services.GetRequiredService<SessionStore>());
     // The live index is refreshed off the request path; requests only read its published bodies.
     builder.Services.AddSingleton<IPartPlaylistSource>(FilePartPlaylistSource.Instance);
     builder.Services.AddSingleton<LiveIndex>();

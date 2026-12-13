@@ -21,6 +21,7 @@ public sealed class EventSubClient(
     PollSchedule schedule,
     IRetryJitter jitter,
     TimeProvider clock,
+    IRecordedBroadcastStarts recordedStarts,
     ILogger<EventSubClient> logger,
     StreamKeeprTelemetry telemetry) : IEventSubClient
 {
@@ -449,26 +450,18 @@ public sealed class EventSubClient(
     /// unparsable string all used to arrive here as the same null and be replaced by the clock
     /// without a word, which made a wrong session id impossible to explain after the fact.
     /// </summary>
-    private DateTimeOffset ReadStartedAt(JsonElement @event, string login)
+    private StartedAtRead ReadStartedAt(JsonElement @event, string login)
     {
         if (@event.ValueKind != JsonValueKind.Object
             || !@event.TryGetProperty("started_at", out JsonElement element)
             || element.ValueKind != JsonValueKind.String)
         {
-            logger.LogWarning(
-                "EventSub stream.online for {Login} carried no started_at; its session id will be named from the clock.",
-                login);
-            return clock.GetUtcNow();
+            return Substitute(login, "carried no started_at");
         }
 
         string text = element.GetString() ?? "";
         if (text.Length == 0)
-        {
-            logger.LogWarning(
-                "EventSub stream.online for {Login} carried an empty started_at; its session id will be named from the clock.",
-                login);
-            return clock.GetUtcNow();
-        }
+            return Substitute(login, "carried an empty started_at");
 
         if (!DateTimeOffset.TryParse(
                 text,
@@ -476,15 +469,75 @@ public sealed class EventSubClient(
                 DateTimeStyles.AssumeUniversal,
                 out DateTimeOffset parsed))
         {
-            logger.LogWarning(
-                "EventSub stream.online for {Login} carried an unparsable started_at {StartedAt}; its session id will be named from the clock.",
-                login,
-                text);
-            return clock.GetUtcNow();
+            return Substitute(login, "carried an unparsable started_at", text);
         }
 
-        return parsed;
+        return new StartedAtRead(parsed, Substituted: false);
     }
+
+    /// <summary>
+    /// The clock value a missing or unusable started_at falls back to, with the warning that
+    /// explains why it was needed.
+    /// </summary>
+    private StartedAtRead Substitute(string login, string problem, string? value = null)
+    {
+        if (value is null)
+        {
+            logger.LogWarning(
+                "EventSub stream.online for {Login} {Problem}; its session id will be named from the clock.",
+                login,
+                problem);
+        }
+        else
+        {
+            logger.LogWarning(
+                "EventSub stream.online for {Login} {Problem} {StartedAt}; its session id will be named from the clock.",
+                login,
+                problem,
+                value);
+        }
+
+        return new StartedAtRead(clock.GetUtcNow(), Substituted: true);
+    }
+
+    /// <summary>
+    /// A substituted start time is part of the session identity (<see cref="Session.For"/>), so a
+    /// reconnect would otherwise name a second session for a broadcast already on disk. The recorded
+    /// start keeps the identity stable, which turns the observation into a reopen. A store failure
+    /// must not stop the observation, so it keeps the clock value and says so.
+    /// </summary>
+    private async Task<StartedAtRead> WithRecordedStartAsync(
+        StartedAtRead started, string login, string streamId, CancellationToken ct)
+    {
+        try
+        {
+            if (await recordedStarts.FindStartedAtAsync(login, streamId, ct) is { } recorded)
+            {
+                logger.LogInformation(
+                    "EventSub stream.online for {Login} had no usable started_at, so {StreamId} keeps the start it was recorded at; the observation reopens that session.",
+                    login,
+                    streamId);
+                return new StartedAtRead(recorded, Substituted: true);
+            }
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(
+                ex,
+                "EventSub could not read the recorded start for {Login} {StreamId}; using the clock.",
+                login,
+                streamId);
+        }
+
+        return started;
+    }
+
+    /// <summary>A start time, and whether it was substituted for one that was missing or unusable.</summary>
+    private readonly record struct StartedAtRead(DateTimeOffset Value, bool Substituted);
 
     private static bool TryGetStringProperty(
         JsonElement parent, string name, out string? value)
@@ -686,7 +739,9 @@ public sealed class EventSubClient(
                 return;
             }
 
-            DateTimeOffset started = ReadStartedAt(@event, channel.Login);
+            StartedAtRead started = ReadStartedAt(@event, channel.Login);
+            if (started.Substituted)
+                started = await WithRecordedStartAsync(started, channel.Login, streamId, ct);
 
             ChannelInfo? info;
             try
@@ -721,7 +776,7 @@ public sealed class EventSubClient(
                         streamId,
                         info?.Title ?? "",
                         info?.Game ?? "",
-                        started,
+                        started.Value,
                         ThumbnailUrl: null)),
                 ct);
         }

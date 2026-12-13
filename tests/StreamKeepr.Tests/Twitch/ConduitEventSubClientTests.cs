@@ -640,6 +640,7 @@ public sealed class ConduitEventSubClientTests : IDisposable
             _schedule,
             jitter ?? new NoJitter(),
             _clock,
+            new NoRecordedBroadcastStarts(),
             logger ?? NullLogger<EventSubClient>.Instance,
             _telemetry.Value);
         var stop = new CancellationTokenSource();
