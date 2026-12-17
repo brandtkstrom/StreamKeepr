@@ -215,6 +215,30 @@ describe("chat replay pane", () => {
     pane.dispose();
   });
 
+  it("asks for the playhead when it starts, so a pane opened after a paused resume loads there", async () => {
+    document.body.innerHTML = MARKUP;
+    // The player already resumed at 600 s, paused, before this pane existed (a remount across
+    // the breakpoint, or a slow import): it heard no sk:playhead and no tick will come.
+    const answer = () => document.dispatchEvent(new CustomEvent("sk:playhead", {
+      detail: { recordingId: "r1", time: 600, duration: 900, paused: true },
+    }));
+    document.addEventListener("sk:playhead-request", answer);
+    const fetch = fakeFetch();
+    const pane = createChatPane(document.querySelector("[data-sk-chat]"), { fetch });
+
+    try {
+      await pane.load({ ...VIEW });
+      await flush();
+
+      const chat = fetch.mock.calls.map(([url]) => url).filter((url) => url.pathname.endsWith("/chat"));
+      expect(chat).toHaveLength(1);
+      expect(chat[0].searchParams.get("toSec")).toBe("600.000");
+    } finally {
+      document.removeEventListener("sk:playhead-request", answer);
+      pane.dispose();
+    }
+  });
+
   it("toggles open state with C and notifies Blazor", async () => {
     document.body.innerHTML = MARKUP;
     const root = document.querySelector("[data-sk-chat]");
