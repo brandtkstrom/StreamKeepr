@@ -303,6 +303,8 @@ else
     private bool _signedIn;
     private Task<AuthenticationState>? _authState;
     private RecordingView? _deleteTarget;
+    // The target row's place in its column when the dialog opened (see OnDeletedAsync).
+    private int _deleteIndex;
     private bool _deleteOpen;
     private (int Index, string Id)? _focusAfterDelete;
     private bool _resetScroll;
@@ -486,6 +488,7 @@ else
             return;
 
         _deleteTarget = recording;
+        _deleteIndex = RowIndex(recording);
         _deleteOpen = true;
         // The row collapses out once the library drops it (library-keys.js).
         await InvokeKeysAsync("armRowCollapse", recording.Id);
@@ -509,15 +512,13 @@ else
         _deleteTarget = null;
         if (target is not null)
         {
-            // Focus moves to the row that took its place, or the one before it, or Close.
-            IReadOnlyList<RecordingView> rows = Library.Recordings(target.StreamerLogin, _query);
-            int index = 0;
-            for (; index < rows.Count; index++)
-            {
-                if (rows[index].Id == recordingId)
-                    break;
-            }
-            _focusAfterDelete = (index, recordingId);
+            // Focus moves to the row that took its place, or the one before it, or Close. The
+            // library view rebuilds on its own timer, so on a slow delete it has already dropped
+            // the row; its place is then the one it had when the dialog opened. Searching the
+            // current rows instead would name the end of the list, and focusing the last row
+            // scrolls the column to the bottom.
+            int index = RowIndex(target);
+            _focusAfterDelete = (index < 0 ? _deleteIndex : index, recordingId);
         }
 
         // Deleting the watched recording is announced by the watch page, which also moves on.
@@ -525,6 +526,19 @@ else
             Snackbars.Show("Recording deleted");
 
         return Task.CompletedTask;
+    }
+
+    // A recording's place in its channel's column for the current query, or -1 once it is gone.
+    private int RowIndex(RecordingView recording)
+    {
+        IReadOnlyList<RecordingView> rows = Library.Recordings(recording.StreamerLogin, _query);
+        for (int index = 0; index < rows.Count; index++)
+        {
+            if (rows[index].Id == recording.Id)
+                return index;
+        }
+
+        return -1;
     }
 
     private async Task InvokeKeysAsync(string verb, params object?[] args)
