@@ -340,6 +340,36 @@ public sealed class LibraryChannelsTests
     }
 
     [Fact]
+    public async Task Focus_after_delete_names_the_deleted_rows_place_even_when_the_library_dropped_it_first()
+    {
+        // The library view rebuilds on its own timer, so on a slow delete (a large folder) it can
+        // drop the row before the dialog reports back. The index must still be the row's old
+        // place, not the end of the list: focusing the last row scrolls the column to the bottom.
+        var view = View();
+        view.RecordingsByLogin["alpha"] = [Recording("a1", "alpha"), Recording("a2", "alpha"), Recording("a3", "alpha")];
+        await using BunitContext context = CreateContext(view, signedIn: true);
+        var admin = (TestRecordingAdmin)context.Services.GetRequiredService<IRecordingAdmin>();
+        admin.Gate = new TaskCompletionSource();
+        var dialogs = context.Render<MudBlazor.MudDialogProvider>();
+        IRenderedComponent<LibraryDrawer> cut = context.Render<LibraryDrawer>();
+        Option(cut, "alpha").Click();
+
+        cut.Find("[data-recording-id='a1'] ~ button[data-row-delete]").Click();
+        dialogs.WaitForAssertion(() => Assert.True(dialogs.HasOpenDialog("Delete recording?")));
+        dialogs.Find("[data-delete-confirm]").Click();
+        cut.WaitForAssertion(() => Assert.Single(admin.Deletes));
+
+        view.RecordingsByLogin["alpha"] = [Recording("a2", "alpha"), Recording("a3", "alpha")];
+        admin.Gate.SetResult();
+
+        cut.WaitForAssertion(() => Assert.Contains(
+            context.IslandCalls(Drawer),
+            call => call.Verb == "focusAfterDelete" && Equals(call.Arguments[1], "a1")));
+        var focus = Assert.Single(context.IslandCalls(Drawer), call => call.Verb == "focusAfterDelete");
+        Assert.Equal(0, focus.Arguments[0]);
+    }
+
+    [Fact]
     public async Task Cancelling_delete_stops_watching_the_row()
     {
         var view = View();

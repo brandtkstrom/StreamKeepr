@@ -257,6 +257,9 @@ export function createChatTransport({
     const request = controller;
     loading = true;
     emit({ type: "loading", loading: true });
+    // A read-ahead the limit cut short of the playhead continues at once: a paused player sends
+    // no ticks to read on, so a busy chat after a forward seek would stay behind the playhead.
+    let behind = false;
 
     try {
       const data = await requestChat(from, to, request.signal, tail);
@@ -287,6 +290,7 @@ export function createChatTransport({
         }
         // The server clamps toSec to the recording's duration, so a short window is the end.
         endReached = !liveState() && !truncated && Number(data.toSec) < to - 0.001;
+        behind = truncated && !liveState() && loadedTo < currentTime + VISIBLE_AHEAD_SEC;
         if (tail) {
           const fromRow = Number(data.fromSec);
           if (Number.isFinite(fromRow)) {
@@ -318,6 +322,7 @@ export function createChatTransport({
         emit({ type: "loading", loading: false });
       }
     }
+    if (behind && controller === null) continueChat();
   }
 
   /**
@@ -372,6 +377,10 @@ export function createChatTransport({
       if (changed) {
         reset();
         syncOffset = validOffset(next.syncOffsetSec);
+        // The previous recording's playhead says nothing about this one; until the player
+        // reports, the first tail is at the start.
+        currentTime = 0;
+        paused = true;
       }
       return changed;
     },
@@ -441,6 +450,8 @@ export function createChatTransport({
       }
 
       emit({ type: "advanced", seek: forwardSeek });
+      // A live pane polls only while playing; a seek while paused polls the tail at it now.
+      if (forwardSeek && liveState()) continueChat();
       // A live pane polls on a timer; a complete one reads ahead as the playhead nears the end.
       if (!liveState() && !endReached && currentTime + LOOKAHEAD_SEC > loadedTo) continueChat();
     },

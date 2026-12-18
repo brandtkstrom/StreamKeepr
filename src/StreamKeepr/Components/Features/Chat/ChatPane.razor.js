@@ -473,6 +473,10 @@ export function createChatPane(root, {
     scroll.refresh();
     // The same recording reloaded with another offset: apply it like a Settings change.
     if (!changed) setSyncOffset(next.syncOffsetSec);
+    // A pane that starts after the player positioned itself (a remount across the breakpoint, a
+    // slow import, a resume while paused) has heard no sk:playhead; the player answers this at
+    // once, so the first tail is at the playhead instead of at 0.
+    document.dispatchEvent(new CustomEvent("sk:playhead-request"));
     transport.settle();
   }
 

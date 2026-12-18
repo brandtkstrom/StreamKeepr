@@ -294,6 +294,33 @@ describe("chat transport: fresh tails", () => {
     expect(calls.every((call) => !isTail(call))).toBe(true);
   });
 
+  it("reads on past windows the limit cut short of a paused playhead", async () => {
+    // A busy chat: ten messages a second, so a 300-row window holds 30 s. The player resumes
+    // at 100 s, paused, after a tail at 0 loaded: no tick will ask for the rest.
+    const all = Array.from({ length: 3_000 }, (_, i) => row(`m${i}`, i / 10));
+    const { fetch, calls } = fakeFetch((url) => {
+      const params = url.searchParams;
+      const to = Number(params.get("toSec"));
+      if (params.get("tail") === "true") return { messages: all.filter((m) => m.mt <= to).slice(-300) };
+      const from = Number(params.get("fromSec"));
+      return { messages: all.filter((m) => m.mt >= from && m.mt <= to).slice(0, 300) };
+    });
+    const { transport, changes, types } = setup({ fetch });
+    start(transport, { time: 0 });
+    await flush();
+    changes.length = 0;
+
+    transport.playhead({ time: 100, paused: true });
+    await flush();
+
+    expect(types()).not.toContain("reset");
+    expect(transport.snapshot().messages.at(-1).mt).toBeGreaterThanOrEqual(100);
+    // It stops once the chat reaches the playhead: no reading ahead while paused.
+    const count = calls.length;
+    await tick(5_000);
+    expect(calls).toHaveLength(count);
+  });
+
   it("starts over when the playhead has run past the loaded chat", async () => {
     // A live tail ends at the playhead; a playhead 120 s beyond it would exceed the window cap.
     const { transport, calls, types } = await loadedAt(100, { view: LIVE });
@@ -332,6 +359,30 @@ describe("chat transport: fresh tails", () => {
     expect(calls).toHaveLength(1);
     expect(calls[0].url.pathname).toBe("/api/recordings/r2/chat");
     expect(query(calls[0])).toMatchObject({ tail: "true", syncOffsetSec: "-4.000" });
+  });
+
+  it("opens another recording at the start, not at the previous recording's playhead", async () => {
+    const { transport, calls } = await loadedAt(500);
+
+    transport.load({ ...VIEW, recordingId: "r2" });
+    transport.settle();
+    await flush();
+
+    expect(calls).toHaveLength(1);
+    expect(query(calls[0]).toSec).toBe("0.000");
+  });
+
+  it("polls a live tail at once for a forward seek while paused", async () => {
+    serverState = "recording";
+    const { transport, calls, types } = await loadedAt(100, { view: LIVE });
+
+    transport.playhead({ time: 100, paused: true });
+    transport.playhead({ time: 160, paused: true });
+    await flush();
+
+    expect(types()).not.toContain("reset");
+    expect(calls.map(isTail)).toEqual([true]);
+    expect(query(calls[0]).toSec).toBe("160.000");
   });
 
   it("keeps the window when the same recording reloads", async () => {

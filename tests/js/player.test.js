@@ -384,6 +384,20 @@ describe("VideoPlayer.razor.js", () => {
       expect(media.seeks).toEqual([30]);
     });
 
+    it("answers a playhead request with where it is, before metadata and paused", async () => {
+      await start(view({ resumeSec: 30 }));
+      const playheads = [];
+      document.addEventListener("sk:playhead", (event) => playheads.push(event.detail));
+
+      document.dispatchEvent(new CustomEvent("sk:playhead-request"));
+      expect(playheads).toEqual([expect.objectContaining({ recordingId: "r1", time: 30, paused: true })]);
+
+      media.metadata(120);
+      playheads.length = 0;
+      document.dispatchEvent(new CustomEvent("sk:playhead-request"));
+      expect(playheads).toEqual([expect.objectContaining({ recordingId: "r1", time: 30, paused: true })]);
+    });
+
     it("releases the engine and its listeners on dispose", async () => {
       await start();
       const [instance] = hls.instances;

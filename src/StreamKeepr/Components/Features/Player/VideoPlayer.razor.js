@@ -806,6 +806,10 @@ export function createPlayer(
     wake();
   });
 
+  // A playhead listener that starts late (the chat pane remounting while paused) asks for the
+  // current position instead of waiting for the next play, seek or tick.
+  on(doc, "sk:playhead-request", () => dispatchPlayhead(true));
+
   function dispatchPlayhead(force = false) {
     if (!view) return;
     const now = performance.now();
