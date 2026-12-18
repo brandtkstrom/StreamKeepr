@@ -24,7 +24,7 @@ function fakeLog(contentHeight = 1000) {
   return log;
 }
 
-function setup({ canJump = () => true, content = 1000 } = {}) {
+function setup({ canJump = () => true, content = 1000, onIdle = null } = {}) {
   const host = document.createElement("div");
   const log = fakeLog(content);
   const footer = document.createElement("div");
@@ -33,12 +33,14 @@ function setup({ canJump = () => true, content = 1000 } = {}) {
   footer.append(jump);
   host.append(log, footer);
   document.body.append(host);
-  const scroll = createChatScroll({ log, footer, jump, host, canJump });
+  const scroll = createChatScroll({ log, footer, jump, host, canJump, onIdle });
   return { host, log, footer, jump, scroll };
 }
 
 /** Scrolls the surface the way the viewer would and reports it. */
 function viewerScrollsTo(log, top) {
+  // The viewer's input comes first; a scroll without it is layout, which never stops following.
+  log.dispatchEvent(new Event("touchstart"));
   log.metrics.scrollTop = top;
   log.dispatchEvent(new Event("scroll"));
 }
@@ -452,5 +454,140 @@ describe("reflow", () => {
     grow(log, 60);
     scroll.reflowed();
     expect(log.metrics.scrollTop).toBe(100);
+  });
+});
+
+describe("layout scrolls", () => {
+  it("keeps following when the log moves without the viewer's input", () => {
+    const { scroll, log } = setup();
+    log.metrics.scrollTop = bottom(log);
+    // Rows pruned above, a clamp or anchoring move scrollTop with no input from the viewer.
+    log.metrics.scrollTop = 100;
+    log.dispatchEvent(new Event("scroll"));
+    expect(scroll.following).toBe(true);
+  });
+
+  it("treats a scroll long after the viewer's last input as layout", () => {
+    const clock = vi.spyOn(performance, "now").mockReturnValue(5000);
+    const { scroll, log } = setup();
+    log.dispatchEvent(new Event("wheel"));
+    clock.mockReturnValue(6001);
+    log.metrics.scrollTop = 100;
+    log.dispatchEvent(new Event("scroll"));
+    expect(scroll.following).toBe(true);
+  });
+
+  it("counts a scroll during a held press as the viewer's, however long it lasts", () => {
+    const clock = vi.spyOn(performance, "now").mockReturnValue(5000);
+    const { scroll, log } = setup();
+    log.metrics.scrollTop = bottom(log);
+    // A scrollbar drag held well past the input window.
+    log.dispatchEvent(new Event("pointerdown"));
+    clock.mockReturnValue(20_000);
+    log.metrics.scrollTop = 50;
+    log.dispatchEvent(new Event("scroll"));
+    expect(scroll.following).toBe(false);
+    document.dispatchEvent(new Event("pointerup"));
+    log.metrics.scrollTop = bottom(log);
+    log.dispatchEvent(new Event("scroll"));
+    // Reaching the end follows again whoever moved it.
+    expect(scroll.following).toBe(true);
+  });
+});
+
+describe("idle return", () => {
+  function behindWhilePlaying(options) {
+    const parts = setup(options);
+    parts.scroll.playhead({ paused: false });
+    viewerScrollsTo(parts.log, 100);
+    expect(parts.scroll.following).toBe(false);
+    return parts;
+  }
+
+  it("returns to the playhead after 5 s without interaction while playing", () => {
+    const { scroll, log } = behindWhilePlaying();
+    vi.advanceTimersByTime(4999);
+    expect(scroll.following).toBe(false);
+    vi.advanceTimersByTime(1);
+    expect(scroll.following).toBe(true);
+    expect(log.metrics.scrollTop).toBe(bottom(log));
+  });
+
+  it("calls the pane's resync instead of the jump alone when given one", () => {
+    const onIdle = vi.fn();
+    const { scroll } = behindWhilePlaying({ onIdle });
+    vi.advanceTimersByTime(5000);
+    expect(onIdle).toHaveBeenCalledTimes(1);
+    expect(scroll.following).toBe(false);
+  });
+
+  it("restarts the countdown on each scroll, click or key", () => {
+    const { scroll, log } = behindWhilePlaying();
+    for (const type of ["wheel", "pointerdown", "keydown", "touchmove"]) {
+      vi.advanceTimersByTime(4000);
+      log.dispatchEvent(new Event(type));
+    }
+    document.dispatchEvent(new Event("pointerup"));
+    vi.advanceTimersByTime(4999);
+    expect(scroll.following).toBe(false);
+    vi.advanceTimersByTime(1);
+    expect(scroll.following).toBe(true);
+  });
+
+  it("holds while the pointer is over the pane and restarts in full when it leaves", () => {
+    const { scroll, host } = behindWhilePlaying();
+    host.dispatchEvent(new Event("pointerenter"));
+    vi.advanceTimersByTime(60_000);
+    expect(scroll.following).toBe(false);
+    host.dispatchEvent(new Event("pointerleave"));
+    vi.advanceTimersByTime(4999);
+    expect(scroll.following).toBe(false);
+    vi.advanceTimersByTime(1);
+    expect(scroll.following).toBe(true);
+  });
+
+  it("holds while keyboard focus is in the pane, but not for focus a click left", () => {
+    const { scroll, log, jump } = behindWhilePlaying();
+    const visible = vi.spyOn(jump, "matches").mockImplementation((sel) => sel === ":focus-visible");
+    jump.dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
+    vi.advanceTimersByTime(60_000);
+    expect(scroll.following).toBe(false);
+    jump.dispatchEvent(new FocusEvent("focusout", { bubbles: true, relatedTarget: null }));
+    vi.advanceTimersByTime(5000);
+    expect(scroll.following).toBe(true);
+
+    viewerScrollsTo(log, 100);
+    visible.mockReturnValue(false);
+    jump.dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
+    vi.advanceTimersByTime(5000);
+    expect(scroll.following).toBe(true);
+  });
+
+  it("does not run while paused; resuming returns to the playhead instead", () => {
+    const { scroll } = behindWhilePlaying();
+    scroll.playhead({ paused: true });
+    vi.advanceTimersByTime(60_000);
+    expect(scroll.following).toBe(false);
+    scroll.playhead({ paused: false });
+    expect(scroll.following).toBe(true);
+  });
+
+  it("does not run while following, and stops once the viewer returns", () => {
+    const onIdle = vi.fn();
+    const { scroll, log } = setup({ onIdle });
+    scroll.playhead({ paused: false });
+    vi.advanceTimersByTime(60_000);
+    viewerScrollsTo(log, 100);
+    viewerScrollsTo(log, bottom(log));
+    vi.advanceTimersByTime(60_000);
+    expect(onIdle).not.toHaveBeenCalled();
+  });
+
+  it("is cancelled by dispose", () => {
+    const onIdle = vi.fn();
+    const { scroll } = behindWhilePlaying({ onIdle });
+    scroll.dispose();
+    vi.advanceTimersByTime(60_000);
+    expect(onIdle).not.toHaveBeenCalled();
   });
 });

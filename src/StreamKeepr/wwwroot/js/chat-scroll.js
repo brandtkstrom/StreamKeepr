@@ -16,11 +16,21 @@ const GLIDE_MAX_STEP_SEC = 0.05;
 // wheel or touch gesture and short enough not to linger. While chat stays behind it is shown
 // anyway, so only an intent that does not move the log depends on this countdown.
 const SCROLLBAR_IDLE_MS = 800;
+// A log left behind while playback runs returns to the playhead after this long without the
+// viewer's interaction. Hovering the pane or focus inside it counts as interaction for as long as
+// it lasts, as on Twitch, so a viewer reading scrollback is not pulled away mid-message.
+const IDLE_RESYNC_MS = 5000;
+// A scroll event this soon after the viewer's own input is theirs (wheel momentum, a key repeat);
+// a later one moved by layout (rows pruned or growing, anchoring, clamping) and must not stop
+// following.
+const INPUT_WINDOW_MS = 1000;
 // Closer to the end than this counts as at the newest row.
 const NEAR_BOTTOM_PX = 24;
 // Keys that scroll the log towards older chat; they hand scrolling back to the viewer.
 const SCROLL_UP_KEYS = new Set(["ArrowUp", "PageUp", "Home"]);
 const INTENT_EVENTS = ["wheel", "touchmove", "pointerdown", "keydown"];
+// Input that can scroll the log, in either direction; it marks the next scroll events as the viewer's.
+const INPUT_EVENTS = ["wheel", "touchstart", "touchmove", "pointerdown", "keydown"];
 
 /**
  * @param {object} parts
@@ -30,8 +40,12 @@ const INTENT_EVENTS = ["wheel", "touchmove", "pointerdown", "keydown"];
  * @param {HTMLElement | null} [parts.host] Where the footer returns to when the viewer falls behind.
  * @param {() => boolean} [parts.canJump] Whether there is a current position to jump to; false for
  *   an unavailable or not-yet-captured chat, which shows no footer.
+ * @param {() => void} [parts.onIdle] Returns the log to the playhead after IDLE_RESYNC_MS without
+ *   interaction while playing; the pane resyncs its chat too. Defaults to the jump alone.
  */
-export function createChatScroll({ log, footer = null, jump = null, host = null, canJump = () => true }) {
+export function createChatScroll({
+  log, footer = null, jump = null, host = null, canJump = () => true, onIdle = null,
+}) {
   const listeners = new AbortController();
   const on = (target, type, handler, options = {}) =>
     target?.addEventListener(type, handler, { signal: listeners.signal, ...options });
@@ -52,6 +66,15 @@ export function createChatScroll({ log, footer = null, jump = null, host = null,
   let glideVelocity = 0;
   // Sub-pixel progress a display that rounds scrollTop to whole pixels would drop.
   let glideCarry = 0;
+  // When the viewer last gave input that can scroll the log, and whether a press on the log (its
+  // scrollbar) is still held: only then does a scroll away from the end stop following.
+  let inputAt = -Infinity;
+  let pressing = false;
+  // The idle resync: armed only while behind, playing, and neither hovered nor focused.
+  let playing = false;
+  let hovering = false;
+  let focused = false;
+  let idleTimer = 0;
   let disposed = false;
 
   /** Paints what depends on following: the log's scrollbar and the conditional footer. */
@@ -81,7 +104,7 @@ export function createChatScroll({ log, footer = null, jump = null, host = null,
     if (log.dataset.scrollbar !== next) log.dataset.scrollbar = next;
   }
 
-  /** Cancels the idle countdown without repainting; the caller decides what the log shows. */
+  /** Cancels the scrollbar's reveal countdown without repainting; the caller decides what shows. */
   function stopScrollbarReveal() {
     if (scrollbarTimer !== 0) {
       window.clearTimeout(scrollbarTimer);
@@ -90,7 +113,7 @@ export function createChatScroll({ log, footer = null, jump = null, host = null,
     scrollbarRevealed = false;
   }
 
-  /** Reveals the bar for the viewer's scroll intent and restarts its idle countdown. */
+  /** Reveals the bar for the viewer's scroll intent and restarts its reveal countdown. */
   function revealScrollbar() {
     stopScrollbarReveal();
     scrollbarRevealed = true;
@@ -101,6 +124,45 @@ export function createChatScroll({ log, footer = null, jump = null, host = null,
     }, SCROLLBAR_IDLE_MS);
   }
 
+  function stopIdle() {
+    if (idleTimer !== 0) {
+      window.clearTimeout(idleTimer);
+      idleTimer = 0;
+    }
+  }
+
+  /** (Re)starts the idle countdown when it applies, and cancels it otherwise. */
+  function armIdle() {
+    stopIdle();
+    if (disposed || following || !playing || hovering || focused) return;
+    idleTimer = window.setTimeout(() => {
+      idleTimer = 0;
+      if (onIdle) onIdle();
+      else jumpToCurrent();
+    }, IDLE_RESYNC_MS);
+  }
+
+  function keyboardFocus(target) {
+    try {
+      return target.matches(":focus-visible");
+    } catch {
+      // A browser without :focus-visible treats all focus as the viewer's.
+      return true;
+    }
+  }
+
+  function viewerScrolling() {
+    return pressing || performance.now() - inputAt < INPUT_WINDOW_MS;
+  }
+
+  /** Any input that can scroll the log marks the viewer as active and restarts the idle countdown. */
+  function onInput(event) {
+    inputAt = performance.now();
+    // A held press drags the scrollbar or a text selection, which can scroll for as long as it lasts.
+    if (event.type === "pointerdown") pressing = true;
+    armIdle();
+  }
+
   function nearBottom() {
     return log.scrollHeight - log.scrollTop - log.clientHeight < NEAR_BOTTOM_PX;
   }
@@ -109,7 +171,8 @@ export function createChatScroll({ log, footer = null, jump = null, host = null,
     // Only the viewer's own input (onScrollIntent) stops following mid-glide.
     if (glideFrame !== 0) return;
     const atBottom = nearBottom();
-    if (atBottom !== following) {
+    // Reaching the end always follows again; leaving it only counts when the viewer moved it.
+    if (atBottom !== following && (atBottom || viewerScrolling())) {
       following = atBottom;
       if (following) newCount = 0;
       // Only the viewer's scroll brings chat back to the end here: the jump and a fresh window
@@ -117,6 +180,7 @@ export function createChatScroll({ log, footer = null, jump = null, host = null,
       // so a wheel-down, End or momentum does not drop it the moment it lands.
       if (following) revealScrollbar();
       paint();
+      armIdle();
     }
   }
 
@@ -184,6 +248,7 @@ export function createChatScroll({ log, footer = null, jump = null, host = null,
   function jumpToCurrent() {
     following = true;
     newCount = 0;
+    stopIdle();
     stopScrollbarReveal();
     paint();
     scrollToEnd("instant");
@@ -191,6 +256,25 @@ export function createChatScroll({ log, footer = null, jump = null, host = null,
 
   on(log, "scroll", onScroll, { passive: true });
   for (const type of INTENT_EVENTS) on(log, type, onScrollIntent, { passive: true });
+  for (const type of INPUT_EVENTS) on(log, type, onInput, { passive: true });
+  const release = () => { pressing = false; };
+  on(log?.ownerDocument, "pointerup", release);
+  on(log?.ownerDocument, "pointercancel", release);
+  // Hover and keyboard focus anywhere in the pane hold the idle countdown; leaving restarts it
+  // in full. Focus a click left behind is not held: the click itself restarted the countdown, and
+  // that focus would otherwise hold it until the viewer clicked elsewhere.
+  const surface = host ?? log;
+  on(surface, "pointerenter", () => { hovering = true; armIdle(); });
+  on(surface, "pointerleave", () => { hovering = false; armIdle(); });
+  on(surface, "focusin", (event) => {
+    focused = keyboardFocus(event.target);
+    armIdle();
+  });
+  on(surface, "focusout", (event) => {
+    if (surface.contains(event.relatedTarget)) return;
+    focused = false;
+    armIdle();
+  });
   on(jump, "click", jumpToCurrent);
 
   return {
@@ -209,6 +293,7 @@ export function createChatScroll({ log, footer = null, jump = null, host = null,
     resetWindow() {
       following = true;
       newCount = 0;
+      stopIdle();
       stopScrollbarReveal();
       paint();
     },
@@ -218,11 +303,18 @@ export function createChatScroll({ log, footer = null, jump = null, host = null,
       wasPaused = true;
     },
 
-    /** The playhead moved. Starting playback returns the log to the playhead, even from scrollback. */
+    /**
+     * The playhead moved. Starting playback returns the log to the playhead, even from
+     * scrollback; a pause stops the idle countdown.
+     */
     playhead({ paused }) {
       const nowPaused = Boolean(paused);
       const resumed = wasPaused && !nowPaused;
       wasPaused = nowPaused;
+      if (playing !== !nowPaused) {
+        playing = !nowPaused;
+        armIdle();
+      }
       if (resumed) jumpToCurrent();
     },
 
@@ -254,9 +346,10 @@ export function createChatScroll({ log, footer = null, jump = null, host = null,
       if (disposed) return;
       disposed = true;
       stopGlide();
-      // The log is left as it is; only the pending idle timer is cancelled, so a disposed pane
+      // The log is left as it is; only the pending timers are cancelled, so a disposed pane
       // never writes to it again.
       stopScrollbarReveal();
+      stopIdle();
       listeners.abort();
     },
   };
