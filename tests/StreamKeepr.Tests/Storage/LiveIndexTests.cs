@@ -617,16 +617,24 @@ public sealed class LiveIndexTests
         string bodyB = (await RefreshAsync(index, context)).Body;
         Assert.NotEqual(bodyA, bodyB);
 
+        // The readers spin, so each gets a thread of its own (LongRunning) instead of a pool
+        // thread. Four spinning pool threads fill a 4-core runner's minimum pool, and at that
+        // CPU load the pool adds a thread only every few seconds; every other test running in
+        // parallel then stalls behind this one (CI saw unrelated 5 s waits time out).
         using var stop = new CancellationTokenSource();
-        Task[] readers = Enumerable.Range(0, 4).Select(_ => Task.Run(() =>
-        {
-            while (!stop.IsCancellationRequested)
+        Task[] readers = Enumerable.Range(0, 4).Select(_ => Task.Factory.StartNew(
+            () =>
             {
-                LiveIndexSnapshot read = Assert.IsType<LiveIndexSnapshot>(index.Find(context.Session.Id));
-                Assert.True(read.Body == bodyA || read.Body == bodyB);
-                Assert.Equal(Encoding.UTF8.GetBytes(read.Body), read.Utf8.ToArray());
-            }
-        })).ToArray();
+                while (!stop.IsCancellationRequested)
+                {
+                    LiveIndexSnapshot read = Assert.IsType<LiveIndexSnapshot>(index.Find(context.Session.Id));
+                    Assert.True(read.Body == bodyA || read.Body == bodyB);
+                    Assert.Equal(Encoding.UTF8.GetBytes(read.Body), read.Utf8.ToArray());
+                }
+            },
+            CancellationToken.None,
+            TaskCreationOptions.LongRunning,
+            TaskScheduler.Default)).ToArray();
 
         for (int i = 0; i < 40; i++)
         {
