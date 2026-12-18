@@ -57,6 +57,10 @@ public sealed class ExpiringSoonJourneyTests : IAsyncLifetime
         await page.GetByRole(AriaRole.Button, new() { Name = "Twitch account: Mock Admin" })
             .WaitForAsync(new() { Timeout = 15_000 });
 
+        // Signing in is a full page load, and the prerendered page already shows the account
+        // button and every Keep. A Keep clicked before the new circuit is interactive is lost.
+        await session.WaitForShellAsync();
+
         // Keep every card: each leaves the row without a navigation, and the last takes the row.
         string home = page.Url;
         for (int remaining = total; remaining > 0; remaining--)
