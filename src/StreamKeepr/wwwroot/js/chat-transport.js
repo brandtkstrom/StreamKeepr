@@ -27,6 +27,8 @@ const BACKFILL_MAX_SEC = 1800;
 const SEEK_SEC = 2;
 // A message is visible once the playhead is within this of it.
 const VISIBLE_AHEAD_SEC = 0.5;
+// Recording states that never change again; nothing more is polled for them.
+const FINAL_STATES = new Set(["complete", "unavailable"]);
 
 export const FAILED_NOTICE = "Chat could not be loaded.";
 
@@ -66,6 +68,8 @@ export function createChatTransport({
   let maxSyncOffsetSec = 0;
   let state = "";
   let hasChat = false;
+  // Whether the endpoint has reported this recording's state and chat yet.
+  let reported = false;
   let syncOffset = 0;
 
   let currentTime = 0;
@@ -96,7 +100,7 @@ export function createChatTransport({
 
   const emit = (change) => onChange(change);
   const liveState = () => isLiveState(state);
-  const pollable = () => recordingId !== null && state !== "complete" && state !== "unavailable";
+  const pollable = () => recordingId !== null && !FINAL_STATES.has(state);
 
   /** An offset within the endpoint's limit; anything else is 0. */
   function validOffset(value) {
@@ -267,6 +271,7 @@ export function createChatTransport({
 
       state = data.state;
       hasChat = Boolean(data.hasChat);
+      reported = true;
       retryAt = 0;
       retryDelay = RETRY_MIN_MS;
 
@@ -372,9 +377,13 @@ export function createChatTransport({
       recordingId = next.recordingId;
       limit = next.limit;
       maxSyncOffsetSec = next.maxSyncOffsetSec ?? 0;
-      state = next.state;
-      hasChat = Boolean(next.hasChat);
+      // The endpoint's answer outranks the library's summary of the same recording, which can lag
+      // it (a live recording first opened before the library sees its chat). The summary still
+      // applies a final state, which never reverts, and a chat log never disappears.
+      if (changed || !reported || FINAL_STATES.has(next.state)) state = next.state;
+      hasChat = Boolean(next.hasChat) || (!changed && hasChat);
       if (changed) {
+        reported = false;
         reset();
         syncOffset = validOffset(next.syncOffsetSec);
         // The previous recording's playhead says nothing about this one; until the player

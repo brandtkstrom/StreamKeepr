@@ -3,6 +3,7 @@ using AngleSharp.Dom;
 using Bunit;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
+using Microsoft.JSInterop;
 using StreamKeepr.Components.Pages;
 using StreamKeepr.Configuration;
 using StreamKeepr.Components.Features.Chat;
@@ -409,6 +410,116 @@ public sealed class ChatPaneTests
         // The same values again send nothing.
         await cut.InvokeAsync(() => preferences.SetChatFontScale(120));
         Assert.Equal(2, context.IslandCalls(Chat).Count(call => call.Verb == "setTypography"));
+    }
+
+    // CI run 50407920328: a pane torn down while the circuit's island import was still pending
+    // reached the boot with a disposed DotNetObjectReference. Serializing it threw
+    // ObjectDisposedException out of OnAfterRenderAsync and the circuit died with it.
+    [Fact]
+    public async Task Disposing_while_the_import_is_pending_leaves_the_circuit_alive()
+    {
+        await using BunitContext context = HomePlayerTests.CreateContext(
+            out _, out TestLibraryView _);
+        var runtime = new PendingImportJsRuntime();
+        context.Services.AddSingleton<IJSRuntime>(runtime);
+        IRenderedComponent<ChatPane> cut = context.Render<ChatPane>(parameters => parameters
+            .Add(component => component.Recording, WithChat())
+            .Add(component => component.Open, true));
+
+        await runtime.ImportStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        await cut.InvokeAsync(async () => await cut.Instance.DisposeAsync());
+        await cut.InvokeAsync(() => runtime.ReleaseImport.TrySetResult(true));
+        await runtime.Released.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        await cut.InvokeAsync(() => { });
+
+        // The boot still reaches the island with a live reference, then releases what it attached.
+        Assert.Empty(runtime.Failures);
+        Assert.Equal(1, runtime.Boots);
+        Assert.Equal(1, runtime.Releases);
+    }
+
+    /// <summary>
+    /// Holds the registry import until released and, like the real serializer, reads every
+    /// DotNetObjectReference a call carries, so a disposed one throws where it would in a circuit.
+    /// </summary>
+    private sealed class PendingImportJsRuntime : IJSRuntime
+    {
+        public TaskCompletionSource<bool> ImportStarted { get; } =
+            new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public TaskCompletionSource<bool> ReleaseImport { get; } =
+            new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public int Boots { get; private set; }
+
+        public int Releases { get; private set; }
+
+        public TaskCompletionSource<bool> Released { get; } =
+            new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        /// <summary>Calls the serializer refused because they carried a disposed reference.</summary>
+        public List<ObjectDisposedException> Failures { get; } = [];
+
+        public ValueTask<TValue> InvokeAsync<TValue>(string identifier, object?[]? args) =>
+            InvokeAsync<TValue>(identifier, CancellationToken.None, args);
+
+        public ValueTask<TValue> InvokeAsync<TValue>(
+            string identifier, CancellationToken cancellationToken, object?[]? args)
+        {
+            if (identifier == "import")
+            {
+                ImportStarted.TrySetResult(true);
+                return new ValueTask<TValue>(ImportAsync<TValue>());
+            }
+
+            try
+            {
+                Serialize(args);
+            }
+            catch (ObjectDisposedException error)
+            {
+                Failures.Add(error);
+                throw;
+            }
+
+            if (identifier == "boot" && args is [Chat, ..])
+                Boots++;
+            else if (identifier == "dispose" && args is [Chat, ..])
+            {
+                Releases++;
+                Released.TrySetResult(true);
+            }
+            return ValueTask.FromResult(default(TValue)!);
+        }
+
+        private async Task<TValue> ImportAsync<TValue>()
+        {
+            await ReleaseImport.Task;
+            return (TValue)(object)new Module(this);
+        }
+
+        private static void Serialize(object?[]? args)
+        {
+            foreach (object? arg in args ?? [])
+            {
+                if (arg is DotNetObjectReference<ChatPane> reference)
+                    _ = reference.Value;
+                else if (arg is object?[] nested)
+                    Serialize(nested);
+            }
+        }
+
+        private sealed class Module(PendingImportJsRuntime runtime) : IJSObjectReference
+        {
+            public ValueTask<TValue> InvokeAsync<TValue>(string identifier, object?[]? args) =>
+                runtime.InvokeAsync<TValue>(identifier, args);
+
+            public ValueTask<TValue> InvokeAsync<TValue>(
+                string identifier, CancellationToken cancellationToken, object?[]? args) =>
+                runtime.InvokeAsync<TValue>(identifier, cancellationToken, args);
+
+            public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+        }
     }
 
     private static RecordingView WithChat() =>

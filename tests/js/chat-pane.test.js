@@ -1858,13 +1858,13 @@ describe("chat scrollbar", () => {
   async function openPane() {
     document.body.innerHTML = MARKUP;
     const log = layout(document.querySelector("[data-sk='chat-log']"));
-    const pane = createChatPane(document.querySelector("[data-sk-chat]"),
-      { fetch: windowFetch(steady) });
+    const fetch = windowFetch(steady);
+    const pane = createChatPane(document.querySelector("[data-sk-chat]"), { fetch });
     await pane.load({ ...VIEW });
     await flush();
     // From here on animation frames and the reveal's idle timer run only when advanced.
     vi.useFakeTimers();
-    return { pane, log };
+    return { pane, log, fetch };
   }
 
   const frames = (count) => vi.advanceTimersByTime(count * 16);
@@ -1880,6 +1880,61 @@ describe("chat scrollbar", () => {
     log.scrollTop = 0;
     log.dispatchEvent(new Event("scroll"));
   }
+
+  it("returns to the playhead and resyncs its chat after 5 s without interaction while playing", async () => {
+    const { pane, log, fetch } = await openPane();
+    playing(3);
+    settle();
+    // Let the read-ahead that play started answer, so the resync is not single-flighted into it.
+    await vi.advanceTimersByTimeAsync(0);
+    scrollAway(log);
+    const footer = document.querySelector("[data-sk='chat-footer']");
+    expect(footer.isConnected).toBe(true);
+    const requests = fetch.mock.calls.length;
+
+    vi.advanceTimersByTime(4999);
+    expect(footer.isConnected).toBe(true);
+    vi.advanceTimersByTime(1);
+
+    expect(footer.isConnected).toBe(false);
+    expect(log.scrollTop).toBe(end(log));
+    // The data half too: the loaded chat is carried on from the playhead.
+    expect(fetch.mock.calls.length).toBe(requests + 1);
+
+    pane.dispose();
+  });
+
+  it("leaves scrollback alone while paused, and while the pointer is over the pane", async () => {
+    const { pane, log } = await openPane();
+    playPaused(1, 3);
+    settle();
+    scrollAway(log);
+    const footer = document.querySelector("[data-sk='chat-footer']");
+    vi.advanceTimersByTime(60_000);
+    expect(footer.isConnected).toBe(true);
+
+    // Resuming is its own resync; scroll away again and hover.
+    playing(3);
+    expect(footer.isConnected).toBe(false);
+    scrollAway(log);
+    document.querySelector("[data-sk='chat-body']").dispatchEvent(new Event("pointerenter"));
+    vi.advanceTimersByTime(60_000);
+    expect(footer.isConnected).toBe(true);
+
+    pane.dispose();
+  });
+
+  it("keeps following when the log moves without the viewer's input", async () => {
+    const { pane, log } = await openPane();
+    playPaused(1, 3);
+    settle();
+    // Rows growing late, pruning or anchoring move scrollTop; only the viewer leaves the end.
+    log.scrollTop = 0;
+    log.dispatchEvent(new Event("scroll"));
+    expect(document.querySelector("[data-sk='chat-footer']")).toBeNull();
+
+    pane.dispose();
+  });
 
   it("hides the bar while chat follows the newest row", async () => {
     const { pane, log } = await openPane();
@@ -3093,6 +3148,7 @@ describe("chat typography", () => {
     expect(log.scrollTop).toBe(1000);
 
     // Scrolled back: the viewer keeps their place.
+    log.dispatchEvent(new WheelEvent("wheel", { deltaY: -100, bubbles: true }));
     log.scrollTop = 0;
     log.dispatchEvent(new Event("scroll"));
     pane.setTypography(130, 400);

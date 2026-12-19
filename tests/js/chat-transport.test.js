@@ -396,6 +396,39 @@ describe("chat transport: fresh tails", () => {
     expect(types()).not.toContain("reset");
     expect(calls).toHaveLength(0);
   });
+
+  it("keeps what the endpoint reported when a lagging library summary reloads the recording", async () => {
+    const { fetch, calls } = fakeFetch();
+    const { transport } = setup({ fetch });
+    start(transport, { view: { ...LIVE, state: "starting", hasChat: false } });
+    serverState = "recording";
+    await flush();
+    expect(transport.snapshot()).toMatchObject({ state: "recording", hasChat: true });
+
+    // The library catches up a step behind the endpoint: still starting, no chat yet.
+    transport.load({ ...LIVE, state: "starting", hasChat: false });
+    expect(transport.snapshot()).toMatchObject({ state: "recording", hasChat: true });
+    await tick(500);
+    expect(calls).toHaveLength(2);
+    expect(isTail(calls[1])).toBe(true);
+
+    // A final state from the library applies at once: polling stops.
+    transport.load({ ...LIVE, state: "complete" });
+    transport.settle();
+    expect(transport.snapshot().state).toBe("complete");
+    await tick(2000);
+    expect(calls).toHaveLength(2);
+  });
+
+  it("takes the library's state for another recording, before its endpoint has answered", () => {
+    const { fetch } = pendingFetch();
+    const { transport } = setup({ fetch });
+    start(transport, { view: LIVE });
+    transport.load({ ...LIVE, recordingId: "r2", state: "starting", hasChat: false });
+    expect(transport.snapshot()).toMatchObject({ state: "starting", hasChat: false });
+    transport.load({ ...LIVE, recordingId: "r2", state: "recording", hasChat: true });
+    expect(transport.snapshot()).toMatchObject({ state: "recording", hasChat: true });
+  });
 });
 
 describe("chat transport: one main request", () => {

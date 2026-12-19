@@ -91,6 +91,7 @@
     private bool _open;
     private bool _ready;
     private bool _booted;
+    private bool _booting;
     private bool _disposed;
 
     [Parameter, EditorRequired] public RecordingView Recording { get; set; } = null!;
@@ -192,6 +193,7 @@
 
         _ready = true;
         _self = DotNetObjectReference.Create(this);
+        _booting = true;
         try
         {
             _loaded = Recording;
@@ -213,6 +215,12 @@
         catch (JSException ex)
         {
             Logger.LogWarning(ex, "The chat pane module could not be initialized.");
+        }
+        finally
+        {
+            _booting = false;
+            if (_disposed)
+                _self.Dispose();
         }
     }
 
@@ -308,6 +316,9 @@
             }
         }
 
-        _self?.Dispose();
+        // A boot still waiting on the island import serializes _self once the import lands, and a
+        // disposed reference throws there and takes the circuit down; that boot disposes it instead.
+        if (!_booting)
+            _self?.Dispose();
     }
 }

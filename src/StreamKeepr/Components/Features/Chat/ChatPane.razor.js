@@ -200,6 +200,8 @@ export function createChatPane(root, {
     // An unavailable or not-yet-captured chat has no position to jump to; the status and
     // notice explain it instead.
     canJump: () => Boolean(view) && view.hasChat !== false && view.state !== "unavailable",
+    // Left behind while playing, the pane returns to the playhead after a quiet spell.
+    onIdle: resync,
   });
 
   function status(state) {
@@ -388,6 +390,16 @@ export function createChatPane(root, {
   function openAtPlayhead() {
     applyOpen();
     // A closed pane misses the resume path; opening it lands on the current chat.
+    resync();
+  }
+
+  /**
+   * Returns the pane to the playhead, both halves at once: the log follows its newest row, and
+   * the chat loaded covers the playhead (the next tail, or the next window of a loaded one).
+   * Opening the pane and the idle return go through here; resuming playback needs only the
+   * scroll half, since the transport continues from the playhead event itself.
+   */
+  function resync() {
     scroll.jumpToCurrent();
     transport.resume();
   }
@@ -603,6 +615,7 @@ export function createChatPane(root, {
     const paused = Boolean(detail.paused);
     // Starting playback always returns the chat to the playhead, even when the viewer left it
     // in older scrollback during the pause.
+    // The transport carries on by itself: a live pane polls again, a complete one reads ahead.
     scroll.playhead({ paused });
     transport.playhead({ time: detail.time, paused });
   }
