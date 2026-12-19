@@ -532,6 +532,24 @@ public sealed class ChatTailEndpointTests : IDisposable
     }
 
     [Fact]
+    public async Task User_filtered_reply_is_redacted_when_another_chatters_parent_was_cleared()
+    {
+        _store.OpenSession(_summary, ChatSources.Anonymous);
+        _store.Append("chan", Message("p", 3, userId: "7", login: "bob"));
+        _store.Append("chan", new ChatSourceEvent.Clear("chan", At(5), null, null));
+        _store.Append("chan", Message("r", 9, replyId: "p", replyText: "message p"));
+        _store.CloseSession(_summary.Id, finalize: true);
+
+        (_, JsonDocument? json) = await GetAsync("?tail=true&toSec=20&userId=42");
+
+        using JsonDocument document = Assert.IsType<JsonDocument>(json);
+        JsonElement message = Assert.Single(
+            document.RootElement.GetProperty("messages").EnumerateArray());
+        Assert.Equal("r", message.GetProperty("id").GetString());
+        Assert.Equal(JsonValueKind.Null, message.GetProperty("reply").ValueKind);
+    }
+
+    [Fact]
     public async Task User_filter_with_no_match_returns_no_messages()
     {
         StoreChatters(("a1", 3, "42", "alice"));

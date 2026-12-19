@@ -153,7 +153,12 @@ public sealed class ChatLogStore(
         long toAt,
         bool newestFirst,
         ChatCursor? after,
+        ChatUserFilter? user,
         int take,
         CancellationToken ct) =>
-        _records.MessagesAsync(sessionId, fromAt, toAt, newestFirst, after, take, ct);
+        _records.MessagesAsync(sessionId, fromAt, toAt, newestFirst, after, user, take, ct);
+
+    internal Task<IReadOnlyList<ChatMessageRow>> ReadMessagesByIdAsync(
+        string sessionId, IReadOnlyCollection<string> messageIds, CancellationToken ct) =>
+        _records.MessagesByIdAsync(sessionId, messageIds, ct);
 }
