@@ -124,6 +124,8 @@ public sealed class RecordStoreDbContext(DbContextOptions<RecordStoreDbContext> 
                 .OnDelete(DeleteBehavior.Cascade);
             message.HasIndex(row => new { row.SessionId, row.At });
             message.HasIndex(row => new { row.SessionId, row.MessageId });
+            // A chatter-filtered read (ChatUserFilter) walks one chatter's messages in time order.
+            message.HasIndex(row => new { row.SessionId, row.UserId, row.At });
         });
 
         modelBuilder.Entity<ChatEventRow>(chatEvent =>
