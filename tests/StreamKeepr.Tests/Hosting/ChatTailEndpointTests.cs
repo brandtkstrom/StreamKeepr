@@ -495,6 +495,43 @@ public sealed class ChatTailEndpointTests : IDisposable
     }
 
     [Fact]
+    public async Task User_filtered_tail_pages_through_a_log_longer_than_one_page()
+    {
+        SetSummary(2100);
+        WritePlaylist(_store.SessionDirectory(_summary), part: 1, pdt: Now, segments: 70);
+        _store.OpenSession(_summary, ChatSources.Anonymous);
+        _store.Append("chan", Message("rare", 5, userId: "42", login: "alice"));
+        for (int i = 0; i < 1200; i++)
+            _store.Append("chan", Message($"b{i}", 10 + i, userId: "7", login: "bob"));
+        _store.CloseSession(_summary.Id, finalize: true);
+
+        (HttpStatusCode status, JsonDocument? json) = await GetAsync("?tail=true&toSec=1500&userId=42");
+
+        Assert.Equal(HttpStatusCode.OK, status);
+        using JsonDocument document = Assert.IsType<JsonDocument>(json);
+        Assert.Equal(["rare"], MessageIds(document.RootElement));
+    }
+
+    [Theory]
+    [InlineData("?tail=true&toSec=20&userId=42")]
+    [InlineData("?fromSec=0&toSec=20&userId=42")]
+    public async Task An_aborted_request_is_a_client_closed_request_not_an_error(string query)
+    {
+        StoreChatters(("a1", 3, "42", "alice"));
+        using var aborted = new CancellationTokenSource();
+        await aborted.CancelAsync();
+        var context = NewContext();
+        context.RequestAborted = aborted.Token;
+        context.Request.QueryString = new QueryString(query);
+        context.Response.Body = new MemoryStream();
+
+        IResult result = await ChatEndpoint.Handle(_summary.Id, context, _library, _reader);
+        await result.ExecuteAsync(context);
+
+        Assert.Equal(StatusCodes.Status499ClientClosedRequest, context.Response.StatusCode);
+    }
+
+    [Fact]
     public async Task User_filter_with_no_match_returns_no_messages()
     {
         StoreChatters(("a1", 3, "42", "alice"));

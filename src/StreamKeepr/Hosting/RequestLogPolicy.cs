@@ -5,7 +5,7 @@ namespace StreamKeepr.Hosting;
 /// <summary>
 /// Chooses the level of the one request-completion event. Failures remain visible: 5xx and
 /// unhandled exceptions are <see cref="LogEventLevel.Error"/> and other 4xx responses are
-/// <see cref="LogEventLevel.Warning"/>. A 499 on the media surface is
+/// <see cref="LogEventLevel.Warning"/>. A 499 on the media surface or a recording API read is
 /// <see cref="LogEventLevel.Debug"/> because a player abort is expected. Successful requests
 /// on quiet paths (health probes, media, Blazor transport, static assets, player APIs) are
 /// <see cref="LogEventLevel.Verbose"/>, which the shipped minimum level drops before the
@@ -36,9 +36,10 @@ internal static class RequestLogPolicy
         if (exception is not null || statusCode >= StatusCodes.Status500InternalServerError)
             return LogEventLevel.Error;
 
-        // A client-closed request on the media surface is expected player behavior. It is
-        // still an unhandled exception (Error) if one reaches the middleware.
-        if (statusCode == StatusCodes.Status499ClientClosedRequest && IsMedia(path))
+        // A client-closed request on the media surface or a recording read (the chat pane
+        // aborts superseded reads) is expected. It is still an unhandled exception (Error) if
+        // one reaches the middleware.
+        if (statusCode == StatusCodes.Status499ClientClosedRequest && IsAbortable(path))
             return LogEventLevel.Debug;
 
         if (statusCode >= StatusCodes.Status400BadRequest)
@@ -47,8 +48,9 @@ internal static class RequestLogPolicy
         return IsQuiet(path) ? LogEventLevel.Verbose : LogEventLevel.Information;
     }
 
-    private static bool IsMedia(PathString path) =>
-        path.StartsWithSegments("/media", StringComparison.OrdinalIgnoreCase);
+    private static bool IsAbortable(PathString path) =>
+        path.StartsWithSegments("/media", StringComparison.OrdinalIgnoreCase)
+        || path.StartsWithSegments("/api/recordings", StringComparison.OrdinalIgnoreCase);
 
     private static bool IsQuiet(PathString path) =>
         QuietPrefixes.Any(prefix => path.StartsWithSegments(prefix, StringComparison.OrdinalIgnoreCase))
