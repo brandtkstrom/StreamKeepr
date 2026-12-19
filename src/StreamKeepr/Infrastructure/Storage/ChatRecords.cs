@@ -234,12 +234,15 @@ internal sealed class ChatRecords(IDbContextFactory<RecordStoreDbContext> contex
         long toAt,
         bool newestFirst,
         ChatCursor? after,
+        ChatUserFilter? user,
         int take,
         CancellationToken ct)
     {
         await using RecordStoreDbContext db = await contexts.CreateDbContextAsync(ct);
         IQueryable<ChatMessageRow> rows = db.ChatMessages.AsNoTracking()
             .Where(row => row.SessionId == sessionId && row.At >= fromAt && row.At <= toAt);
+        if (user is not null)
+            rows = rows.Where(user.Predicate);
 
         if (after is { } cursor)
         {
@@ -252,6 +255,16 @@ internal sealed class ChatRecords(IDbContextFactory<RecordStoreDbContext> contex
             ? rows.OrderByDescending(row => row.At).ThenByDescending(row => row.Id)
             : rows.OrderBy(row => row.At).ThenBy(row => row.Id);
         return await rows.Take(take).ToListAsync(ct);
+    }
+
+    /// <summary>The messages with these ids, whoever wrote them; for resolving reply parents.</summary>
+    public async Task<IReadOnlyList<ChatMessageRow>> MessagesByIdAsync(
+        string sessionId, IReadOnlyCollection<string> messageIds, CancellationToken ct)
+    {
+        await using RecordStoreDbContext db = await contexts.CreateDbContextAsync(ct);
+        return await db.ChatMessages.AsNoTracking()
+            .Where(row => row.SessionId == sessionId && messageIds.Contains(row.MessageId))
+            .ToListAsync(ct);
     }
 
     public static ChatEventRow NewEvent(string sessionId, string kind, long at) => new()
