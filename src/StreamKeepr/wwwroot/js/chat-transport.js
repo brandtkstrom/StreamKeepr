@@ -34,6 +34,24 @@ export const FAILED_NOTICE = "Chat could not be loaded.";
 
 const clamp = (value, min, max) => Math.min(Math.max(value, min), max);
 
+/** The chatter a message belongs to, as the endpoint filters on it; null without a login. */
+function userFilterOf(message) {
+  const login = String(message.login ?? "");
+  const userId = message.uid ? String(message.uid) : null;
+  if (!userId && !login) return null;
+  return {
+    userId,
+    login: userId ? null : login,
+    display: String(message.display || message.login || userId),
+  };
+}
+
+/** The one identity rule for a chatter filter: its user ID, else its login; "" for no filter. */
+export function userFilterKey(filter) {
+  if (!filter) return "";
+  return filter.userId ? `id:${filter.userId}` : `login:${filter.login}`;
+}
+
 /** The stable identity of a message across fetches. */
 export function messageKey(message) {
   return message.id || `${message.at}-${message.login}-${message.text}`;
@@ -71,6 +89,9 @@ export function createChatTransport({
   // Whether the endpoint has reported this recording's state and chat yet.
   let reported = false;
   let syncOffset = 0;
+  // The chatter the log is narrowed to: `{ userId, login, display }`, where `userId` is null for
+  // a message that carries none (the server then matches the login). Null shows everyone.
+  let userFilter = null;
 
   let currentTime = 0;
   let paused = true;
@@ -123,6 +144,10 @@ export function createChatTransport({
     }
     url.searchParams.set("limit", String(limit));
     url.searchParams.set("syncOffsetSec", syncOffset.toFixed(3));
+    if (userFilter) {
+      if (userFilter.userId) url.searchParams.set("userId", userFilter.userId);
+      else url.searchParams.set("login", userFilter.login);
+    }
     const response = await fetchImpl(url, { signal });
     if (!response.ok) throw new Error(`chat ${response.status}`);
     return response.json();
@@ -384,6 +409,8 @@ export function createChatTransport({
       hasChat = Boolean(next.hasChat) || (!changed && hasChat);
       if (changed) {
         reported = false;
+        // A filter is a view of one recording's chat; it never follows the viewer to another.
+        userFilter = null;
         reset();
         syncOffset = validOffset(next.syncOffsetSec);
         // The previous recording's playhead says nothing about this one; until the player
@@ -415,6 +442,24 @@ export function createChatTransport({
       syncOffset = next;
       reset();
       // A closed pane fetches nothing now; opening it loads a fresh tail with this offset.
+      loadCurrentTail({ replace: true });
+    },
+
+    /**
+     * Narrows the log to one chatter, or to everyone with null. `message` is any message of
+     * that chatter; the chatter is identified by its Twitch user ID, or by login when it has
+     * none. The same chatter again fetches nothing; another starts a fresh tail.
+     */
+    setUserFilter(message) {
+      if (disposed || recordingId === null) return;
+      const next = message ? userFilterOf(message) : null;
+      if (message && !next) {
+        console.debug("Stream Keepr: chat filter ignored a message with no user ID or login.");
+        return;
+      }
+      if (userFilterKey(next) === userFilterKey(userFilter)) return;
+      userFilter = next;
+      reset();
       loadCurrentTail({ replace: true });
     },
 
@@ -492,6 +537,7 @@ export function createChatTransport({
         loadedTo,
         windowFrom,
         loading,
+        userFilter,
       };
     },
 

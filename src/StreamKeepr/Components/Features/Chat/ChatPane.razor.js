@@ -25,6 +25,7 @@ import { register } from "/js/islands.js";
 
 const HOOKS = [
   "chat-state", "chat-close", "chat-body", "chat-log", "chat-jump", "chat-notice", "chat-footer",
+  "chat-filter", "chat-filter-label", "chat-filter-clear",
 ];
 
 // The header's decorative icon and accessible wording per data-state. The wording is the old
@@ -410,6 +411,39 @@ export function createChatPane(root, {
     scroll.resetWindow();
   }
 
+  /** Shows the chatter filter's banner, or hides it when the log shows everyone. */
+  function renderFilterBar() {
+    const bar = el["chat-filter"];
+    if (!bar) return;
+    const filter = transport.snapshot().userFilter;
+    bar.hidden = filter === null;
+    if (el["chat-filter-label"]) {
+      el["chat-filter-label"].textContent = filter ? `Showing messages from ${filter.display}` : "";
+    }
+  }
+
+  /** Narrows the log to a chatter (a `{ uid, login, display }` message), or to everyone with null. */
+  function setUserFilter(message) {
+    if (disposed || !view) return;
+    const hadFocus = el["chat-filter"]?.contains(ownerDoc.activeElement) ?? false;
+    transport.setUserFilter(message);
+    renderFilterBar();
+    // The banner holding focus (its clear button) just hid; keep keyboard users in the pane.
+    if (hadFocus && message === null) el["chat-log"]?.focus({ preventScroll: true });
+    // The empty log's text changes with the filter even when no row does.
+    render();
+  }
+
+  function onNameClick(event) {
+    const name = event.target instanceof Element ? event.target.closest("[data-chat-name]") : null;
+    if (!name) return;
+    setUserFilter({
+      uid: name.dataset.chatUid || null,
+      login: name.dataset.chatLogin || "",
+      display: name.textContent,
+    });
+  }
+
   /** Draws what the transport publishes. */
   function onTransportChange(change) {
     switch (change.type) {
@@ -464,6 +498,7 @@ export function createChatPane(root, {
     open = fixedOpen || Boolean(next.open);
     transport.load(view);
     if (changed) {
+      renderFilterBar();
       scroll.resetPlayback();
       emoteController?.abort();
       emoteController = null;
@@ -543,6 +578,7 @@ export function createChatPane(root, {
       badgeCatalog,
       failedBadges,
       badgeVersion,
+      userFilter: transport.snapshot().userFilter,
       surface: { version: surfaceVersion, read: readSurface },
     };
   }
@@ -658,13 +694,23 @@ export function createChatPane(root, {
 
   // Image errors do not bubble, so capture them at the log. Emotes and badges share the handler.
   on(el["chat-log"], "error", onImageError, { capture: true });
+  on(el["chat-log"], "click", onNameClick);
+  on(el["chat-filter-clear"], "click", () => setUserFilter(null));
   on(el["chat-close"], "click", () => closeFromUi({ alwaysReturnFocus: true }));
   on(document, "sk:playhead", onPlayhead);
   on(document, "sk:chat-toggle", toggleAndPersist);
   on(document, "keydown", (event) => {
     // Escape closes only when nothing else owns it (library, dialog, menu, popover,
-    // fullscreen, a field). The phone tab owns its own disclosure and never closes.
-    if (event.key !== "Escape" || fixedOpen || !open || escapeOwned(event, ownerDoc)) return;
+    // fullscreen, a field); the browser owns it in fullscreen, where the filter's clear button
+    // is the way out. One press does one thing: leave the chatter filter first, else close the
+    // pane. The phone tab owns its own disclosure and never closes.
+    if (event.key !== "Escape" || !open || escapeOwned(event, ownerDoc)) return;
+    if (transport.snapshot().userFilter !== null) {
+      event.preventDefault();
+      setUserFilter(null);
+      return;
+    }
+    if (fixedOpen) return;
     event.preventDefault();
     closeFromUi();
   });
@@ -697,6 +743,7 @@ export function createChatPane(root, {
     load,
     setOpen,
     setSyncOffset,
+    setUserFilter,
     setShowBadges,
     refreshEmotes,
     setTypography,

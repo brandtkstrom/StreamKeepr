@@ -929,8 +929,14 @@ mark.sk-mark { background: var(--highlight); color: var(--highlight-contrast-tex
   color: var(--text-primary);
 }
 /* The name's colour is the chatter's Twitch colour, or the channel colour (channel-*) on the
-   streamer's own messages; the module sets it inline. */
-.sk-chat-name { font-weight: 700; }
+   streamer's own messages; the module sets it inline. It is a button that filters the log to
+   the chatter, drawn as plain text until hovered or focused. */
+.sk-chat-name {
+  padding: 0; border: 0; background: none; font: inherit; font-weight: 700; color: inherit;
+  cursor: pointer; text-align: start;
+}
+.sk-chat-name:hover { text-decoration: underline; }
+.sk-chat-name:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
 .sk-chat-colon { color: var(--text-secondary); }
 .sk-chat-badge {
   display: inline-block; margin-right: var(--space-1); padding: 0 var(--space-1); border-radius: var(--radius-sm);
@@ -1084,6 +1090,19 @@ mark.sk-mark { background: var(--highlight); color: var(--highlight-contrast-tex
   color: var(--primary); font: var(--text-label); letter-spacing: var(--text-label-letter-spacing); cursor: pointer;
 }
 .sk-chat-jump:hover { background: color-mix(in srgb, var(--primary) calc(var(--hover-opacity) * 100%), transparent); }
+.sk-chat-filter {
+  flex: none; display: flex; align-items: center; gap: var(--space-2); padding: var(--space-1) var(--space-3);
+  border-bottom: 1px solid var(--divider); color: var(--text-secondary);
+  font: var(--text-caption); letter-spacing: var(--text-caption-letter-spacing);
+}
+.sk-chat-filter[hidden] { display: none; }
+.sk-chat-filter-label { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sk-chat-filter-clear {
+  flex: none; display: inline-grid; place-items: center; width: var(--space-6); height: var(--space-6); padding: 0;
+  border: 0; border-radius: var(--radius-full); background: transparent; color: var(--action-default); cursor: pointer;
+}
+.sk-chat-filter-clear:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+.sk-chat-filter-clear:hover { background: color-mix(in srgb, var(--text-primary) calc(var(--hover-opacity) * 100%), transparent); }
 .sk-chat-notice { flex: none; padding: var(--space-1) var(--space-3); color: var(--text-secondary); font: var(--text-caption); letter-spacing: var(--text-caption-letter-spacing); }
 
 @media (max-width: 959.98px) {
@@ -1119,6 +1138,10 @@ mark.sk-mark { background: var(--highlight); color: var(--highlight-contrast-tex
     background: var(--player-background); border: 0;
   }
   .sk-watch-top:fullscreen .sk-chat-footer { border-top: 0; }
+  /* The overlaid header covers the body's top 64px, so the chatter filter starts below it. */
+  .sk-watch-top:fullscreen .sk-chat-filter {
+    margin-top: 64px; border-bottom: 0; color: var(--player-text);
+  }
   .sk-watch-top:fullscreen .sk-chat-row[data-highlight] { background: transparent; }
   .sk-watch-top:fullscreen .sk-chat-mention-channel {
     padding: 0; background: transparent; color: var(--sk-chat-mention-accent, var(--primary));

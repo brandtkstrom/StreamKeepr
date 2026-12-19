@@ -39,6 +39,9 @@ public static class ChatEndpoint
             return Results.BadRequest();
         }
 
+        if (!TryUserFilter(context, out ChatUserFilter? user))
+            return Results.BadRequest();
+
         if (tail)
         {
             if (!TryDouble(context, "toSec", required: true, out double playhead) ||
@@ -48,7 +51,7 @@ public static class ChatEndpoint
             }
 
             return Results.Json(await reader.QueryTailAsync(
-                summary, playhead, limit, offset, context.RequestAborted));
+                summary, playhead, limit, offset, user, context.RequestAborted));
         }
 
         if (!TryDouble(context, "fromSec", required: true, out double from) ||
@@ -64,8 +67,22 @@ public static class ChatEndpoint
             return Results.BadRequest();
 
         ChatQueryResult result = await reader.QueryAsync(
-            summary, from, to, limit, offset, context.RequestAborted);
+            summary, from, to, limit, offset, user, context.RequestAborted);
         return Results.Json(result);
+    }
+
+    /// <summary>
+    /// The optional chatter filter: <c>userId</c>, or <c>login</c> for a message without an ID,
+    /// never both. Absent is unfiltered; anything <see cref="ChatUserFilter.TryCreate"/> refuses
+    /// is a bad request.
+    /// </summary>
+    private static bool TryUserFilter(HttpContext context, out ChatUserFilter? filter)
+    {
+        IQueryCollection query = context.Request.Query;
+        return ChatUserFilter.TryCreate(
+            query.TryGetValue("userId", out var userId) ? userId.ToString() : null,
+            query.TryGetValue("login", out var login) ? login.ToString() : null,
+            out filter);
     }
 
     private static bool TryDouble(

@@ -59,6 +59,14 @@
     }
 
     <div id="@_bodyId" class="sk-chat-body" data-sk="chat-body" inert="@(_open ? null : "inert")">
+        @* The chatter filter (clicking a name): JS owns its presence and label. It sits in the body,
+           not the header, so the phone tab, which renders no header, shows it too. *@
+        <div class="sk-chat-filter" data-sk="chat-filter" role="status" hidden>
+            <span class="sk-chat-filter-label" data-sk="chat-filter-label"></span>
+            <button type="button" class="sk-chat-filter-clear" data-sk="chat-filter-clear"
+                    aria-label="Show all messages" aria-keyshortcuts="Escape">@IslandIcon.Svg("Close")</button>
+        </div>
+
         <div class="sk-chat-log"
              data-sk="chat-log"
              data-scrollbar="hidden"

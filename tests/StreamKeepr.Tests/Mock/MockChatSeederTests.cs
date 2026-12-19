@@ -52,7 +52,7 @@ public sealed class MockChatSeederTests : IDisposable
         Assert.Null(records.ChatSession(live.Id));
 
         ChatQueryResult replay = await records.CreateReader(store, options)
-            .QueryAsync(finished, 0, 60, 300, 0, CancellationToken.None);
+            .QueryAsync(finished, 0, 60, 300, 0, user: null, ct: CancellationToken.None);
         Assert.True(replay.HasChat);
         Assert.Equal("seed-emotes", replay.Messages[0].Id);
     }

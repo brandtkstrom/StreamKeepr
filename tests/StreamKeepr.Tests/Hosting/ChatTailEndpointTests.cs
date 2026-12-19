@@ -398,6 +398,147 @@ public sealed class ChatTailEndpointTests : IDisposable
         Assert.Equal(HttpStatusCode.BadRequest, tailFalseStatus);
     }
 
+    [Fact]
+    public async Task User_filter_keeps_only_that_chatters_messages_and_their_more_flags()
+    {
+        StoreChatters(
+            ("a1", 3, "42", "alice"), ("b1", 6, "7", "bob"),
+            ("a2", 9, "42", "alice"), ("b2", 12, "7", "bob"), ("a3", 15, "42", "alice"));
+
+        (HttpStatusCode status, JsonDocument? json) =
+            await GetAsync("?tail=true&toSec=20&limit=2&userId=42");
+
+        Assert.Equal(HttpStatusCode.OK, status);
+        using JsonDocument document = Assert.IsType<JsonDocument>(json);
+        JsonElement root = document.RootElement;
+        Assert.Equal(["a2", "a3"], MessageIds(root));
+        Assert.True(root.GetProperty("hasMoreBefore").GetBoolean());
+    }
+
+    [Fact]
+    public async Task User_filter_reports_no_more_before_when_only_other_chatters_precede()
+    {
+        StoreChatters(("b1", 3, "7", "bob"), ("a1", 9, "42", "alice"));
+
+        (_, JsonDocument? json) = await GetAsync("?tail=true&toSec=20&userId=42");
+
+        using JsonDocument document = Assert.IsType<JsonDocument>(json);
+        Assert.Equal(["a1"], MessageIds(document.RootElement));
+        Assert.False(document.RootElement.GetProperty("hasMoreBefore").GetBoolean());
+    }
+
+    [Fact]
+    public async Task User_filter_applies_to_window_queries()
+    {
+        StoreChatters(("a1", 3, "42", "alice"), ("b1", 6, "7", "bob"), ("a2", 9, "42", "alice"));
+
+        (_, JsonDocument? json) = await GetAsync("?fromSec=0&toSec=20&userId=7");
+
+        using JsonDocument document = Assert.IsType<JsonDocument>(json);
+        Assert.Equal(["b1"], MessageIds(document.RootElement));
+    }
+
+    [Fact]
+    public async Task Login_filter_matches_a_message_without_a_user_id_ignoring_case()
+    {
+        StoreChatters(("n1", 3, null, "Nobody"), ("a1", 6, "42", "alice"));
+
+        (_, JsonDocument? json) = await GetAsync("?tail=true&toSec=20&login=nobody");
+
+        using JsonDocument document = Assert.IsType<JsonDocument>(json);
+        Assert.Equal(["n1"], MessageIds(document.RootElement));
+    }
+
+    [Fact]
+    public async Task Login_filter_ignores_a_message_that_has_a_user_id()
+    {
+        StoreChatters(("a1", 3, "42", "alice"), ("n1", 6, null, "alice"));
+
+        (_, JsonDocument? json) = await GetAsync("?tail=true&toSec=20&login=alice");
+
+        using JsonDocument document = Assert.IsType<JsonDocument>(json);
+        Assert.Equal(["n1"], MessageIds(document.RootElement));
+    }
+
+    [Fact]
+    public async Task User_filtered_tail_scans_past_the_thirty_minute_cap()
+    {
+        SetSummary(2100);
+        WritePlaylist(_store.SessionDirectory(_summary), part: 1, pdt: Now, segments: 70);
+        _store.OpenSession(_summary, ChatSources.Anonymous);
+        _store.Append("chan", Message("old-alice", 5, userId: "42", login: "alice"));
+        _store.Append("chan", Message("recent-bob", 2000, userId: "7", login: "bob"));
+        _store.CloseSession(_summary.Id, finalize: true);
+
+        (_, JsonDocument? json) = await GetAsync("?tail=true&toSec=2050&userId=42");
+
+        using JsonDocument document = Assert.IsType<JsonDocument>(json);
+        JsonElement root = document.RootElement;
+        Assert.Equal(["old-alice"], MessageIds(root));
+        Assert.False(root.GetProperty("hasMoreBefore").GetBoolean());
+    }
+
+    [Fact]
+    public async Task User_filtered_tail_still_reports_gaps_when_nothing_matches()
+    {
+        SetSummary(120, partCount: 2);
+        WritePlaylist(
+            _store.SessionDirectory(_summary), part: 2, pdt: Now.AddSeconds(150));
+        StoreChatters(("a", 55, "42", "alice"), ("b", 155, "7", "bob"));
+
+        (_, JsonDocument? json) = await GetAsync("?tail=true&toSec=60&userId=99");
+
+        using JsonDocument document = Assert.IsType<JsonDocument>(json);
+        JsonElement root = document.RootElement;
+        Assert.Empty(MessageIds(root));
+        Assert.Single(root.GetProperty("gaps").EnumerateArray());
+    }
+
+    [Fact]
+    public async Task User_filter_with_no_match_returns_no_messages()
+    {
+        StoreChatters(("a1", 3, "42", "alice"));
+
+        (_, JsonDocument? json) = await GetAsync("?tail=true&toSec=20&userId=7");
+
+        using JsonDocument document = Assert.IsType<JsonDocument>(json);
+        Assert.Empty(MessageIds(document.RootElement));
+    }
+
+    [Theory]
+    [InlineData("&userId=42&login=alice")]
+    [InlineData("&userId=")]
+    [InlineData("&login=")]
+    public async Task Invalid_user_filter_is_a_bad_request(string filter)
+    {
+        StoreChatters(("a1", 3, "42", "alice"));
+
+        (HttpStatusCode status, _) = await GetAsync("?tail=true&toSec=20" + filter);
+
+        Assert.Equal(HttpStatusCode.BadRequest, status);
+    }
+
+    [Fact]
+    public async Task Overlong_user_filter_is_a_bad_request()
+    {
+        (HttpStatusCode status, _) = await GetAsync(
+            "?tail=true&toSec=20&userId=" + new string('1', ChatUserFilter.MaxLength + 1));
+
+        Assert.Equal(HttpStatusCode.BadRequest, status);
+    }
+
+    private void StoreChatters(params (string Id, int OffsetSeconds, string? UserId, string Login)[] messages)
+    {
+        _store.OpenSession(_summary, ChatSources.Anonymous);
+        foreach ((string id, int offsetSeconds, string? userId, string login) in messages)
+            _store.Append("chan", Message(id, offsetSeconds, userId: userId, login: login));
+        _store.CloseSession(_summary.Id, finalize: true);
+    }
+
+    private static string[] MessageIds(JsonElement root) =>
+        root.GetProperty("messages").EnumerateArray()
+            .Select(message => message.GetProperty("id").GetString()!).ToArray();
+
     private void StoreSession(params (string Id, int OffsetSeconds)[] messages)
     {
         _store.OpenSession(_summary, ChatSources.Anonymous);
@@ -421,15 +562,17 @@ public sealed class ChatTailEndpointTests : IDisposable
         string id,
         int offsetSeconds,
         string? replyId = null,
-        string? replyText = null) =>
+        string? replyText = null,
+        string? userId = "42",
+        string login = "alice") =>
         new(new ChatMessage(
             id,
             _summary.Channel,
             At(offsetSeconds),
             AtIsLocal: false,
-            UserId: "42",
-            Login: "alice",
-            DisplayName: "Alice",
+            UserId: userId,
+            Login: login,
+            DisplayName: login,
             Color: "#00FF00",
             Badges: [],
             Emotes: [],

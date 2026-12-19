@@ -268,6 +268,10 @@ _Avoid_: Chat history pane, live chat
 An interval in which chat capture was not connected or could not persist events: an IRC outage until rejoin, events dropped by a full capture queue, or a truncated log. Distinct from a **Media gap** (unrecorded stretches and ad breaks), which chat replay displays alongside chat gaps; neither is filled by guessing.
 _Avoid_: Missing messages, lost chat
 
+**Chat filter**:
+A temporary narrowing of chat replay to one chatter, set by clicking their name and cleared from the banner at the top of the pane or with Escape. It applies to the whole chat log, not only the loaded window, keeps chat gaps visible, and ends when the recording changes. It is not a **Chat preference**.
+_Avoid_: Chat search, user mute
+
 **Chat sync offset**:
 A per-recording viewing adjustment that shifts chat replay earlier or later relative to the recording.
 _Avoid_: Chat delay, latency
