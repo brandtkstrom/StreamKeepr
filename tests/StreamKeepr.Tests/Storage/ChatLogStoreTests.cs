@@ -177,7 +177,7 @@ public sealed class ChatLogStoreTests : IDisposable
         Assert.Equal(["a", "b"], (await QueryAsync(reader, 0, 20)).Messages.Select(message => message.Id));
         Assert.Equal(
             ["a", "b"],
-            (await reader.QueryTailAsync(_summary, 20, 300, 0, CancellationToken.None))
+            (await reader.QueryTailAsync(_summary, 20, 300, 0, user: null, ct: CancellationToken.None))
                 .Messages.Select(message => message.Id));
     }
 
@@ -696,7 +696,7 @@ public sealed class ChatLogStoreTests : IDisposable
         ChatReader reader = CreateWithCapturedGap();
 
         ChatQueryResult result = await reader.QueryTailAsync(
-            _summary, 20, 300, offset, CancellationToken.None);
+            _summary, 20, 300, offset, user: null, ct: CancellationToken.None);
 
         Assert.Equal(messageAt, Assert.Single(result.Messages).Mt);
         Assert.Equal([new ChatQueryGap(gapFrom, gapTo, 3)], result.Gaps);
@@ -716,7 +716,7 @@ public sealed class ChatLogStoreTests : IDisposable
         store.CloseSession(_summary.Id, finalize: true);
 
         ChatQueryResult result = tail
-            ? await reader.QueryTailAsync(_summary, 20, 300, 4, CancellationToken.None)
+            ? await reader.QueryTailAsync(_summary, 20, 300, 4, user: null, ct: CancellationToken.None)
             : await QueryAsync(reader, 0, 20, 4);
 
         ChatQueryGap gap = Assert.Single(result.Gaps);
@@ -739,7 +739,7 @@ public sealed class ChatLogStoreTests : IDisposable
         RecordingSummary summary = _summary with { DurationSeconds = 120, PartCount = 2 };
 
         ChatQueryResult result = tail
-            ? await reader.QueryTailAsync(summary, 70, 300, 4, CancellationToken.None)
+            ? await reader.QueryTailAsync(summary, 70, 300, 4, user: null, ct: CancellationToken.None)
             : await QueryAsync(reader, 50, 70, 4, summary);
 
         Assert.Equal([new ChatQueryGap(64, 64, 90)], result.Gaps);
@@ -1030,7 +1030,7 @@ public sealed class ChatLogStoreTests : IDisposable
 
     private Task<ChatQueryResult> QueryAsync(
         ChatReader reader, double from, double to, double offset = 0, RecordingSummary? summary = null) =>
-        reader.QueryAsync(summary ?? _summary, from, to, 300, offset, CancellationToken.None);
+        reader.QueryAsync(summary ?? _summary, from, to, 300, offset, user: null, ct: CancellationToken.None);
 
     private static void WritePlaylist(string directory, int part = 1, DateTimeOffset? pdt = null)
     {

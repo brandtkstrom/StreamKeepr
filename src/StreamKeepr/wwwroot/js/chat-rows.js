@@ -6,7 +6,7 @@
 // was last told to show and returns explicit create, update and keep operations plus the rows to
 // remove, so a changed message under the same id redraws its own row and a no-op window changes
 // nothing. The pane's behaviour contract is docs/frontend-foundation-contract.md.
-import { messageKey } from "/js/chat-transport.js";
+import { messageKey, userFilterKey } from "/js/chat-transport.js";
 import { isLiveState } from "/js/recording-state.js";
 
 const BADGE_LABELS = {
@@ -238,11 +238,12 @@ export function applyTypography(root, scale, weight) {
 }
 
 /** The log's text when there is nothing to draw, by what the chat is waiting for. */
-export function emptyText({ state, hasChat }) {
+export function emptyText({ state, hasChat, userFilter }) {
   if (state === "starting" || (isLiveState(state) && hasChat === false)) {
     return "Waiting for the first chat message…";
   }
   if (hasChat === false) return "Chat was not captured for this recording.";
+  if (userFilter) return `No messages from ${userFilter.display} yet.`;
   return "No chat at this point.";
 }
 
@@ -378,10 +379,15 @@ function renderMessage(message, row, ctx, surface) {
     row.append(badgeNode(badge, ctx));
   }
 
-  const name = document.createElement("span");
+  // A button, so the name filters the log to this chatter from the keyboard too.
+  const name = document.createElement("button");
+  name.type = "button";
   name.className = "sk-chat-name";
   name.dataset.chatName = "";
+  name.dataset.chatUid = message.uid || "";
+  name.dataset.chatLogin = message.login || "";
   name.textContent = message.display || message.login || "unknown";
+  name.title = `Show only messages from ${name.textContent}`;
   let nameColor = null;
   if (own && hasChannelColor) {
     // The streamer's own messages take the channel colour the drawer shows (ChannelColor).
@@ -637,6 +643,7 @@ export function createChatRows() {
       const key = JSON.stringify(contents) + "|" +
         gaps.map((gap) => `${gap.from}:${gap.to}`).join("|") + "|" +
         (context.state ?? "") + "|" + (context.hasChat === false ? "empty" : "") +
+        `|filter:${userFilterKey(context.userFilter)}` +
         `|emotes:${context.emoteVersion}|badges:${context.badgeVersion}|surface:${surfaceVersion}`;
       if (key === lastKey) return null;
       lastKey = key;

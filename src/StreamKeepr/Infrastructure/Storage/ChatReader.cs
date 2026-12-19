@@ -33,8 +33,9 @@ public sealed class ChatReader(
         double toSec,
         int limit,
         double syncOffsetSec,
+        ChatUserFilter? user,
         CancellationToken ct) =>
-        QueryCoreAsync(summary, fromSec, toSec, limit, syncOffsetSec, tail: false, ct);
+        QueryCoreAsync(summary, fromSec, toSec, limit, syncOffsetSec, user, tail: false, ct);
 
     /// <summary>
     /// Newest <paramref name="limit"/> messages at or before <paramref name="toSec"/>,
@@ -46,8 +47,9 @@ public sealed class ChatReader(
         double toSec,
         int limit,
         double syncOffsetSec,
+        ChatUserFilter? user,
         CancellationToken ct) =>
-        QueryCoreAsync(summary, fromSec: 0, toSec, limit, syncOffsetSec, tail: true, ct);
+        QueryCoreAsync(summary, fromSec: 0, toSec, limit, syncOffsetSec, user, tail: true, ct);
 
     private async Task<ChatQueryResult> QueryCoreAsync(
         RecordingSummary summary,
@@ -55,6 +57,7 @@ public sealed class ChatReader(
         double toSec,
         int limit,
         double syncOffsetSec,
+        ChatUserFilter? user,
         bool tail,
         CancellationToken ct)
     {
@@ -86,8 +89,10 @@ public sealed class ChatReader(
                 summary, emptyFrom, emptyTo, syncOffsetSec, state, hasChat, source, leadIn);
         }
 
+        // A chatter's messages are sparse, so a filtered tail scans the whole log back to the start
+        // instead of giving up after TailScanSeconds with a misleading empty result.
         double from = tail
-            ? Math.Max(0, playhead - TailScanSeconds)
+            ? (user is null ? Math.Max(0, playhead - TailScanSeconds) : 0)
             : Math.Clamp(fromSec, 0, duration);
         double to = tail ? playhead : Math.Clamp(toSec, from, duration);
         double offset = Math.Clamp(syncOffsetSec, -MaxSyncOffsetSeconds, MaxSyncOffsetSeconds);
@@ -95,7 +100,7 @@ public sealed class ChatReader(
         IReadOnlyList<ChatEventRow> events = hasChat
             ? await store.ReadEventsAsync(summary.Id, ct)
             : [];
-        var log = new LogView(summary.Id, timeline, ChatTombstones.From(events), offset);
+        var log = new LogView(summary.Id, timeline, ChatTombstones.From(events), offset, user);
 
         List<ChatQueryMessage> messages = [];
         bool hasMoreBefore = false;
@@ -113,10 +118,13 @@ public sealed class ChatReader(
             }
         }
 
+        // Gaps stay visible whatever the filter hides, so a filtered tail reports them from its
+        // whole scan, not from the chatter's first message.
+        double gapsFrom = from;
         if (tail)
             from = messages.Count > 0 ? messages[0].Mt : to;
 
-        IReadOnlyList<ChatQueryGap> gaps = BuildGaps(events, timeline, from, to, offset);
+        IReadOnlyList<ChatQueryGap> gaps = BuildGaps(events, timeline, user is null ? from : gapsFrom, to, offset);
         string resultState = summary.IsRecording ? ChatStates.Recording : ChatStates.Complete;
         return new ChatQueryResult(
             summary.Id,
@@ -165,7 +173,7 @@ public sealed class ChatReader(
         bool hasMoreAfter = false;
         foreach (ChatMessageRow row in rows)
         {
-            if (!log.Admit(row) || log.Media(row) is not { } media)
+            if (log.Visible(row) is not { } media)
                 continue;
 
             if (media < from)
@@ -216,7 +224,7 @@ public sealed class ChatReader(
                 log.SessionId, wall.From, wall.To, newestFirst: true, cursor, PageSize, ct);
             foreach (ChatMessageRow row in page)
             {
-                if (!log.Admit(row) || log.Media(row) is not { } media || media > to)
+                if (log.Visible(row) is not { } media || media > to)
                     continue;
 
                 if (media < scanFrom)
@@ -370,7 +378,8 @@ public sealed class ChatReader(
     /// One query's view of a session's log: which rows it shows, where, and how. It remembers the
     /// ids it has admitted (to drop duplicates) and removed (to redact replies that quote them).
     /// </summary>
-    private sealed class LogView(string sessionId, RecordingTimeline timeline, ChatTombstones tombstones, double offset)
+    private sealed class LogView(
+        string sessionId, RecordingTimeline timeline, ChatTombstones tombstones, double offset, ChatUserFilter? user)
     {
         private readonly HashSet<string> _seen = new(StringComparer.Ordinal);
         private readonly HashSet<string> _removed = new(StringComparer.Ordinal);
@@ -398,9 +407,19 @@ public sealed class ChatReader(
             return true;
         }
 
+        /// <summary>
+        /// Where a row shows once admitted, from the filtered chatter, and inside a recorded
+        /// part; null otherwise. Admit runs first so a removed or duplicate id is remembered
+        /// even when another chatter wrote it.
+        /// </summary>
+        public double? Visible(ChatMessageRow row) =>
+            Admit(row) && Matches(row) ? Media(row) : null;
+
+        private bool Matches(ChatMessageRow row) => user is null || user.Matches(row);
+
         /// <summary>Like <see cref="Admit"/> and <see cref="Media"/>, without remembering anything.</summary>
         public bool IsShown(ChatMessageRow row) =>
-            row.Text is not null && !tombstones.Removes(row) &&
+            row.Text is not null && Matches(row) && !tombstones.Removes(row) &&
             timeline.MapToMedia(DateTimeOffset.FromUnixTimeMilliseconds(row.At)) is not null;
 
         /// <summary>Where the row shows on the media timeline after the offset; null outside every part.</summary>

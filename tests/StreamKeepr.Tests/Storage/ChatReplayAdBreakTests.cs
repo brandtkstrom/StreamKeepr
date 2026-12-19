@@ -92,7 +92,7 @@ public sealed class ChatReplayAdBreakTests : IDisposable
         store.CloseSession(summary.Id, finalize: true);
 
         ChatQueryResult result = await reader.QueryAsync(
-            summary, fromSec: 0, toSec: 100, limit: 100, syncOffsetSec: 0, CancellationToken.None);
+            summary, fromSec: 0, toSec: 100, limit: 100, syncOffsetSec: 0, user: null, ct: CancellationToken.None);
 
         Assert.Equal(["m-before", "m-after"], result.Messages.Select(m => m.Id));
         Assert.Equal(10, result.Messages[0].Mt);

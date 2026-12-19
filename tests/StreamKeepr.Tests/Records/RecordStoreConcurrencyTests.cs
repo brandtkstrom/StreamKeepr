@@ -94,8 +94,8 @@ public sealed class RecordStoreConcurrencyTests
                 start.Wait();
                 for (int read = 0; read < ChatReads; read++)
                 {
-                    await TimedAsync(latencies, () => reader.QueryAsync(summary, 0, 600, 300, 0, CancellationToken.None));
-                    await TimedAsync(latencies, () => reader.QueryTailAsync(summary, 600, 100, 0, CancellationToken.None));
+                    await TimedAsync(latencies, () => reader.QueryAsync(summary, 0, 600, 300, 0, user: null, ct: CancellationToken.None));
+                    await TimedAsync(latencies, () => reader.QueryTailAsync(summary, 600, 100, 0, user: null, ct: CancellationToken.None));
                 }
             }));
         }
