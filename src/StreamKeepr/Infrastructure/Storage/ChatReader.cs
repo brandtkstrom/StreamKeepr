@@ -166,7 +166,7 @@ public sealed class ChatReader(
         ReadWindowAsync(LogView log, WallWindow wall, double from, double to, int limit, CancellationToken ct)
     {
         IReadOnlyList<ChatMessageRow> rows = await store.ReadMessagesAsync(
-            log.SessionId, wall.From, wall.To, newestFirst: false, after: null, int.MaxValue, ct);
+            log.SessionId, wall.From, wall.To, newestFirst: false, after: null, log.User, int.MaxValue, ct);
 
         var shown = new List<(ChatMessageRow Row, double Media)>();
         bool hasMoreBefore = false;
@@ -192,6 +192,7 @@ public sealed class ChatReader(
         }
 
         // Converted after the whole read, so every removed id is known before replies are redacted.
+        await NoteRemovedParentsAsync(log, shown.Select(item => item.Row), ct);
         List<ChatQueryMessage> messages = shown.Select(item => log.ToQueryMessage(item.Row, item.Media)).ToList();
         messages.Sort(CompareMessages);
 
@@ -221,7 +222,7 @@ public sealed class ChatReader(
         while (collected.Count <= limit)
         {
             IReadOnlyList<ChatMessageRow> page = await store.ReadMessagesAsync(
-                log.SessionId, wall.From, wall.To, newestFirst: true, cursor, PageSize, ct);
+                log.SessionId, wall.From, wall.To, newestFirst: true, cursor, log.User, PageSize, ct);
             foreach (ChatMessageRow row in page)
             {
                 if (log.Visible(row) is not { } media || media > to)
@@ -242,6 +243,7 @@ public sealed class ChatReader(
             cursor = new ChatCursor(page[^1].At, page[^1].Id);
         }
 
+        await NoteRemovedParentsAsync(log, collected.Select(item => item.Row), ct);
         var messages = new List<ChatQueryMessage>(collected.Count);
         foreach ((ChatMessageRow row, double media) in collected)
             messages.Add(log.ToQueryMessage(row, media));
@@ -259,6 +261,29 @@ public sealed class ChatReader(
     }
 
     /// <summary>
+    /// A filtered read never loads other chatters' rows, so it cannot see which of them were
+    /// removed. Replies quote another chatter, so look up the parents of the shown replies and
+    /// remember the removed ones; the result then matches an unfiltered read's redaction.
+    /// </summary>
+    private async Task NoteRemovedParentsAsync(
+        LogView log, IEnumerable<ChatMessageRow> shown, CancellationToken ct)
+    {
+        if (log.User is null || !log.HasTombstones)
+            return;
+
+        string[] parentIds = shown
+            .Select(row => row.ReplyMessageId)
+            .OfType<string>()
+            .Distinct(StringComparer.Ordinal)
+            .ToArray();
+        foreach (string[] chunk in parentIds.Chunk(PageSize))
+        {
+            foreach (ChatMessageRow parent in await store.ReadMessagesByIdAsync(log.SessionId, chunk, ct))
+                log.NoteIfRemoved(parent);
+        }
+    }
+
+    /// <summary>
     /// True when a message in the <c>At</c> range would be shown somewhere in the recording:
     /// it is not removed and falls inside a recorded part. Pages from the window outward and
     /// stops at the first one.
@@ -273,7 +298,7 @@ public sealed class ChatReader(
         while (true)
         {
             IReadOnlyList<ChatMessageRow> page = await store.ReadMessagesAsync(
-                log.SessionId, fromAt, toAt, newestFirst, cursor, PageSize, ct);
+                log.SessionId, fromAt, toAt, newestFirst, cursor, log.User, PageSize, ct);
             if (page.Any(row => log.IsShown(row)))
                 return true;
 
@@ -385,6 +410,17 @@ public sealed class ChatReader(
         private readonly HashSet<string> _removed = new(StringComparer.Ordinal);
 
         public string SessionId => sessionId;
+
+        public ChatUserFilter? User => user;
+
+        public bool HasTombstones => !tombstones.IsEmpty;
+
+        /// <summary>Remembers the id of a row that was not read through <see cref="Admit"/> but is removed.</summary>
+        public void NoteIfRemoved(ChatMessageRow row)
+        {
+            if (tombstones.Removes(row))
+                _removed.Add(row.MessageId);
+        }
 
         /// <summary>
         /// False for a duplicate id, a deleted or cleared message, and a row whose text a purge
