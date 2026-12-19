@@ -564,6 +564,7 @@ public sealed class ChatTailEndpointTests : IDisposable
     [InlineData("&userId=42&login=alice")]
     [InlineData("&userId=")]
     [InlineData("&login=")]
+    [InlineData("&login=%C4%B0stanbul")]
     public async Task Invalid_user_filter_is_a_bad_request(string filter)
     {
         StoreChatters(("a1", 3, "42", "alice"));

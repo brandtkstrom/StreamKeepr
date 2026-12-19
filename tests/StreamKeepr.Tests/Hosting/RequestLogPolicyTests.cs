@@ -91,6 +91,15 @@ public sealed class RequestLogPolicyTests
     }
 
     [Fact]
+    public void A_client_closed_recording_write_is_still_a_warning()
+    {
+        Assert.Equal(
+            LogEventLevel.Warning,
+            RequestLogPolicy.GetLevel(
+                "/api/recordings/r1/progress", StatusCodes.Status499ClientClosedRequest, exception: null));
+    }
+
+    [Fact]
     public void A_client_closed_request_outside_media_is_still_a_warning()
     {
         Assert.Equal(

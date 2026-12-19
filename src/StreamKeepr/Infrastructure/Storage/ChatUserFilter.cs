@@ -17,7 +17,6 @@ public sealed record ChatUserFilter
     {
         UserId = userId;
         Login = login;
-        _matches = new Lazy<Func<ChatMessageRow, bool>>(() => Predicate.Compile());
     }
 
     public string? UserId { get; }
@@ -27,7 +26,8 @@ public sealed record ChatUserFilter
     /// <summary>
     /// Builds the filter from the raw parameters, where null means the parameter was absent.
     /// Returns true with a null filter when both are absent (unfiltered), and false when both
-    /// are present or the one present is blank or longer than <see cref="MaxLength"/>.
+    /// are present, or the one present is blank, longer than <see cref="MaxLength"/>, or a login with
+    /// a character Twitch logins do not use.
     /// </summary>
     public static bool TryCreate(string? userId, string? login, out ChatUserFilter? filter)
     {
@@ -42,14 +42,19 @@ public sealed record ChatUserFilter
         if (value.Length is 0 or > MaxLength)
             return false;
 
+        // Twitch logins are ASCII letters, digits and underscores; the query's lower() is ASCII-only.
+        if (userId is null && !value.All(c => char.IsAsciiLetterOrDigit(c) || c == '_'))
+            return false;
+
         filter = userId is not null ? new ChatUserFilter(value, null) : new ChatUserFilter(null, value);
         return true;
     }
 
     /// <summary>
-    /// The one definition of which rows belong to the chatter, as an expression so the record
-    /// store applies it in the query (a filtered read then never loads other chatters' rows)
-    /// and <see cref="Matches"/> applies the same rule in memory.
+    /// Which rows belong to the chatter, as an expression the record store applies in the query
+    /// (a filtered read then never loads other chatters' rows). <see cref="Matches"/> is the same
+    /// rule in memory; a login is ASCII (see <see cref="TryCreate"/>), so SQLite's ASCII
+    /// <c>lower()</c> and an ordinal ignore-case comparison agree, and a test pins that.
     /// </summary>
     public Expression<Func<ChatMessageRow, bool>> Predicate
     {
@@ -63,7 +68,9 @@ public sealed record ChatUserFilter
         }
     }
 
-    public bool Matches(ChatMessageRow row) => _matches.Value(row);
-
-    private readonly Lazy<Func<ChatMessageRow, bool>> _matches;
+    public bool Matches(ChatMessageRow row) =>
+        UserId is not null
+            ? string.Equals(row.UserId, UserId, StringComparison.Ordinal)
+            : string.IsNullOrEmpty(row.UserId) &&
+              string.Equals(row.Login, Login, StringComparison.OrdinalIgnoreCase);
 }

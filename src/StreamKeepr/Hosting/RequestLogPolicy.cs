@@ -5,7 +5,7 @@ namespace StreamKeepr.Hosting;
 /// <summary>
 /// Chooses the level of the one request-completion event. Failures remain visible: 5xx and
 /// unhandled exceptions are <see cref="LogEventLevel.Error"/> and other 4xx responses are
-/// <see cref="LogEventLevel.Warning"/>. A 499 on the media surface or a recording API read is
+/// <see cref="LogEventLevel.Warning"/>. A 499 on the media surface or a chat read is
 /// <see cref="LogEventLevel.Debug"/> because a player abort is expected. Successful requests
 /// on quiet paths (health probes, media, Blazor transport, static assets, player APIs) are
 /// <see cref="LogEventLevel.Verbose"/>, which the shipped minimum level drops before the
@@ -36,10 +36,10 @@ internal static class RequestLogPolicy
         if (exception is not null || statusCode >= StatusCodes.Status500InternalServerError)
             return LogEventLevel.Error;
 
-        // A client-closed request on the media surface or a recording read (the chat pane
+        // A client-closed request on the media surface or a chat read (the chat pane
         // aborts superseded reads) is expected. It is still an unhandled exception (Error) if
         // one reaches the middleware.
-        if (statusCode == StatusCodes.Status499ClientClosedRequest && IsAbortable(path))
+        if (statusCode == StatusCodes.Status499ClientClosedRequest && IsAbortableRead(path))
             return LogEventLevel.Debug;
 
         if (statusCode >= StatusCodes.Status400BadRequest)
@@ -48,9 +48,14 @@ internal static class RequestLogPolicy
         return IsQuiet(path) ? LogEventLevel.Verbose : LogEventLevel.Information;
     }
 
-    private static bool IsAbortable(PathString path) =>
+    private static bool IsAbortableRead(PathString path) =>
         path.StartsWithSegments("/media", StringComparison.OrdinalIgnoreCase)
-        || path.StartsWithSegments("/api/recordings", StringComparison.OrdinalIgnoreCase);
+        || IsChatRead(path);
+
+    // ChatEndpoint.Route: /api/recordings/{id}/chat.
+    private static bool IsChatRead(PathString path) =>
+        path.StartsWithSegments("/api/recordings", StringComparison.OrdinalIgnoreCase)
+        && path.Value!.EndsWith("/chat", StringComparison.OrdinalIgnoreCase);
 
     private static bool IsQuiet(PathString path) =>
         QuietPrefixes.Any(prefix => path.StartsWithSegments(prefix, StringComparison.OrdinalIgnoreCase))
