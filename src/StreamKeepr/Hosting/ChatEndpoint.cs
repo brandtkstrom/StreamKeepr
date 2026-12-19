@@ -50,8 +50,8 @@ public static class ChatEndpoint
                 return Results.BadRequest();
             }
 
-            return Results.Json(await reader.QueryTailAsync(
-                summary, playhead, limit, offset, user, context.RequestAborted));
+            return await ReadUnlessAbortedAsync(
+                context, ct => reader.QueryTailAsync(summary, playhead, limit, offset, user, ct));
         }
 
         if (!TryDouble(context, "fromSec", required: true, out double from) ||
@@ -66,9 +66,28 @@ public static class ChatEndpoint
         if (!double.IsFinite(to) || to <= from || to - from > MaxWindowSeconds)
             return Results.BadRequest();
 
-        ChatQueryResult result = await reader.QueryAsync(
-            summary, from, to, limit, offset, user, context.RequestAborted);
-        return Results.Json(result);
+        return await ReadUnlessAbortedAsync(
+            context, ct => reader.QueryAsync(summary, from, to, limit, offset, user, ct));
+    }
+
+    /// <summary>
+    /// Runs one chat read. The pane aborts a read whenever a newer one supersedes it, and a
+    /// filtered read can scan the whole log, so aborts are routine: answer 499, the
+    /// client-closed convention (see LiveIndexEndpoint), instead of letting the cancellation
+    /// surface as an unhandled exception and a 500.
+    /// </summary>
+    private static async Task<IResult> ReadUnlessAbortedAsync(
+        HttpContext context, Func<CancellationToken, Task<ChatQueryResult>> read)
+    {
+        try
+        {
+            return Results.Json(await read(context.RequestAborted));
+        }
+        catch (OperationCanceledException) when (context.RequestAborted.IsCancellationRequested)
+        {
+            context.Response.StatusCode = StatusCodes.Status499ClientClosedRequest;
+            return Results.Empty;
+        }
     }
 
     /// <summary>
