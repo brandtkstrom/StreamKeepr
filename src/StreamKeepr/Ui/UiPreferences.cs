@@ -57,6 +57,7 @@ public sealed class UiPreferences
     private bool _chatShowBadges = true;
     private int _chatFontScale = ChatFontScaleDefault;
     private int _chatFontWeight = ChatFontWeightDefault;
+    private bool _chatSmoothScroll = true;
 
     public UiPreferences(IClientStateStore store, IJSRuntime js, ILogger<UiPreferences> logger)
     {
@@ -105,6 +106,10 @@ public sealed class UiPreferences
 
     /// <summary>The chat message text weight, one of <see cref="ChatFontWeightOptions"/>; names keep 700.</summary>
     public int ChatFontWeight => _chatFontWeight;
+
+    /// <summary>Whether chat replay glides smoothly to newly appended rows while following;
+    /// on by default. OS reduced motion still forces instant scrolling.</summary>
+    public bool ChatSmoothScroll => _chatSmoothScroll;
 
     public event Action? Changed;
 
@@ -199,6 +204,16 @@ public sealed class UiPreferences
         OnChanged();
     }
 
+    /// <summary>Turns smooth glide scrolling on or off in every chat pane.</summary>
+    public void SetChatSmoothScroll(bool smooth)
+    {
+        if (smooth == _chatSmoothScroll)
+            return;
+
+        _chatSmoothScroll = smooth;
+        OnChanged();
+    }
+
     /// <summary>Persists the current state through the browser module.</summary>
     public async Task PersistAsync()
     {
@@ -248,6 +263,7 @@ public sealed class UiPreferences
         _chatShowBadges = state.ChatShowBadges ?? true;
         _chatFontScale = state.ChatFontScale is { } scale ? NormalizeChatFontScale(scale) : ChatFontScaleDefault;
         _chatFontWeight = state.ChatFontWeight is { } weight ? NormalizeChatFontWeight(weight) : ChatFontWeightDefault;
+        _chatSmoothScroll = state.ChatSmoothScroll ?? true;
     }
 
     private static int NormalizeChatFontScale(double percent)
@@ -296,7 +312,8 @@ public sealed class UiPreferences
         _viewersOpen,
         _chatShowBadges,
         _chatFontScale,
-        _chatFontWeight);
+        _chatFontWeight,
+        _chatSmoothScroll);
 
     private string ToJson() => Serialize(CreateState());
 
@@ -326,6 +343,8 @@ public sealed class UiPreferences
         [JsonPropertyName("chatFontScale")] public double? ChatFontScale { get; set; }
 
         [JsonPropertyName("chatFontWeight")] public double? ChatFontWeight { get; set; }
+
+        [JsonPropertyName("chatSmoothScroll")] public bool? ChatSmoothScroll { get; set; }
     }
 }
 
@@ -341,4 +360,5 @@ public sealed record UiPreferencesState(
     // The wire key stays `chatShowBadgeText` so version 1 cookies need no migration.
     [property: JsonPropertyName("chatShowBadgeText")] bool ChatShowBadges = true,
     [property: JsonPropertyName("chatFontScale")] int ChatFontScale = UiPreferences.ChatFontScaleDefault,
-    [property: JsonPropertyName("chatFontWeight")] int ChatFontWeight = UiPreferences.ChatFontWeightDefault);
+    [property: JsonPropertyName("chatFontWeight")] int ChatFontWeight = UiPreferences.ChatFontWeightDefault,
+    [property: JsonPropertyName("chatSmoothScroll")] bool ChatSmoothScroll = true);

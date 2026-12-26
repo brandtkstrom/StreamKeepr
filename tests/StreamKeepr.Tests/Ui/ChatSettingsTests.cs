@@ -144,6 +144,44 @@ public sealed class ChatSettingsTests
     }
 
     [Fact]
+    public async Task The_smooth_scroll_row_reads_and_saves_the_preference()
+    {
+        await using BunitContext context = HomePlayerTests.CreateContext(out _, out _);
+        UiPreferences preferences = context.Services.GetRequiredService<UiPreferences>();
+        IRenderedComponent<ChatSettings> cut = context.Render<ChatSettings>();
+
+        IElement toggle = cut.Find("[data-chat-smooth-scroll]");
+        Assert.Equal("checkbox", toggle.GetAttribute("type"));
+        Assert.True(toggle.HasAttribute("checked"));
+        Assert.False(toggle.HasAttribute("disabled"));
+        Assert.Equal("Smooth scrolling", toggle.ParentElement!.TextContent.Trim());
+        IElement help = cut.Find("[data-chat-smooth-scroll-help]");
+        Assert.Equal(help.Id, toggle.GetAttribute("aria-describedby"));
+        Assert.Contains("Glides to new messages while following chat", help.TextContent, StringComparison.Ordinal);
+        Assert.Contains("reduced motion", help.TextContent, StringComparison.Ordinal);
+
+        toggle.Change(false);
+
+        Assert.False(preferences.ChatSmoothScroll);
+        Assert.False(cut.Find("[data-chat-smooth-scroll]").HasAttribute("checked"));
+        JSRuntimeInvocation write = Assert.Single(
+            context.JSInterop.Invocations, call => call.Identifier == "skPrefs.writeUi");
+        var state = Assert.IsType<UiPreferencesState>(Assert.Single(write.Arguments));
+        Assert.False(state.ChatSmoothScroll);
+    }
+
+    [Fact]
+    public async Task The_smooth_scroll_row_shows_an_off_preference()
+    {
+        await using BunitContext context = HomePlayerTests.CreateContext(out _, out _);
+        context.Services.GetRequiredService<UiPreferences>().SetChatSmoothScroll(false);
+
+        IRenderedComponent<ChatSettings> cut = context.Render<ChatSettings>();
+
+        Assert.False(cut.Find("[data-chat-smooth-scroll]").HasAttribute("checked"));
+    }
+
+    [Fact]
     public async Task The_font_size_row_runs_from_85_to_145_in_five_percent_steps()
     {
         await using BunitContext context = HomePlayerTests.CreateContext(out _, out _);
@@ -294,7 +332,7 @@ public sealed class ChatSettingsTests
         IRenderedComponent<ChatSettings> cut = context.Render<ChatSettings>(p => p.Add(c => c.Bare, true));
 
         Assert.Empty(cut.FindAll("h2"));
-        string[] hooks = ["data-chat-preview", "data-chat-sync-range", "data-chat-font-scale", "data-chat-font-weight", "data-chat-badges"];
+        string[] hooks = ["data-chat-preview", "data-chat-sync-range", "data-chat-font-scale", "data-chat-font-weight", "data-chat-badges", "data-chat-smooth-scroll", "data-chat-emotes"];
         int[] positions = hooks.Select(hook => cut.Markup.IndexOf(hook + "", StringComparison.Ordinal)).ToArray();
         Assert.All(positions, position => Assert.True(position >= 0));
         Assert.Equal(positions.OrderBy(position => position), positions);

@@ -1768,6 +1768,70 @@ describe("chat replay pane", () => {
 
       pane.dispose();
     });
+
+    it("jumps straight to new rows when the payload starts with smooth scrolling off", async () => {
+      const { pane, log } = await openPane({ view: { ...VIEW, smoothScroll: false } });
+      playPaused(1, 3);
+      settle();
+
+      playhead(4);
+      expect(log.lastElementChild.dataset.messageId).toBe("m4");
+      expect(log.scrollTop).toBe(end(log));
+
+      pane.dispose();
+    });
+
+    it("toggles smooth scrolling live without refetching or rebuilding, and cancels an active glide", async () => {
+      const fetch = vi.fn(async () => ({
+        ok: true,
+        json: async () => ({
+          v: 1, recordingId: "r1", state: "complete", hasChat: true, source: "mock",
+          leadInSec: 0, fromSec: 0, toSec: 120, syncOffsetSec: 0,
+          gaps: [], hasMoreBefore: false, hasMoreAfter: false, messages: steady,
+        }),
+      }));
+      const { pane, log } = await openPane({ fetch });
+      playPaused(1, 3);
+      settle();
+      const firstRow = rows(log)[0];
+      const calls = fetch.mock.calls.length;
+
+      // Turning smooth scrolling off mid-glide cancels it and lands on the newest row immediately.
+      playhead(4);
+      expect(log.scrollTop).toBeLessThan(end(log));
+
+      pane.setSmoothScroll(false);
+      expect(log.scrollTop).toBe(end(log));
+      expect(fetch.mock.calls).toHaveLength(calls);
+      expect(rows(log)[0]).toBe(firstRow);
+
+      // Subsequent appends jump straight to the end.
+      playhead(5);
+      expect(log.scrollTop).toBe(end(log));
+
+      // Turning it back on restores gliding on future appends without refetching or rebuilding.
+      pane.setSmoothScroll(true);
+      playhead(6);
+      expect(log.scrollTop).toBeLessThan(end(log));
+      settle();
+      expect(log.scrollTop).toBe(end(log));
+      expect(fetch.mock.calls).toHaveLength(calls);
+      expect(rows(log)[0]).toBe(firstRow);
+
+      pane.dispose();
+    });
+
+    it("keeps the smooth scrolling state when a later payload omits it", async () => {
+      const { pane, log } = await openPane({ view: { ...VIEW, smoothScroll: false } });
+      playPaused(1, 3);
+      settle();
+
+      await pane.load({ ...VIEW });
+      playhead(4);
+      expect(log.scrollTop).toBe(end(log));
+
+      pane.dispose();
+    });
   });
 
   it("toggles badges without refetching or rebuilding the log", async () => {

@@ -44,12 +44,15 @@ public sealed class ChatPreferencesPopoverTests
         IElement settings = panel.QuerySelector("[data-chat-settings]")!;
         Assert.NotNull(settings.QuerySelector("[data-chat-sync-range]"));
         Assert.NotNull(settings.QuerySelector("[data-chat-badges]"));
+        Assert.NotNull(settings.QuerySelector("[data-chat-smooth-scroll]"));
         Assert.NotNull(settings.QuerySelector("[data-chat-font-scale]"));
         Assert.NotNull(settings.QuerySelector("[data-chat-font-weight]"));
         Assert.Empty(panel.QuerySelectorAll("section"));
         Assert.Empty(settings.QuerySelectorAll("h2, h3"));
         // Its ids differ from the Settings page's, which can share a page with the popover.
         Assert.NotEqual("sk-chat-sync-range", settings.QuerySelector("[data-chat-sync-range]")!.Id);
+        Assert.NotEqual("sk-chat-smooth-scroll-help",
+            settings.QuerySelector("[data-chat-smooth-scroll]")!.GetAttribute("aria-describedby"));
         Assert.Contains("Applies to every recording", panel.TextContent, StringComparison.Ordinal);
         Assert.Equal("/settings#chat", panel.QuerySelector("a[data-chat-prefs-settings-link]")!.GetAttribute("href"));
         Assert.Equal("Close chat preferences",
@@ -64,10 +67,13 @@ public sealed class ChatPreferencesPopoverTests
         IRenderedComponent<ChatPreferencesPopover> cut = context.Render<ChatPreferencesPopover>();
 
         await cut.Find("[data-chat-badges]").ChangeAsync(new() { Value = false });
+        await cut.Find("[data-chat-smooth-scroll]").ChangeAsync(new() { Value = false });
 
         Assert.False(preferences.ChatShowBadges);
+        Assert.False(preferences.ChatSmoothScroll);
         IRenderedComponent<ChatSettings> page = context.Render<ChatSettings>();
         Assert.False(page.Find("[data-chat-badges]").HasAttribute("checked"));
+        Assert.False(page.Find("[data-chat-smooth-scroll]").HasAttribute("checked"));
     }
 
     [Fact]
