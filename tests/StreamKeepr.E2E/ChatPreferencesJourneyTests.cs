@@ -88,7 +88,8 @@ public sealed class ChatPreferencesJourneyTests(MockAppFixture app)
         await session.ReloadAsync();
         await page.GotoAsync(new Uri(new Uri(page.Url), "/settings#chat").ToString());
         await Assertions.Expect(page.Locator("[data-chat-badges]")).Not.ToBeCheckedAsync();
-        await Assertions.Expect(page.Locator("[data-chat-smooth-scroll]")).Not.ToBeCheckedAsync();
+        await Assertions.Expect(
+            page.GetByRole(AriaRole.Checkbox, new() { Name = "Smooth scrolling" })).Not.ToBeCheckedAsync();
         await Assertions.Expect(page.Locator("[data-chat-font-weight]")).ToHaveValueAsync("700");
     }
 
