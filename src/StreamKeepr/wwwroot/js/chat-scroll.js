@@ -42,15 +42,24 @@ const INPUT_EVENTS = ["wheel", "touchstart", "touchmove", "pointerdown", "keydow
  *   an unavailable or not-yet-captured chat, which shows no footer.
  * @param {() => void} [parts.onIdle] Returns the log to the playhead after IDLE_RESYNC_MS without
  *   interaction while playing; the pane resyncs its chat too. Defaults to the jump alone.
+ * @param {boolean} [parts.smoothScroll=true] Whether newly appended rows glide while following;
+ *   OS reduced motion still forces instant scrolling regardless of this preference.
  */
 export function createChatScroll({
-  log, footer = null, jump = null, host = null, canJump = () => true, onIdle = null,
+  log,
+  footer = null,
+  jump = null,
+  host = null,
+  canJump = () => true,
+  onIdle = null,
+  smoothScroll: initialSmoothScroll = true,
 }) {
   const listeners = new AbortController();
   const on = (target, type, handler, options = {}) =>
     target?.addEventListener(type, handler, { signal: listeners.signal, ...options });
 
   let following = true;
+  let smoothScroll = initialSmoothScroll !== false;
   let newCount = 0;
   // The playhead's paused flag from the previous event, so only a pause -> play transition
   // returns the log to the playhead; a rate change or seek while already playing must not.
@@ -201,14 +210,15 @@ export function createChatScroll({
   }
 
   /**
-   * Scrolls the log to its newest row. "smooth" glides unless the viewer prefers reduced
-   * motion or the end is more than a screen away, where a glide would sweep through old chat
-   * (a burst, or a tab that was throttled); "instant" is for a fresh fetch or a seek.
+   * Scrolls the log to its newest row. "smooth" glides unless smooth scrolling is turned off,
+   * the viewer prefers reduced motion, or the end is more than a screen away, where a glide
+   * would sweep through old chat (a burst, or a tab that was throttled); "instant" is for a
+   * fresh fetch or a seek.
    */
   function scrollToEnd(behavior) {
     if (!log) return;
     const distance = log.scrollHeight - log.clientHeight - log.scrollTop;
-    if (behavior !== "smooth" || prefersReducedMotion() || distance > log.clientHeight) {
+    if (behavior !== "smooth" || !smoothScroll || prefersReducedMotion() || distance > log.clientHeight) {
       stopGlide();
       log.scrollTop = log.scrollHeight;
       return;
@@ -340,6 +350,22 @@ export function createChatScroll({
     /** A reflow (typography) keeps a following log at its newest row. */
     reflowed() {
       if (following) scrollToEnd("instant");
+    },
+
+    /**
+     * Turns smooth gliding on or off for newly appended rows while following. Disabling
+     * mid-glide cancels the active frame and snaps straight to the newest row if following;
+     * scrolled-back logs and re-enabling leave the current scroll position alone.
+     */
+    setSmoothScroll(enabled) {
+      if (disposed) return;
+      const next = enabled !== false;
+      if (next === smoothScroll) return;
+      smoothScroll = next;
+      if (!smoothScroll && glideFrame !== 0) {
+        stopGlide();
+        if (following && log) log.scrollTop = log.scrollHeight;
+      }
     },
 
     dispose() {

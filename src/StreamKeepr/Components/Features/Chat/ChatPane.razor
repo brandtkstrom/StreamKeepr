@@ -116,6 +116,7 @@
     private bool _showBadges;
     private int _fontScale;
     private int _fontWeight;
+    private bool _smoothScroll;
 
     protected override void OnInitialized()
     {
@@ -124,6 +125,7 @@
         _showBadges = Preferences.ChatShowBadges;
         _fontScale = Preferences.ChatFontScale;
         _fontWeight = Preferences.ChatFontWeight;
+        _smoothScroll = Preferences.ChatSmoothScroll;
         Preferences.Changed += OnPreferencesChanged;
         EmoteSettings.Changed += OnEmoteProvidersChanged;
     }
@@ -163,6 +165,13 @@
             _fontScale = fontScale;
             _fontWeight = fontWeight;
             _ = InvokeAsync(() => CallAsync("setTypography", fontScale, fontWeight));
+        }
+
+        bool smoothScroll = Preferences.ChatSmoothScroll;
+        if (smoothScroll != _smoothScroll)
+        {
+            _smoothScroll = smoothScroll;
+            _ = InvokeAsync(() => CallAsync("setSmoothScroll", smoothScroll));
         }
     }
 
@@ -279,6 +288,8 @@
         // The chat log's font size and weight; the root carries them for the first frame.
         fontScale = _fontScale,
         fontWeight = _fontWeight,
+        // Whether newly appended rows glide while following; the scroll module owns the glide.
+        smoothScroll = _smoothScroll,
     };
 
     private async Task CallAsync(string verb, params object?[] args)

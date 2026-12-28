@@ -24,7 +24,7 @@ function fakeLog(contentHeight = 1000) {
   return log;
 }
 
-function setup({ canJump = () => true, content = 1000, onIdle = null } = {}) {
+function setup({ canJump = () => true, content = 1000, onIdle = null, smoothScroll } = {}) {
   const host = document.createElement("div");
   const log = fakeLog(content);
   const footer = document.createElement("div");
@@ -33,7 +33,9 @@ function setup({ canJump = () => true, content = 1000, onIdle = null } = {}) {
   footer.append(jump);
   host.append(log, footer);
   document.body.append(host);
-  const scroll = createChatScroll({ log, footer, jump, host, canJump, onIdle });
+  const options = { log, footer, jump, host, canJump, onIdle };
+  if (smoothScroll !== undefined) options.smoothScroll = smoothScroll;
+  const scroll = createChatScroll(options);
   return { host, log, footer, jump, scroll };
 }
 
@@ -589,5 +591,96 @@ describe("idle return", () => {
     scroll.dispose();
     vi.advanceTimersByTime(60_000);
     expect(onIdle).not.toHaveBeenCalled();
+  });
+});
+
+describe("smooth scroll preference", () => {
+  it("lands instantly when initialized with smooth scrolling off", () => {
+    const { scroll, log } = setup({ smoothScroll: false });
+    log.metrics.scrollTop = bottom(log);
+    grow(log, 40);
+    scroll.rendered({ appended: true });
+    expect(log.metrics.scrollTop).toBe(bottom(log));
+    expect(frames.size).toBe(0);
+  });
+
+  it("switches between instant jumps and gliding when toggled live", () => {
+    const { scroll, log } = setup();
+    log.metrics.scrollTop = bottom(log);
+
+    scroll.setSmoothScroll(false);
+    grow(log, 40);
+    scroll.rendered({ appended: true });
+    expect(log.metrics.scrollTop).toBe(bottom(log));
+    expect(frames.size).toBe(0);
+
+    scroll.setSmoothScroll(true);
+    grow(log, 40);
+    scroll.rendered({ appended: true });
+    expect(log.metrics.scrollTop).toBe(bottom(log) - 40);
+    expect(frames.size).toBe(1);
+    runFrames();
+    expect(log.metrics.scrollTop).toBe(bottom(log));
+  });
+
+  it("keeps instant scrolling under OS reduced motion even when smooth scrolling is on", () => {
+    reducedMotion = true;
+    const { scroll, log } = setup({ smoothScroll: false });
+    log.metrics.scrollTop = bottom(log);
+    scroll.setSmoothScroll(true);
+    grow(log, 40);
+    scroll.rendered({ appended: true });
+    expect(log.metrics.scrollTop).toBe(bottom(log));
+    expect(frames.size).toBe(0);
+  });
+
+  it("cancels an active glide and snaps to the newest row when turned off mid-glide while following", () => {
+    const { scroll, log } = setup();
+    log.metrics.scrollTop = bottom(log);
+    grow(log, 80);
+    scroll.rendered({ appended: true });
+    runFrames(1);
+    expect(frames.size).toBe(1);
+    expect(log.metrics.scrollTop).toBeLessThan(bottom(log));
+
+    scroll.setSmoothScroll(false);
+
+    expect(frames.size).toBe(0);
+    expect(log.metrics.scrollTop).toBe(bottom(log));
+    expect(scroll.following).toBe(true);
+    expect(log.dataset.scrollbar).toBe("hidden");
+  });
+
+  it("leaves a scrolled-back log in place when toggled off or on", () => {
+    const { scroll, log } = setup();
+    viewerScrollsTo(log, 100);
+    scroll.setSmoothScroll(false);
+    expect(log.metrics.scrollTop).toBe(100);
+    expect(scroll.following).toBe(false);
+    scroll.setSmoothScroll(true);
+    expect(log.metrics.scrollTop).toBe(100);
+    expect(scroll.following).toBe(false);
+    expect(frames.size).toBe(0);
+  });
+
+  it("does not move the log or schedule a glide when turned back on", () => {
+    const { scroll, log } = setup({ smoothScroll: false });
+    log.metrics.scrollTop = bottom(log) - 10;
+    scroll.setSmoothScroll(true);
+    expect(log.metrics.scrollTop).toBe(bottom(log) - 10);
+    expect(frames.size).toBe(0);
+  });
+
+  it("ignores setSmoothScroll after dispose", () => {
+    const { scroll, log } = setup();
+    log.metrics.scrollTop = bottom(log);
+    grow(log, 80);
+    scroll.rendered({ appended: true });
+    runFrames(1);
+    const topBefore = log.metrics.scrollTop;
+    scroll.dispose();
+    scroll.setSmoothScroll(false);
+    expect(log.metrics.scrollTop).toBe(topBefore);
+    expect(frames.size).toBe(0);
   });
 });

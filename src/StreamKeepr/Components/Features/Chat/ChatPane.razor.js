@@ -489,6 +489,7 @@ export function createChatPane(root, {
     // The payload is a boundary: a missing value must not overwrite the state the server
     // painted (an older payload would otherwise turn the chips back on).
     if (typeof next.showBadges === "boolean") setShowBadges(next.showBadges);
+    if (typeof next.smoothScroll === "boolean") setSmoothScroll(next.smoothScroll);
     // The root already carries these for the first frame; applying the payload keeps a
     // reinitialized pane in step without a scroll or a log rebuild.
     applyTypography(root, next.fontScale, next.fontWeight);
@@ -684,6 +685,14 @@ export function createChatPane(root, {
   }
 
   /**
+   * Applies "Smooth scrolling" (Settings › Chat) without refetching or rebuilding the log.
+   */
+  function setSmoothScroll(value) {
+    if (disposed) return;
+    scroll.setSmoothScroll(value);
+  }
+
+  /**
    * Applies the viewer's chat sync offset (Settings › Chat): chat is refetched around the
    * playhead with it. The same offset again fetches nothing.
    */
@@ -745,6 +754,7 @@ export function createChatPane(root, {
     setSyncOffset,
     setUserFilter,
     setShowBadges,
+    setSmoothScroll,
     refreshEmotes,
     setTypography,
     dispose() {

@@ -59,6 +59,10 @@ public sealed class ChatPreferencesJourneyTests(MockAppFixture app)
         await Assertions.Expect(pane1).ToHaveAttributeAsync("data-badges", "true");
         await panel.GetByRole(AriaRole.Checkbox, new() { Name = "Show badges" }).UncheckAsync();
         await Assertions.Expect(pane1).ToHaveAttributeAsync("data-badges", "false");
+        ILocator smoothScroll = panel.GetByRole(AriaRole.Checkbox, new() { Name = "Smooth scrolling" });
+        await Assertions.Expect(smoothScroll).ToBeCheckedAsync();
+        await smoothScroll.UncheckAsync();
+        await Assertions.Expect(smoothScroll).Not.ToBeCheckedAsync();
         await panel.GetByRole(AriaRole.Combobox, new() { Name = "Chat font weight" }).SelectOptionAsync("700");
         await Assertions.Expect(pane1).ToHaveAttributeAsync("data-font-weight", "700");
 
@@ -84,6 +88,8 @@ public sealed class ChatPreferencesJourneyTests(MockAppFixture app)
         await session.ReloadAsync();
         await page.GotoAsync(new Uri(new Uri(page.Url), "/settings#chat").ToString());
         await Assertions.Expect(page.Locator("[data-chat-badges]")).Not.ToBeCheckedAsync();
+        await Assertions.Expect(
+            page.GetByRole(AriaRole.Checkbox, new() { Name = "Smooth scrolling" })).Not.ToBeCheckedAsync();
         await Assertions.Expect(page.Locator("[data-chat-font-weight]")).ToHaveValueAsync("700");
     }
 

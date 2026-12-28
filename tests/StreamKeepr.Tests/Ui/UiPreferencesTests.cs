@@ -53,6 +53,7 @@ public sealed class UiPreferencesTests
     [InlineData("""{"v":2,"theater":true}""")]
     [InlineData("""{"theater":true}""")]
     [InlineData("""{"v":1,"chatShowBadgeText":"false"}""")]
+    [InlineData("""{"v":1,"chatSmoothScroll":"false"}""")]
     public void Malformed_or_unknown_version_falls_back_to_defaults(string cookie)
     {
         var preferences = Create(cookie);
@@ -60,6 +61,7 @@ public sealed class UiPreferencesTests
         Assert.False(preferences.Theater);
         Assert.True(preferences.DetailsOpen);
         Assert.True(preferences.ChatShowBadges);
+        Assert.True(preferences.ChatSmoothScroll);
     }
 
     [Fact]
@@ -167,6 +169,30 @@ public sealed class UiPreferencesTests
         preferences.SetChatShowBadges(true);
 
         Assert.True(preferences.ChatShowBadges);
+        Assert.Equal(2, changes);
+    }
+
+    [Fact]
+    public void Smooth_scroll_defaults_to_on_and_reads_the_cookie()
+    {
+        Assert.True(Create().ChatSmoothScroll);
+        Assert.False(Create("""{"v":1,"chatSmoothScroll":false}""").ChatSmoothScroll);
+        // An older cookie without the key keeps smooth scrolling on.
+        Assert.True(Create("""{"v":1,"theater":true}""").ChatSmoothScroll);
+    }
+
+    [Fact]
+    public void SetChatSmoothScroll_raises_changed_only_when_the_value_changes()
+    {
+        var preferences = Create();
+        var changes = 0;
+        preferences.Changed += () => changes++;
+
+        preferences.SetChatSmoothScroll(false);
+        preferences.SetChatSmoothScroll(false);
+        preferences.SetChatSmoothScroll(true);
+
+        Assert.True(preferences.ChatSmoothScroll);
         Assert.Equal(2, changes);
     }
 
@@ -301,6 +327,19 @@ public sealed class UiPreferencesTests
     }
 
     [Fact]
+    public async Task Persist_writes_the_smooth_scroll_preference()
+    {
+        var js = new RecordingJSRuntime();
+        var preferences = Create(js: js);
+        preferences.SetChatSmoothScroll(false);
+
+        await preferences.PersistAsync();
+
+        var state = Assert.IsType<UiPreferencesState>(Assert.Single(Assert.Single(js.Invocations).Arguments));
+        Assert.False(state.ChatSmoothScroll);
+    }
+
+    [Fact]
     public async Task Persist_writes_the_chat_sync_offset()
     {
         var js = new RecordingJSRuntime();
@@ -332,7 +371,7 @@ public sealed class UiPreferencesTests
         // An older version's keys are not written back.
         using JsonDocument json = JsonDocument.Parse(JsonSerializer.Serialize(state));
         Assert.Equal(
-            ["v", "theater", "stats", "details", "chat", "chatSync", "viewers", "chatShowBadgeText", "chatFontScale", "chatFontWeight"],
+            ["v", "theater", "stats", "details", "chat", "chatSync", "viewers", "chatShowBadgeText", "chatFontScale", "chatFontWeight", "chatSmoothScroll"],
             json.RootElement.EnumerateObject().Select(property => property.Name));
     }
 
@@ -351,7 +390,7 @@ public sealed class UiPreferencesTests
     {
         var prerenderStore = new TestClientStateStore();
         prerenderStore.Cookies[UiPreferences.CookieName] =
-            """{"v":1,"theater":true,"stats":true,"details":false,"viewers":false,"chatShowBadgeText":false,"chatFontScale":120,"chatFontWeight":700}""";
+            """{"v":1,"theater":true,"stats":true,"details":false,"viewers":false,"chatShowBadgeText":false,"chatFontScale":120,"chatFontWeight":700,"chatSmoothScroll":false}""";
 
         _ = Create(store: prerenderStore);
         var persisted = Assert.IsType<string>(prerenderStore.Persisted[UiPreferences.CookieName]);
@@ -367,6 +406,7 @@ public sealed class UiPreferencesTests
         Assert.False(preferences.ChatShowBadges);
         Assert.Equal(120, preferences.ChatFontScale);
         Assert.Equal(700, preferences.ChatFontWeight);
+        Assert.False(preferences.ChatSmoothScroll);
     }
 
     private static UiPreferences Create(

@@ -57,7 +57,7 @@ A choice that applies to every viewer of this Stream Keepr, kept in the record s
 _Avoid_: Config, configuration (those name the deployment's files), preference
 
 **Chat preference**:
-A viewer's own choice about how chat looks or lines up, kept in their browser and applied to every recording.
+A viewer's own choice about how chat looks, scrolls, or lines up, kept in their browser and applied to every recording.
 _Avoid_: Chat setting, chat config
 
 **Session**:

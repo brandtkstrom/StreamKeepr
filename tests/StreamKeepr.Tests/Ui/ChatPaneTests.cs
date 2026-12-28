@@ -438,6 +438,55 @@ public sealed class ChatPaneTests
         Assert.Equal(1, runtime.Releases);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task The_pane_sends_the_smooth_scroll_preference(bool smooth)
+    {
+        await using BunitContext context = HomePlayerTests.CreateContext(
+            out _, out TestLibraryView _);
+        context.Services.GetRequiredService<UiPreferences>().SetChatSmoothScroll(smooth);
+
+        context.Render<ChatPane>(p => p
+            .Add(c => c.Recording, WithChat())
+            .Add(c => c.Open, true));
+
+        IslandCall init = Assert.Single(context.IslandCalls(Chat), call => call.Verb == "boot");
+        JsonElement payload = init.Json(1);
+        Assert.Equal(smooth, payload.GetProperty("smoothScroll").GetBoolean());
+    }
+
+    [Fact]
+    public async Task A_smooth_scroll_change_applies_without_touching_other_preferences()
+    {
+        await using BunitContext context = HomePlayerTests.CreateContext(
+            out _, out TestLibraryView _);
+        UiPreferences preferences = context.Services.GetRequiredService<UiPreferences>();
+        IRenderedComponent<ChatPane> cut = context.Render<ChatPane>(p => p
+            .Add(c => c.Recording, WithChat())
+            .Add(c => c.Open, true));
+
+        await cut.InvokeAsync(() => preferences.SetChatSmoothScroll(false));
+
+        IslandCall apply = Assert.Single(context.IslandCalls(Chat),
+            call => call.Verb == "setSmoothScroll");
+        Assert.False((bool)apply.Arguments[0]!);
+        Assert.DoesNotContain(context.IslandCalls(Chat), call => call.Verb == "setSyncOffset");
+        Assert.DoesNotContain(context.IslandCalls(Chat), call => call.Verb == "setShowBadges");
+        Assert.DoesNotContain(context.IslandCalls(Chat), call => call.Verb == "setTypography");
+
+        // The same value again sends nothing.
+        await cut.InvokeAsync(() => preferences.SetChatSmoothScroll(false));
+        Assert.Single(context.IslandCalls(Chat), call => call.Verb == "setSmoothScroll");
+
+        // Turning it back on sends true.
+        await cut.InvokeAsync(() => preferences.SetChatSmoothScroll(true));
+        bool[] values = [.. context.IslandCalls(Chat)
+            .Where(call => call.Verb == "setSmoothScroll")
+            .Select(call => (bool)call.Arguments[0]!)];
+        Assert.Equal([false, true], values);
+    }
+
     /// <summary>
     /// Holds the registry import until released and, like the real serializer, reads every
     /// DotNetObjectReference a call carries, so a disposed one throws where it would in a circuit.

@@ -153,6 +153,22 @@
     <p class="sk-chat-settings-help" id="@Id("sk-chat-badges-help")" data-chat-badges-help>
         Shows the moderator, subscriber, VIP and other role badges before each name.
     </p>
+    @* Smooth scrolling: glides newly appended rows while following chat. Always enabled here so
+       the viewer's saved preference stays independent of their OS reduced-motion setting, which
+       still forces instant scrolling at scroll time. *@
+    <label class="sk-chat-badges">
+        @IslandIcon.Svg("SwapVert")
+        <input type="checkbox"
+               class="sk-chat-badges-input"
+               checked="@Preferences.ChatSmoothScroll"
+               aria-describedby="@Id("sk-chat-smooth-scroll-help")"
+               @onchange="OnSmoothScrollChangedAsync"
+               data-chat-smooth-scroll />
+        <span>Smooth scrolling</span>
+    </label>
+    <p class="sk-chat-settings-help" id="@Id("sk-chat-smooth-scroll-help")" data-chat-smooth-scroll-help>
+        Glides to new messages while following chat. Always off when your device asks for reduced motion.
+    </p>
     <EmoteSettings />
 </SettingsSection>
 
@@ -276,6 +292,15 @@
             return;
 
         Preferences.SetChatShowBadges(show);
+        await Preferences.PersistAsync();
+    }
+
+    private async Task OnSmoothScrollChangedAsync(ChangeEventArgs args)
+    {
+        if (args.Value is not bool smooth)
+            return;
+
+        Preferences.SetChatSmoothScroll(smooth);
         await Preferences.PersistAsync();
     }
 
