@@ -53,6 +53,10 @@
                 await Islands.CallAsync(JS, Island, "setValue", _input, _current ?? "");
             _booted = true;
         }
+        catch (ObjectDisposedException) when (_disposed)
+        {
+            // Removed while the registry was still importing: the boot had no reference left to send.
+        }
         catch (JSDisconnectedException)
         {
             // The circuit is gone, so there is no field left to debounce.
