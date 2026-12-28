@@ -2217,6 +2217,33 @@ describe("VideoPlayer.razor.js", () => {
       delete document.exitFullscreen;
     });
 
+    // Chrome settles the request's promise before it sends fullscreenchange. Each used to move
+    // focus, so the second took it back from wherever the viewer had gone in between, and K
+    // pressed there reached the fullscreen button, where it does nothing.
+    it("moves focus once per fullscreen toggle when the event follows the promise", async () => {
+      await start();
+      let current = null;
+      Object.defineProperty(document, "fullscreenElement", { configurable: true, get: () => current });
+      root().requestFullscreen = vi.fn(async () => { current = root(); });
+      document.exitFullscreen = vi.fn(async () => { current = null; });
+
+      press("f");
+      await Promise.resolve();
+      expect(document.activeElement).toBe(root());
+      hook("mute").focus();
+      document.dispatchEvent(new Event("fullscreenchange"));
+      expect(document.activeElement).toBe(hook("mute"));
+
+      press("f");
+      await Promise.resolve();
+      expect(document.activeElement).toBe(hook("fullscreen"));
+      hook("fullscreen").blur();
+      document.dispatchEvent(new Event("fullscreenchange"));
+      expect(document.activeElement).toBe(document.body);
+      delete document.fullscreenElement;
+      delete document.exitFullscreen;
+    });
+
     describe("fullscreen with chat (ADR-0020)", () => {
       let current = null;
 
