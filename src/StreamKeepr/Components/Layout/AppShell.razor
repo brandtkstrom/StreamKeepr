@@ -290,6 +290,11 @@
             {
                 await Islands.BootAsync(JS, Island, _root, _self);
             }
+            catch (ObjectDisposedException) when (_disposed)
+            {
+                // Removed while the registry was still importing: the boot had no reference left to send.
+                return;
+            }
             catch (JSDisconnectedException)
             {
                 // The circuit is gone, so there is no shell state left to release.
