@@ -26,6 +26,7 @@
     private DotNetObjectReference<SettingsExit>? _self;
     private bool _ready;
     private bool _exiting;
+    private bool _disposed;
 
     /// <summary>The shell's record of this circuit's pages; absent outside the shell.</summary>
     [CascadingParameter] public NavigationHistory? History { get; set; }
@@ -82,6 +83,10 @@
             _ready = true;
             StateHasChanged();
         }
+        catch (ObjectDisposedException) when (_disposed)
+        {
+            // Removed while the registry was still importing: the boot had no reference left to send.
+        }
         catch (JSException ex)
         {
             // The exit button still works; only the Esc shortcut is lost.
@@ -95,6 +100,7 @@
 
     public async ValueTask DisposeAsync()
     {
+        _disposed = true;
         Navigation.LocationChanged -= OnLocationChanged;
         try
         {

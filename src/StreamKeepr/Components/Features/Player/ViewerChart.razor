@@ -98,6 +98,10 @@
 
             _booted = true;
         }
+        catch (ObjectDisposedException) when (_disposed)
+        {
+            // Removed while the registry was still importing: the boot had no reference left to send.
+        }
         catch (JSDisconnectedException)
         {
             // The circuit is gone, so there is no chart left to draw.

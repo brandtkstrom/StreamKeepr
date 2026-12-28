@@ -231,6 +231,10 @@
 
             _booted = true;
         }
+        catch (ObjectDisposedException) when (_disposed)
+        {
+            // Removed while the registry was still importing: the boot had no reference left to send.
+        }
         catch (JSException ex)
         {
             Logger.LogWarning(ex, "The stats panel module could not be initialized.");
