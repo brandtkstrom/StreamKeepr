@@ -32,18 +32,17 @@ function glyph(name) {
   return value;
 }
 
-/** The decorative SVG for `name`, as markup for module-built DOM (the same shape Razor renders). */
-export function iconMarkup(name) {
-  return `<svg ${SVG_ATTRIBUTES} data-icon="${name}">${glyph(name)}</svg>`;
+/** The decorative SVG for `name`, for module-built DOM (the same shape Razor renders). */
+export function createIcon(doc, name) {
+  const markup = `<svg xmlns="http://www.w3.org/2000/svg" ${SVG_ATTRIBUTES} data-icon="${name}">${glyph(name)}</svg>`;
+  const parsed = new DOMParser().parseFromString(markup, "image/svg+xml");
+  return doc.importNode(parsed.documentElement, true);
 }
 
-/**
- * Swaps the glyph of the icon inside `host` (or `host` itself when it is the icon). The glyphs
- * are constants from this module, never page data, so setting innerHTML is safe.
- */
+/** Swaps the glyph of the icon inside `host` (or `host` itself when it is the icon). */
 export function setIcon(host, name) {
   const svg = host?.matches?.("svg[data-icon]") ? host : host?.querySelector("svg[data-icon]");
   if (!svg || svg.dataset.icon === name) return;
-  svg.innerHTML = glyph(name);
+  svg.replaceChildren(...createIcon(svg.ownerDocument, name).childNodes);
   svg.dataset.icon = name;
 }

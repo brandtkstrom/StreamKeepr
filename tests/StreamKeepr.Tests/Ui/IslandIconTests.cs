@@ -66,8 +66,8 @@ public sealed partial class IslandIconTests
 
         // VideoPlayer.razor.js CHIPS draws this chip without MudBlazor; it must say what StatusChip says.
         Assert.Contains(
-            $"data-status=\"{chip.GetAttribute("data-status")}\" data-status-icon=\"{chip.GetAttribute("data-status-icon")}\">" +
-            $"${{iconMarkup(\"{glyph}\")}}{chip.TextContent.Trim()}</span>",
+            $"{{ status: \"{chip.GetAttribute("data-status")}\", text: \"{chip.TextContent.Trim()}\", " +
+            $"icon: [\"{chip.GetAttribute("data-status-icon")}\", \"{glyph}\"] }}",
             player,
             StringComparison.Ordinal);
         // The DOM re-serialises the glyph, so compare its path data.

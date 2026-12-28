@@ -18,7 +18,7 @@ import { createWatchSession, openPlan } from "/js/watch-session.js";
 import { readPlayerPrefs, writePlayerPrefs } from "/js/player-prefs.js";
 import { playerAction } from "/js/player-keys.js";
 import { formatTimecode } from "/js/timecode.js";
-import { iconMarkup, setIcon } from "/js/island-icons.js";
+import { createIcon, setIcon } from "/js/island-icons.js";
 import { register } from "/js/islands.js";
 import { isLiveState } from "/js/recording-state.js";
 import { createMediaSession } from "/js/media-session.js";
@@ -51,13 +51,29 @@ const ERROR_MESSAGES = {
 // The player's own status chip: StatusChip's words, hooks and icons (Primitives/StatusChip.razor)
 // drawn without MudBlazor, because the island owns this DOM. REC is the one filled chip.
 const CHIPS = {
-  recording: '<span class="sk-player-chip rec" data-status="rec"><span class="dot" data-status-dot aria-hidden="true"></span>Rec</span>',
-  reconnecting:
-    `<span class="sk-player-chip" data-status="reconnecting" data-status-icon="sync">${iconMarkup("Sync")}Reconnecting</span>`,
-  partial:
-    `<span class="sk-player-chip" data-status="partial" data-status-icon="warning">${iconMarkup("Warning")}Partial</span>`,
-  saved: "",
+  recording: { status: "rec", text: "Rec" },
+  reconnecting: { status: "reconnecting", text: "Reconnecting", icon: ["sync", "Sync"] },
+  partial: { status: "partial", text: "Partial", icon: ["warning", "Warning"] },
 };
+
+function buildChip(doc, { status, text, icon }) {
+  const chip = doc.createElement("span");
+  chip.className = "sk-player-chip";
+  chip.dataset.status = status;
+  if (icon) {
+    chip.dataset.statusIcon = icon[0];
+    chip.append(createIcon(doc, icon[1]));
+  } else {
+    chip.classList.add("rec");
+    const dot = doc.createElement("span");
+    dot.className = "dot";
+    dot.dataset.statusDot = "";
+    dot.setAttribute("aria-hidden", "true");
+    chip.append(dot);
+  }
+  chip.append(text);
+  return chip;
+}
 
 /** The hooks VideoPlayer.razor must render (VideoPlayerTests checks the markup). */
 export const HOOKS = [
@@ -403,7 +419,7 @@ export function createPlayer(
     // the capture chip's pulse is not restarted every few seconds.
     if (nextChip === chipState) return;
     chipState = nextChip;
-    el.chip.innerHTML = CHIPS[nextChip] ?? "";
+    el.chip.replaceChildren(...(CHIPS[nextChip] ? [buildChip(doc, CHIPS[nextChip])] : []));
   }
 
   function renderPlayState() {
