@@ -1,3 +1,4 @@
+using System.Security.Claims;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Microsoft.Extensions.Time.Testing;
@@ -227,7 +228,7 @@ public sealed class LibraryViewTests
     }
 
     [Fact]
-    public async Task Resume_positions_come_from_the_progress_store_for_finished_and_live_recordings()
+    public async Task Resume_positions_come_from_viewing_state_for_finished_and_live_recordings()
     {
         using Harness harness = await Harness.CreateAsync("alpha");
         harness.Add(Summary("done", "alpha", Now.AddHours(-3)));
@@ -235,7 +236,7 @@ public sealed class LibraryViewTests
         int changed = 0;
         harness.View.Changed += () => changed++;
 
-        await harness.Progress.SetAsync("done", 120, CancellationToken.None);
+        await harness.Viewing.SavePositionAsync(Viewer.SignedOut, "done", 120);
         Assert.Equal(120, harness.View.Find("done")!.ResumeSec);
 
         harness.Clock.Advance(TimeSpan.FromMilliseconds(500));
@@ -244,10 +245,10 @@ public sealed class LibraryViewTests
             harness.View.Recordings("alpha", new LibraryQuery()), item => item.Id == "done").ResumeSec);
         Assert.Null(harness.View.Find("live")!.ResumeSec);
 
-        await harness.Progress.SetAsync("live", 45, CancellationToken.None);
+        await harness.Viewing.SavePositionAsync(Viewer.SignedOut, "live", 45);
         Assert.Equal(45, harness.View.Find("live")!.ResumeSec);
 
-        await harness.Progress.ClearAsync("done", CancellationToken.None);
+        await harness.Viewing.ClearPositionAsync(Viewer.SignedOut, "done");
         harness.Clock.Advance(TimeSpan.FromMilliseconds(500));
         Assert.Equal(2, changed);
         Assert.Null(harness.View.Find("done")!.ResumeSec);
@@ -489,6 +490,96 @@ public sealed class LibraryViewTests
         Assert.False(streamer.IsWatched);
     }
 
+    [Fact]
+    public async Task Up_next_is_the_nearest_newer_unseen_recording_on_the_channel_open_or_complete()
+    {
+        using Harness harness = await Harness.CreateAsync("alpha", "beta");
+        harness.Add(Summary("older", "alpha", Now.AddHours(-9)));
+        harness.Add(Summary("open", "alpha", Now.AddHours(-8)));
+        harness.Add(Summary("elsewhere", "beta", Now.AddHours(-7)));
+        harness.Add(Summary("seen", "alpha", Now.AddHours(-6)));
+        harness.Add(Summary("tie-b", "alpha", Now.AddHours(-5)));
+        harness.Add(Summary("tie-a", "alpha", Now.AddHours(-5)));
+        harness.Add(Summary("live", "alpha", Now.AddHours(-1), recording: true));
+        await harness.Viewing.SetSeenAsync(Viewer.SignedOut, "seen", seen: true);
+
+        harness.Settle();
+        Assert.Equal("tie-a", harness.View.UpNext("open").Next?.Id);
+        harness.Settle();
+        Assert.Empty(harness.View.UpNext("open").Suggestions);
+        Assert.True(harness.View.Find("seen")!.IsSeen);
+
+        await harness.Viewing.SetSeenAsync(Viewer.SignedOut, "tie-a", seen: true);
+        harness.Settle();
+        Assert.Equal("tie-b", harness.View.UpNext("open").Next?.Id);
+
+        await harness.Viewing.SetSeenAsync(Viewer.SignedOut, "tie-b", seen: true);
+        harness.Settle();
+        Assert.Equal("live", harness.View.UpNext("open").Next?.Id);
+
+        // Half watched is still unseen.
+        await harness.Viewing.SavePositionAsync(Viewer.SignedOut, "live", 60);
+        harness.Settle();
+        Assert.Equal("live", harness.View.UpNext("open").Next?.Id);
+    }
+
+    [Fact]
+    public async Task Without_an_up_next_three_unseen_recordings_are_suggested_started_ones_first()
+    {
+        using Harness harness = await Harness.CreateAsync("alpha", "beta");
+        harness.Add(Summary("open", "alpha", Now.AddHours(-1)));
+        harness.Add(Summary("alpha-old", "alpha", Now.AddHours(-9)));
+        harness.Add(Summary("beta-started", "beta", Now.AddHours(-20)));
+        harness.Add(Summary("beta-new", "beta", Now.AddMinutes(-10)));
+        harness.Add(Summary("beta-seen", "beta", Now.AddMinutes(-5)));
+        harness.Add(Summary("beta-oldest", "beta", Now.AddHours(-30)));
+        await harness.Viewing.SavePositionAsync(Viewer.SignedOut, "beta-started", 60);
+        await harness.Viewing.SetSeenAsync(Viewer.SignedOut, "beta-seen", seen: true);
+
+        harness.Settle();
+        UpNextView upNext = harness.View.UpNext("open");
+
+        Assert.Null(upNext.Next);
+        Assert.Equal(["beta-started", "beta-new", "alpha-old"], upNext.Suggestions.Select(item => item.Id));
+
+        foreach (string id in new[] { "beta-started", "beta-new", "alpha-old" })
+            await harness.Viewing.SetSeenAsync(Viewer.SignedOut, id, seen: true);
+        harness.Settle();
+        Assert.Equal(["beta-oldest"], harness.View.UpNext("open").Suggestions.Select(item => item.Id));
+
+        await harness.Viewing.SetSeenAsync(Viewer.SignedOut, "beta-oldest", seen: true);
+        harness.Settle();
+        Assert.Empty(harness.View.UpNext("open").Suggestions);
+        Assert.Null(harness.View.UpNext("missing").Next);
+    }
+
+    [Fact]
+    public async Task The_view_shows_only_its_own_viewers_state()
+    {
+        using Harness harness = await Harness.CreateAsync("alpha");
+        harness.Viewer.Settle(new ClaimsPrincipal(new ClaimsIdentity(
+            [new Claim(ClaimTypes.NameIdentifier, "1001")], "test")));
+        harness.Add(Summary("open", "alpha", Now.AddHours(-3)));
+        harness.Add(Summary("next", "alpha", Now.AddHours(-2)));
+        int changed = 0;
+        harness.View.Changed += () => changed++;
+
+        await harness.Viewing.SetSeenAsync(Viewer.SignedOut, "next", seen: true);
+        await harness.Viewing.SetSeenAsync(Viewer.Person("2002"), "next", seen: true);
+        await harness.Viewing.SavePositionAsync(Viewer.Person("2002"), "open", 60);
+
+        Assert.Equal("next", harness.View.UpNext("open").Next?.Id);
+        Assert.False(harness.View.Find("next")!.IsSeen);
+        Assert.Null(harness.View.Find("open")!.ResumeSec);
+
+        await harness.Viewing.SetSeenAsync(Viewer.Person("1001"), "next", seen: true);
+        harness.Clock.Advance(TimeSpan.FromMilliseconds(500));
+
+        Assert.True(harness.View.Find("next")!.IsSeen);
+        Assert.Null(harness.View.UpNext("open").Next);
+        Assert.Equal(1, changed);
+    }
+
     private static RecordingSummary Summary(
         string id,
         string channel,
@@ -526,11 +617,13 @@ public sealed class LibraryViewTests
             DvrStatus status,
             MutableDiskSpace disk,
             StorageMonitor storage,
-            ProgressStore progress,
+            ViewingStore viewing,
+            CurrentViewer viewer,
             RetentionStore retention,
             LibraryView view)
         {
-            Progress = progress;
+            Viewing = viewing;
+            Viewer = viewer;
             Retention = retention;
             _root = root;
             Clock = clock;
@@ -556,7 +649,13 @@ public sealed class LibraryViewTests
 
         public LibraryView View { get; }
 
-        public ProgressStore Progress { get; }
+        /// <summary>Lets the view's throttled refresh run.</summary>
+        public void Settle() => Clock.Advance(TimeSpan.FromMilliseconds(500));
+
+        public ViewingStore Viewing { get; }
+
+        /// <summary>The page's viewer, for settling as someone signed in.</summary>
+        public CurrentViewer Viewer { get; }
 
         public RetentionStore Retention { get; }
 
@@ -590,13 +689,14 @@ public sealed class LibraryViewTests
                 library,
                 clock,
                 NullLogger<StorageMonitor>.Instance);
-            var progress = new ProgressStore(
-                library, records.Contexts, recordStore, clock, NullLogger<ProgressStore>.Instance);
+            var viewing = new ViewingStore(
+                library, records.Contexts, recordStore, clock, NullLogger<ViewingStore>.Instance);
+            var viewer = new CurrentViewer(viewing);
             RetentionStore retention = records.CreateRetention(recordStore, seed: null, clock, library, channels);
             await retention.LoadAsync(CancellationToken.None);
-            var view = new LibraryView(library, channels, status, storage, progress, retention, clock);
+            var view = new LibraryView(library, channels, status, storage, viewing, viewer, retention, clock);
 
-            return new Harness(root, clock, library, channels, status, disk, storage, progress, retention, view);
+            return new Harness(root, clock, library, channels, status, disk, storage, viewing, viewer, retention, view);
         }
 
         public void Add(RecordingSummary summary)
@@ -646,7 +746,7 @@ public sealed class LibraryViewTests
         public void Dispose()
         {
             View.Dispose();
-            Progress.Dispose();
+            Viewing.Dispose();
             Storage.Dispose();
 
             if (Directory.Exists(_root))

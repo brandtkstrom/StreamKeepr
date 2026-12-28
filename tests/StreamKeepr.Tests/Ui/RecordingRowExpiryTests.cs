@@ -46,6 +46,19 @@ public sealed class RecordingRowExpiryTests
         Assert.Equal("Kept", cut.Find("[data-kept-badge]").TextContent.Trim());
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_seen_row_says_so_in_its_label_and_its_name(bool seen)
+    {
+        await using BunitContext context = CreateContext();
+
+        IRenderedComponent<RecordingRow> cut = Render(context, Recording() with { IsSeen = seen });
+
+        Assert.Equal(seen ? 1 : 0, cut.FindAll("[data-seen-badge]").Count);
+        Assert.Equal(seen, cut.Find("a").AccessibleName().Contains("Seen", StringComparison.Ordinal));
+    }
+
     private static BunitContext CreateContext()
     {
         var context = new BunitContext();

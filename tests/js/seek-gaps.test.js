@@ -36,6 +36,15 @@ const MARKUP = `
       <button role="menuitemradio" data-rate="1" aria-checked="true"><svg data-icon="Check"></svg></button>
     </div>
     <button data-sk="stats" aria-label="Statistics" aria-pressed="false"><svg data-icon="QueryStats"></svg></button>
+    <section data-sk="end-card" role="region" hidden>
+      <p><span data-sk="end-heading"></span><span data-sk="end-count" hidden></span></p>
+      <div data-sk="end-next" hidden></div>
+      <a data-sk="end-play" hidden>Play now</a><button data-sk="end-cancel" hidden>Cancel</button>
+      <button data-sk="end-replay">Replay</button><a data-sk="end-library" href="/" hidden>Back to library</a>
+      <ul data-sk="end-suggestions" hidden></ul>
+    </section>
+    <p data-sk="end-status" role="status"></p>
+    <button data-sk="autoplay" role="switch" aria-label="Autoplay" aria-checked="true"></button>
     <button data-sk="chat" aria-label="Chat" aria-pressed="false" hidden><svg data-icon="Chat"></svg></button>
     <button data-sk="pip" aria-label="Picture in picture" hidden><svg data-icon="PictureInPictureAlt"></svg></button>
     <button data-sk="theater" aria-label="Theater mode" aria-pressed="false"><svg data-icon="WidthWide"></svg></button>

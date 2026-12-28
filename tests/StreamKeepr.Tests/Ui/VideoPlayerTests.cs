@@ -471,16 +471,19 @@ public sealed class VideoPlayerTests
     public async Task Progress_calls_reach_the_store_for_the_recording_they_name()
     {
         using BunitContext context = CreateContext(out _);
-        var store = (TestProgressStore)context.Services.GetRequiredService<IProgressStore>();
+        var store = (TestViewingStore)context.Services.GetRequiredService<IViewingStore>();
         IRenderedComponent<VideoPlayer> cut = context.Render<VideoPlayer>(
             p => p.Add(c => c.Recording, Recording("r1", "First")));
 
         await cut.InvokeAsync(() => cut.Instance.SaveProgress("r1", 42.5));
-        Assert.Equal(42.5, store.Get("r1"));
+        Assert.Equal(42.5, store.ResumePosition(Viewer.SignedOut, "r1"));
 
         await cut.InvokeAsync(() => cut.Instance.ClearProgress("r1"));
-        Assert.Null(store.Get("r1"));
-        Assert.Equal(["r1"], store.Cleared);
+        Assert.Null(store.ResumePosition(Viewer.SignedOut, "r1"));
+        Assert.Equal([(Viewer.SignedOut, "r1")], store.Cleared);
+
+        await cut.InvokeAsync(() => cut.Instance.ReachedEnd("r1", 119.5));
+        Assert.Equal([(Viewer.SignedOut, "r1", 119.5)], store.Ends);
     }
 
     [Fact]
@@ -511,7 +514,8 @@ public sealed class VideoPlayerTests
         context.Services.AddScoped<UiPreferences>();
         context.Services.AddScoped<ViewerPanelState>();
         context.Services.AddScoped<PlayerBridge>();
-        context.Services.AddSingleton<IProgressStore>(new TestProgressStore());
+        context.Services.AddSingleton<IViewingStore>(new TestViewingStore());
+        context.Services.AddScoped<CurrentViewer>();
         context.Services.AddSingleton<IRecordingAdmin>(new TestRecordingAdmin());
         context.Services.AddSingleton<IAudioOnlyAvailability>(new TestAudioOnlyAvailability());
         auth = context.AddAuthorization();

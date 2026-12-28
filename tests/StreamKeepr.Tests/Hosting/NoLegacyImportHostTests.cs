@@ -50,7 +50,7 @@ public sealed class NoLegacyImportHostTests : IDisposable
                 [SeededChannel],
                 services.GetRequiredService<ChannelStore>().Snapshot.Select(entry => entry.Login));
             Assert.Null(await services.GetRequiredService<IAdminTokenStore>().GetAsync(CancellationToken.None));
-            Assert.Null(services.GetRequiredService<IProgressStore>().Get(LegacySessionId));
+            Assert.Null(services.GetRequiredService<IViewingStore>().ResumePosition(Viewer.SignedOut, LegacySessionId));
 
             await using (RecordStoreDbContext db = await services
                              .GetRequiredService<IDbContextFactory<RecordStoreDbContext>>()
@@ -87,7 +87,7 @@ public sealed class NoLegacyImportHostTests : IDisposable
         int records = Array.IndexOf(order, typeof(RecordStoreStartup));
 
         Assert.True(records >= 0);
-        foreach (Type writer in new[] { typeof(ProgressStore), typeof(DvrSupervisor), typeof(ChatCaptureService) })
+        foreach (Type writer in new[] { typeof(ViewingStore), typeof(DvrSupervisor), typeof(ChatCaptureService) })
             Assert.True(Array.IndexOf(order, writer) > records, $"{writer.Name} must stop before the record store");
     }
 

@@ -12,6 +12,14 @@ const MARKUP = `
     <video data-sk="video"></video>
     <div class="sk-player-top"><div class="t"><b data-sk="title"></b><span class="meta"><span data-sk="streamer"></span><span class="chapter" data-sk="chapter" hidden><span data-sk="chapter-title"></span></span></span></div><span data-sk="chip"></span></div>
     <button data-sk="center" aria-label="Play"><svg data-icon="PlayArrow"></svg></button>
+    <section data-sk="end-card" role="region" hidden>
+      <p><span data-sk="end-heading"></span><span data-sk="end-count" hidden></span></p>
+      <div data-sk="end-next" hidden></div>
+      <a data-sk="end-play" hidden>Play now</a><button data-sk="end-cancel" hidden>Cancel</button>
+      <button data-sk="end-replay">Replay</button><a data-sk="end-library" href="/" hidden>Back to library</a>
+      <ul data-sk="end-suggestions" hidden></ul>
+    </section>
+    <p data-sk="end-status" role="status"></p>
     <div data-sk="spinner" hidden><span data-sk="spinner-text">Loading video</span><p data-sk="waiting" role="status" hidden>Waiting for the first segment…</p></div>
     <div data-sk="overlay" role="alert" hidden><p data-sk="overlay-message"></p><button data-sk="retry">Retry</button><a href="/">Back</a></div>
     <div class="sk-seek" data-sk="seek" role="slider" tabindex="0" aria-disabled="true">
@@ -35,6 +43,7 @@ const MARKUP = `
     <button data-sk="add-chapter" aria-label="Add chapter" aria-keyshortcuts="B" hidden></button>
     <button data-sk="stats" aria-label="Statistics" aria-pressed="false"><svg data-icon="QueryStats"></svg></button>
     <form data-sk="chapter-popover" hidden><p>Add chapter at <span data-sk="chapter-popover-time"></span></p><input type="text" data-sk="chapter-popover-input" maxlength="120"><p data-sk="chapter-popover-error" data-failed-message="Could not save the chapter. Try again." role="alert" hidden></p><button type="button" data-sk="chapter-popover-cancel">Cancel</button><button type="submit" data-sk="chapter-popover-save">Save</button></form>
+    <button data-sk="autoplay" role="switch" aria-label="Autoplay" aria-checked="true"></button>
     <button data-sk="chat" aria-label="Chat" aria-pressed="false" aria-keyshortcuts="C" hidden><svg data-icon="Chat"></svg></button>
     <button data-sk="pip" aria-label="Picture in picture" hidden><svg data-icon="PictureInPictureAlt"></svg></button>
     <button data-sk="audio-only" aria-label="Audio only" aria-pressed="false" hidden><svg data-icon="Headphones"></svg></button>
@@ -262,6 +271,389 @@ describe("VideoPlayer.razor.js", () => {
     await player.load(initial);
     return player;
   }
+
+  describe("end card and autoplay", () => {
+    const offer = (id, title = `Title ${id}`) => ({
+      id, title, streamer: "Ann", date: "Dec 28", thumbnailUrl: null, href: `/r/ann/${id}?autoplay=1`,
+    });
+    const next = (id) => ({ next: offer(id), suggestions: [] });
+    const suggest = (...ids) => ({ next: null, suggestions: ids.map((id) => offer(id)) });
+    const HOUR = 60 * 60 * 1000;
+    let followed;
+    let circuitUp;
+    let router;
+
+    beforeEach(() => {
+      followed = [];
+      circuitUp = true;
+      // Stands in for Blazor's router: a document listener that takes over same-origin links.
+      router = (event) => {
+        const link = event.target.closest?.("a[href]");
+        if (!link) return;
+        event.preventDefault();
+        followed.push(link.getAttribute("href"));
+      };
+      document.addEventListener("click", router);
+    });
+
+    afterEach(() => document.removeEventListener("click", router));
+
+    async function open(overrides = {}, options = {}) {
+      await start(view({ upNext: next("r2"), ...overrides }), { circuitUp: () => circuitUp, ...options });
+      media.metadata(120);
+    }
+
+    function end() {
+      media.currentTime = media.duration;
+      media.ended = true;
+      media.paused = true;
+      hook("video").dispatchEvent(new Event("ended"));
+    }
+
+    const card = () => hook("end-card");
+    const counting = () => card().hasAttribute("data-counting");
+    const offered = () => [...hook("end-suggestions").querySelectorAll("a")].map((a) => a.dataset.recordingId);
+
+    it("counts down for ten seconds and then follows the next recording's link", async () => {
+      await open();
+      expect(card().hidden).toBe(true);
+      end();
+
+      expect(card().hidden).toBe(false);
+      expect(hook("end-next").textContent).toContain("Title r2");
+      expect(hook("end-next").textContent).toContain("Dec 28");
+      expect(hook("end-count").textContent).toBe("Starts in 10 s");
+      expect(hook("center").hidden).toBe(true);
+      vi.advanceTimersByTime(9_999);
+      expect(followed).toEqual([]);
+      vi.advanceTimersByTime(1);
+      expect(followed).toEqual(["/r/ann/r2?autoplay=1"]);
+      vi.advanceTimersByTime(60_000);
+      expect(followed).toHaveLength(1);
+    });
+
+    it("announces the countdown once and never moves focus to the card", async () => {
+      await open();
+      hook("play").focus();
+      end();
+      const announced = hook("end-status").textContent;
+      expect(announced).toBe("Up next: Title r2. Starts in 10 seconds.");
+      vi.advanceTimersByTime(5_000);
+
+      expect(hook("end-count").textContent).toBe("Starts in 5 s");
+      expect(hook("end-status").textContent).toBe(announced);
+      expect(document.activeElement).toBe(hook("play"));
+    });
+
+    it("plays now without waiting", async () => {
+      await open();
+      end();
+      hook("end-play").click();
+      vi.advanceTimersByTime(20_000);
+
+      expect(followed).toEqual(["/r/ann/r2?autoplay=1"]);
+    });
+
+    it("cancels into a suggestion beside Replay, keeping keyboard focus on the card", async () => {
+      await open();
+      end();
+      hook("end-cancel").focus();
+      hook("end-cancel").click();
+      vi.advanceTimersByTime(60_000);
+
+      expect(followed).toEqual([]);
+      expect(card().hidden).toBe(false);
+      expect(hook("end-cancel").hidden).toBe(true);
+      expect(hook("end-play").hidden).toBe(false);
+      expect(hook("end-replay").hidden).toBe(false);
+      expect(document.activeElement).toBe(hook("end-play"));
+    });
+
+    it("replays from the start and closes the card", async () => {
+      await open();
+      end();
+      media.ended = false;
+      hook("end-replay").click();
+      hook("video").dispatchEvent(new Event("playing"));
+      vi.advanceTimersByTime(60_000);
+
+      expect(card().hidden).toBe(true);
+      expect(followed).toEqual([]);
+    });
+
+    it.each([
+      ["seeking", () => hook("video").dispatchEvent(new Event("seeking"))],
+      ["opening the library", () => document.body.insertAdjacentHTML("beforeend", '<div data-drawer="expanded"></div>')],
+      ["searching", () => {
+        document.body.insertAdjacentHTML("beforeend", "<input data-search-input>");
+        document.querySelector("[data-search-input]").focus();
+      }],
+      ["opening a dialog", () => document.body.insertAdjacentHTML("beforeend", '<div role="dialog"></div>')],
+      ["turning autoplay off", () => hook("autoplay").click()],
+    ])("stops the countdown on %s and leaves the card", async (_, act) => {
+      await open();
+      end();
+      vi.advanceTimersByTime(3_000);
+      act();
+      vi.advanceTimersByTime(60_000);
+
+      expect(counting()).toBe(false);
+      expect(card().hidden).toBe(false);
+      expect(followed).toEqual([]);
+    });
+
+    it("carries on when the viewer only moves the mouse or scrolls, or had the library open already", async () => {
+      document.body.insertAdjacentHTML("beforeend", '<div data-drawer="expanded"></div>');
+      await open();
+      end();
+      document.dispatchEvent(new Event("pointermove", { bubbles: true }));
+      document.dispatchEvent(new Event("scroll"));
+      document.dispatchEvent(new Event("wheel"));
+      vi.advanceTimersByTime(10_000);
+
+      expect(followed).toHaveLength(1);
+    });
+
+    it("shows the card without a countdown when autoplay is off, and remembers the choice", async () => {
+      await open();
+      expect(hook("autoplay").getAttribute("aria-checked")).toBe("true");
+      hook("autoplay").click();
+      hook("speed-menu").querySelector("button")?.click();
+
+      expect(hook("autoplay").getAttribute("aria-checked")).toBe("false");
+      expect(JSON.parse(storage.values.get("sk-player")).autoplay).toBe(false);
+      end();
+      vi.advanceTimersByTime(60_000);
+      expect(card().hidden).toBe(false);
+      expect(hook("end-play").hidden).toBe(false);
+      expect(followed).toEqual([]);
+    });
+
+    it("waits once there has been no input for four hours, counted across recordings", async () => {
+      await open();
+      vi.advanceTimersByTime(3 * HOUR);
+      await player.load(view({ recordingId: "r2", upNext: next("r3") }));
+      media.metadata(120);
+      vi.advanceTimersByTime(HOUR);
+      end();
+
+      expect(card().hidden).toBe(false);
+      expect(counting()).toBe(false);
+    });
+
+    it.each(["pointerdown", "touchstart", "keydown"])("counts %s as input", async (type) => {
+      await open();
+      vi.advanceTimersByTime(3 * HOUR);
+      document.body.dispatchEvent(type === "keydown"
+        ? new KeyboardEvent(type, { key: "Shift", bubbles: true })
+        : new Event(type, { bubbles: true }));
+      vi.advanceTimersByTime(3 * HOUR);
+      end();
+
+      expect(counting()).toBe(true);
+    });
+
+    it("suggests recordings when there is no next one, and starts none of them", async () => {
+      await open({ upNext: suggest("a", "b", "c") });
+      end();
+      vi.advanceTimersByTime(60_000);
+
+      expect(offered()).toEqual(["a", "b", "c"]);
+      expect(hook("end-play").hidden).toBe(true);
+      expect(hook("end-library").hidden).toBe(true);
+      expect(followed).toEqual([]);
+      hook("end-suggestions").querySelector("a").click();
+      expect(followed).toEqual(["/r/ann/a?autoplay=1"]);
+    });
+
+    it("says so and offers the library when everything has been seen", async () => {
+      await open({ upNext: suggest() });
+      end();
+
+      expect(hook("end-heading").textContent).toBe("You\u2019ve seen everything");
+      expect(hook("end-library").hidden).toBe(false);
+    });
+
+    it("puts a recording that arrives during the suggestions first, without a countdown", async () => {
+      await open({ upNext: suggest("a", "b") });
+      end();
+      player.setUpNext("r1", next("live"));
+      vi.advanceTimersByTime(60_000);
+
+      expect(hook("end-next").textContent).toContain("Title live");
+      expect(offered()).toEqual(["a", "b"]);
+      expect(hook("end-status").textContent).toBe("Up next: Title live.");
+      expect(followed).toEqual([]);
+    });
+
+    it("restarts the countdown when the next recording is replaced", async () => {
+      await open();
+      end();
+      vi.advanceTimersByTime(8_000);
+      player.setUpNext("r1", next("r3"));
+      vi.advanceTimersByTime(9_000);
+      expect(followed).toEqual([]);
+      vi.advanceTimersByTime(1_000);
+
+      expect(followed).toEqual(["/r/ann/r3?autoplay=1"]);
+    });
+
+    it("keeps counting when the same next recording is only redrawn, and stops when it goes", async () => {
+      await open();
+      end();
+      vi.advanceTimersByTime(8_000);
+      player.setUpNext("r1", { next: offer("r2", "Renamed"), suggestions: [] });
+      expect(hook("end-next").textContent).toContain("Renamed");
+      expect(hook("end-count").textContent).toBe("Starts in 2 s");
+      player.setUpNext("r1", suggest("a"));
+      vi.advanceTimersByTime(60_000);
+
+      expect(followed).toEqual([]);
+      expect(offered()).toEqual(["a"]);
+    });
+
+    it("ignores an answer that belongs to another recording", async () => {
+      await open();
+      end();
+      player.setUpNext("other", next("r9"));
+
+      expect(hook("end-next").textContent).toContain("Title r2");
+    });
+
+    it("starts nothing while the connection is down, and lets links load the page", async () => {
+      await open();
+      end();
+      circuitUp = false;
+      const pressed = vi.spyOn(hook("end-play"), "click");
+      vi.advanceTimersByTime(60_000);
+      expect(pressed).not.toHaveBeenCalled(); // following the link would load the page
+      expect(followed).toEqual([]);
+      expect(card().hidden).toBe(false);
+
+      // The click never reaches the router, and its default (a page load) is left alone.
+      const click = new MouseEvent("click", { bubbles: true, cancelable: true });
+      hook("end-play").dispatchEvent(click);
+      expect(followed).toEqual([]);
+      expect(click.defaultPrevented).toBe(false);
+    });
+
+    it("keeps the handover when Play now has to load the page, and only for that load", async () => {
+      await open({ audioOnlyUrl: "/media/ann/r1/audio/index.m3u8" });
+      hook("audio-only").click();
+      await vi.runAllTicks();
+      media.metadata(120);
+      circuitUp = false;
+      end();
+      hook("end-play").dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+
+      // The next page: a new player whose first load is the recording up next.
+      const opened = { recordingId: "r2", state: "recording", audioOnlyUrl: "/media/ann/r2/audio/index.m3u8" };
+      player.dispose();
+      await start(view(opened));
+      expect(hook("audio-only").getAttribute("aria-pressed")).toBe("true");
+      expect(openedAt()).toBe(0);
+
+      // A reload of that page is an ordinary open.
+      player.dispose();
+      await start(view(opened));
+      expect(hook("audio-only").getAttribute("aria-pressed")).toBe("false");
+      expect(openedAt()).toBe(290);
+    });
+
+    it("leaves iPhone fullscreen so the card can be seen", async () => {
+      await open();
+      hook("video").webkitDisplayingFullscreen = true;
+      hook("video").webkitExitFullscreen = vi.fn();
+      end();
+
+      expect(hook("video").webkitExitFullscreen).toHaveBeenCalledOnce();
+    });
+
+    async function handOver(overrides) {
+      end();
+      vi.advanceTimersByTime(10_000);
+      await player.load(view({ recordingId: "r2", autoplay: true, playlistUrl: "/media/ann/r2/index.m3u8", ...overrides }));
+      await vi.runAllTicks();
+    }
+
+    /** Where playback stands once the open live source is ready, with its edge at 290 s. */
+    function openedAt() {
+      hls.instances.at(-1).liveSyncPosition = 290;
+      media.seekableEnd = 300;
+      media.metadata(300);
+      return media.currentTime;
+    }
+
+    it("opens a recording in progress at its beginning after a handover, not at the live edge", async () => {
+      await open();
+      await handOver({ state: "recording" });
+      expect(openedAt()).toBe(0);
+      expect(card().hidden).toBe(true);
+    });
+
+    it("resumes a recording in progress that has a position, and a plain selection opens it live", async () => {
+      await open();
+      await handOver({ state: "recording", resumeSec: 40 });
+      expect(openedAt()).toBe(40);
+
+      await player.load(view({ recordingId: "r3", state: "recording", autoplay: true }));
+      await vi.runAllTicks();
+      expect(openedAt()).toBe(290);
+    });
+
+    it("carries audio-only mode through a handover when the next recording offers it", async () => {
+      await open({ audioOnlyUrl: "/media/ann/r1/audio/index.m3u8" });
+      hook("audio-only").click();
+      await vi.runAllTicks();
+      media.metadata(120);
+      await handOver({ audioOnlyUrl: "/media/ann/r2/audio/index.m3u8" });
+
+      expect(hook("audio-only").getAttribute("aria-pressed")).toBe("true");
+      expect(hls.instances.at(-1).loadSource).toHaveBeenCalledWith("/media/ann/r2/audio/index.m3u8");
+    });
+
+    it("plays the next recording as video when it has no audio-only rendition", async () => {
+      await open({ audioOnlyUrl: "/media/ann/r1/audio/index.m3u8" });
+      hook("audio-only").click();
+      await vi.runAllTicks();
+      media.metadata(120);
+      await handOver({ audioOnlyUrl: null });
+
+      expect(hook("audio-only").getAttribute("aria-pressed")).toBe("false");
+      expect(hls.instances.at(-1).loadSource).toHaveBeenCalledWith("/media/ann/r2/index.m3u8");
+    });
+
+    it("stays paused with Play showing when the browser refuses playback", async () => {
+      await open();
+      hook("video").play.mockImplementation(() => Promise.reject(new DOMException("no", "NotAllowedError")));
+      await handOver();
+      media.metadata(120);
+      await vi.runAllTicks();
+
+      expect(media.paused).toBe(true);
+      expect(hook("center").hidden).toBe(false);
+    });
+
+    it.each([[0, 1], [4 * HOUR, 0]])(
+      "closes when the recording reopens; idle for %i ms it plays on %i time(s)", async (idle, plays) => {
+        await open({ state: "saved" });
+        end();
+        vi.advanceTimersByTime(1_000);
+        hook("end-cancel").click();
+        vi.advanceTimersByTime(idle);
+        hook("video").play.mockClear();
+
+        player.update(view({ state: "recording", upNext: next("r2") }));
+        await vi.runAllTicks();
+        media.ended = false;
+        media.metadata(180);
+
+        expect(card().hidden).toBe(true);
+        expect(media.currentTime).toBe(120);
+        expect(hook("video").play).toHaveBeenCalledTimes(plays);
+        expect(followed).toEqual([]);
+      });
+  });
 
   describe("engine and source", () => {
     it("lazily loads hls.js once with the contract config and does not autoplay without an intent", async () => {
@@ -1278,15 +1670,16 @@ describe("VideoPlayer.razor.js", () => {
       expect(calls("SaveProgress").at(-1)).toEqual(["SaveProgress", "r1", 44]);
     });
 
-    it("clears on ended and when replaying from the start", async () => {
+    it("reports the end, and clears when replaying from the start", async () => {
       await start();
       media.metadata(600);
       media.ended = true;
       hook("video").dispatchEvent(new Event("ended"));
-      expect(calls("ClearProgress")).toEqual([["ClearProgress", "r1"]]);
+      expect(calls("ReachedEnd")).toEqual([["ReachedEnd", "r1", expect.any(Number)]]);
+      expect(calls("ClearProgress")).toEqual([]);
 
       hook("center").click();
-      expect(calls("ClearProgress")).toHaveLength(2);
+      expect(calls("ClearProgress")).toEqual([["ClearProgress", "r1"]]);
     });
 
     it("flushes with keepalive on page hide, hidden visibility, another recording, and dispose", async () => {
@@ -2055,7 +2448,7 @@ describe("VideoPlayer.razor.js", () => {
       key(hook("volume"), "ArrowUp");
 
       expect(JSON.parse(storage.values.get("sk-player")))
-        .toEqual({ v: 1, volume: 0.35, muted: false, speed: 2 });
+        .toEqual({ v: 1, volume: 0.35, muted: false, speed: 2, autoplay: true });
 
       // A new recording applies the saved preferences again.
       hook("video").playbackRate = 1;

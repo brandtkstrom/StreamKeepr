@@ -73,12 +73,12 @@ public interface IRecordingDeleter
 /// (<see cref="IRecordingDeleter"/>): it checks the export lease, then asks the store to delete the
 /// record, which takes the session lock, re-reads the record, and decides whether it may go. Once
 /// the store reports it gone, the admin removes the library entry, the folder (best effort), and
-/// the cached watch progress. Export files live outside the session folder and are kept.
+/// every viewer's viewing state. Export files live outside the session folder and are kept.
 /// </summary>
 public sealed class RecordingAdmin(
     RecordingLibrary library,
     SessionStore sessions,
-    IProgressStore progress,
+    IViewingStore viewing,
     IExportLeaseRegistry leases,
     IStorageMonitor storage,
     IOptions<StorageOptions> storageOptions,
@@ -191,11 +191,11 @@ public sealed class RecordingAdmin(
         }
 
         // The record is gone, so this half cannot fail back into a live recording.
-        // The library entry goes first so reads return 404 at once, and removing it also drops the
-        // resume position; the folder goes last, because a folder without a record is never read.
+        // The library entry goes first so reads return 404 at once, and removing it also drops
+        // every viewer's state for it; the folder goes last, because a folder without a record is never read.
         library.Remove(recordingId);
         DeleteFolder(recordingId, scope.Folder);
-        await progress.ClearAsync(recordingId, CancellationToken.None).ConfigureAwait(false);
+        await viewing.ForgetAsync(recordingId).ConfigureAwait(false);
         storage.Refresh();
         logger.LogInformation("Deleted recording {RecordingId} from {Directory}.", recordingId, scope.Folder);
         return true;

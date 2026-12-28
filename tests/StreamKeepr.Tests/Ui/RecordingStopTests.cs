@@ -126,6 +126,8 @@ public sealed class RecordingStopTests
         context.Services.AddScoped<ViewerClock>();
         context.Services.AddScoped<UiPreferences>();
         context.Services.AddScoped<ViewerPanelState>();
+        context.Services.AddSingleton<IViewingStore>(new TestViewingStore());
+        context.Services.AddScoped<CurrentViewer>();
         context.Services.AddScoped<PlayerBridge>();
         context.Services.AddSingleton<IExportService>(new TestExportService());
         channels = new TestChannelsView();

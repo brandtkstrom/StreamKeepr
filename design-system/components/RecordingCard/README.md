@@ -12,6 +12,7 @@ A real link, `<a class="sk-card" href="/r/{id}">`, so it works without the circu
   - Title: `subtitle2`, or `subtitle1` at Medium on large cards; two lines, then ellipsis.
   - Meta: `caption` in `text-secondary`. Active: "nightjar_tv · Speedrunning · Started 21:04". Complete: "pixelwren · Yesterday, 20:30".
   - A Partial `StatusChip` under the meta when the state is `Partial`. Saved recordings carry no chip.
+  - A neutral **Seen** label there too, when the viewer has seen the recording.
 
 ## Sizes
 
@@ -23,8 +24,8 @@ A real link, `<a class="sk-card" href="/r/{id}">`, so it works without the circu
 ## Rules
 
 - Hover lays `text-primary` at `hover-opacity` over the card, with `radius-lg` and `space-2` of padding around the thumbnail. Focus shows the `primary` ring around that same shape.
-- One chip at most on the thumbnail, and one under the meta. The thumbnail carries no other text.
-- The accessible name is the title, then the streamer, then the state ("Late-night speedrun practice, nightjar_tv, recording").
+- One chip at most on the thumbnail, and one state chip under the meta, beside any Kept or Seen label. The thumbnail carries no other text.
+- The accessible name is the title, then the streamer, then the state ("Late-night speedrun practice, nightjar_tv, recording"), then ", seen" when it applies.
 
 ## As built (#182)
 

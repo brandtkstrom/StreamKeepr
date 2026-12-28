@@ -4,6 +4,7 @@ import { LIVE_EDGE, createWatchSession, openPlan, progressUrl } from "../../src/
 describe("watch-session.js", () => {
   let save;
   let clear;
+  let reachedEnd;
   let fetch;
   let media;
   let progress;
@@ -12,11 +13,13 @@ describe("watch-session.js", () => {
     vi.useFakeTimers();
     save = vi.fn();
     clear = vi.fn();
+    reachedEnd = vi.fn();
     fetch = vi.fn(() => Promise.resolve({ status: 204 }));
     media = { position: 100, duration: 600, live: false, following: false };
-    progress = createWatchSession({ save, clear, fetch, now: () => Date.now() });
+    progress = createWatchSession({ save, clear, reachedEnd, fetch, now: () => Date.now() });
     progress.track({
       recordingId: "r 1",
+      viewer: "1001",
       position: () => media.position,
       duration: () => media.duration,
       live: () => media.live,
@@ -48,12 +51,48 @@ describe("watch-session.js", () => {
     expect(save).toHaveBeenCalledTimes(3);
   });
 
-  it("clears instead of saving near the end", () => {
+  it("sends a position near the end and leaves the end rule to the server", () => {
     media.position = 571;
     progress.paused();
 
-    expect(clear).toHaveBeenCalledExactlyOnceWith("r 1");
-    expect(save).not.toHaveBeenCalled();
+    expect(save).toHaveBeenCalledExactlyOnceWith("r 1", 571);
+    expect(clear).not.toHaveBeenCalled();
+  });
+
+  it("does not send again a position the server already has", async () => {
+    progress.playing();
+    progress.paused();
+    await vi.advanceTimersByTimeAsync(5_000);
+    progress.paused();
+    progress.flush();
+
+    // Marked as seen by hand since: sending it again would bring the position back.
+    expect(save).toHaveBeenCalledOnce();
+    expect(fetch).not.toHaveBeenCalled();
+
+    media.position = 110;
+    progress.flush();
+    expect(fetch).toHaveBeenCalledOnce();
+  });
+
+  it("does not flush the end it already reported, so a recording marked unseen stays unseen", async () => {
+    media.position = 600;
+    progress.ended();
+    await vi.advanceTimersByTimeAsync(5_000);
+    progress.flush();
+
+    expect(reachedEnd).toHaveBeenCalledExactlyOnceWith("r 1", 600);
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it("flushes at once a position whose save never reached the server", async () => {
+    vi.spyOn(console, "debug").mockImplementation(() => {});
+    save.mockRejectedValue(new Error("the circuit is down"));
+    progress.paused();
+    await vi.advanceTimersByTimeAsync(0);
+    progress.flush();
+
+    expect(fetch).toHaveBeenCalledOnce();
   });
 
   it("writes nothing while the duration is unknown, so a pause during loading keeps the stored position", () => {
@@ -95,7 +134,7 @@ describe("watch-session.js", () => {
 
     vi.advanceTimersByTime(2_000);
     progress.flush();
-    expect(JSON.parse(fetch.mock.calls[0][1].body)).toEqual({ positionSec: 595 });
+    expect(JSON.parse(fetch.mock.calls[0][1].body)).toEqual({ positionSec: 595, viewer: "1001" });
   });
 
   it("starts writing once playback leaves the live edge, without a new play", () => {
@@ -124,11 +163,14 @@ describe("watch-session.js", () => {
     expect(fetch).not.toHaveBeenCalled();
   });
 
-  it("clears on ended and on replay", () => {
+  it("reports the end apart from a replay, which only clears", () => {
     progress.ended();
-    progress.restarted();
+    expect(reachedEnd).toHaveBeenCalledExactlyOnceWith("r 1", 100);
+    expect(clear).not.toHaveBeenCalled();
 
-    expect(clear).toHaveBeenCalledTimes(2);
+    progress.restarted();
+    expect(clear).toHaveBeenCalledExactlyOnceWith("r 1");
+    expect(reachedEnd).toHaveBeenCalledOnce();
   });
 
   it("flushes over HTTP with keepalive and skips a flush within 2 s of a write", () => {
@@ -143,7 +185,7 @@ describe("watch-session.js", () => {
       keepalive: true,
       headers: { "Content-Type": "application/json" },
     });
-    expect(JSON.parse(init.body)).toEqual({ positionSec: 100 });
+    expect(JSON.parse(init.body)).toEqual({ positionSec: 100, viewer: "1001" });
 
     vi.advanceTimersByTime(1_999);
     progress.flush();
@@ -220,7 +262,7 @@ describe("watch-session.js", () => {
     it("listens from construction, once per session", () => {
       const windowSpy = vi.spyOn(window, "addEventListener");
       const documentSpy = vi.spyOn(document, "addEventListener");
-      const another = createWatchSession({ save, clear, fetch, now: () => Date.now() });
+      const another = createWatchSession({ save, clear, reachedEnd, fetch, now: () => Date.now() });
 
       try {
         // A built session is a wired session: no caller has to remember the flush wiring.

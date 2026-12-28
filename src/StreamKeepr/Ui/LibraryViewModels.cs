@@ -61,7 +61,9 @@ public sealed record RecordingView(
     bool IsKept = false,
     bool IsKeptByChannel = false,
     /// <summary>The broadcast's Twitch stream id, the second segment of its watch URL.</summary>
-    string StreamId = "")
+    string StreamId = "",
+    /// <summary>Seen by the viewer this page belongs to (ADR-0025).</summary>
+    bool IsSeen = false)
 {
     /// <summary>
     /// The canonical watch URL, or <c>null</c> when this row has no stream id to address it by.
@@ -76,6 +78,12 @@ public sealed record RecordingView(
     /// </summary>
     public string AddressPath => WatchPath ?? WatchUrl.ByRecordingId(Id);
 }
+
+/// <summary>
+/// What follows a recording when it ends: the recording up next, or, when the channel has nothing
+/// newer and unseen, up to three suggestions. Never both.
+/// </summary>
+public sealed record UpNextView(RecordingView? Next, IReadOnlyList<RecordingView> Suggestions);
 
 /// <summary>Free and total bytes for the recordings volume.</summary>
 public sealed record StorageView(long FreeBytes, long TotalBytes);
@@ -113,6 +121,14 @@ public interface ILibraryView : IDisposable
     /// corrected to the canonical path rather than becoming a dead end.
     /// </summary>
     RecordingView? FindByStreamId(string streamId);
+
+    /// <summary>
+    /// What follows this recording for the page's viewer: the unseen recording on the same channel
+    /// with the earliest later start, open or complete; otherwise unseen recordings from any
+    /// channel, those with a resume position first, newest first. Search, filter and sort never
+    /// apply.
+    /// </summary>
+    UpNextView UpNext(string recordingId);
 
     StorageView Storage { get; }
 }

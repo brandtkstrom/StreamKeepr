@@ -12,6 +12,7 @@ using StreamKeepr.Infrastructure.Storage;
 using StreamKeepr.Tests.Hosting;
 using StreamKeepr.Tests.Records;
 using StreamKeepr.Ui;
+using StreamKeepr.Tests.Ui;
 
 namespace StreamKeepr.Tests.Storage;
 
@@ -38,20 +39,20 @@ public sealed partial class RecordingAdminTests
     {
         using var context = new SessionStoreTestContext();
         RecordingAdmin admin = CreateAdmin(
-            context, out TestStorageMonitor storage, out TestProgress progress, out _);
+            context, out TestStorageMonitor storage, out TestViewingStore viewing, out _);
         await SeedCompleteAsync(context);
         SemaphoreSlim gateBefore = context.Store.LockFor(context.Scope);
         int libraryChanges = 0;
         context.Library.Changed += () => libraryChanges++;
-        await progress.SetAsync(context.Session.Id, 1, Ct);
-        Assert.Equal(1, progress.Get(context.Session.Id));
+        await viewing.SavePositionAsync(Viewer.SignedOut, context.Session.Id, 1);
+        Assert.Equal(1, viewing.ResumePosition(Viewer.SignedOut, context.Session.Id));
 
         await admin.DeleteAsync(context.Session.Id, Admin, Ct);
 
         Assert.Null(context.Library.Find(context.Session.Id));
         Assert.False(Directory.Exists(context.Directory));
-        Assert.Null(progress.Get(context.Session.Id));
-        Assert.Contains(context.Session.Id, progress.Cleared);
+        Assert.Null(viewing.ResumePosition(Viewer.SignedOut, context.Session.Id));
+        Assert.Contains(context.Session.Id, viewing.Forgotten);
         Assert.Equal(1, storage.Refreshes);
         Assert.Equal(1, libraryChanges);
         // The lock entry survives the delete: removing it would let a caller that already holds a
@@ -84,27 +85,27 @@ public sealed partial class RecordingAdminTests
         using var context = new SessionStoreTestContext();
         await SeedCompleteAsync(context);
         context.Library.MarkLoaded();
-        using var progress = new ProgressStore(
+        using var viewing = new ViewingStore(
             context.Library,
             context.RecordStore.Contexts,
             await context.RecordStore.StartAsync(),
             context.Clock,
-            NullLogger<ProgressStore>.Instance);
-        await progress.LoadAsync(Ct);
-        await progress.SetAsync(context.Session.Id, 1, Ct);
+            NullLogger<ViewingStore>.Instance);
+        await viewing.LoadAsync(Ct);
+        await viewing.SavePositionAsync(Viewer.SignedOut, context.Session.Id, 1);
         var admin = new RecordingAdmin(
             context.Library,
             context.Store,
-            progress,
+            viewing,
             new ExportLeaseRegistry(),
             new TestStorageMonitor(),
             Options.Create(new StorageOptions { RecordingsRoot = context.Root }),
             NullLogger<RecordingAdmin>.Instance);
 
         await admin.DeleteAsync(context.Session.Id, Admin, Ct);
-        await progress.FlushAsync(Ct);
+        await viewing.FlushAsync(Ct);
 
-        Assert.Null(progress.Get(context.Session.Id));
+        Assert.Null(viewing.ResumePosition(Viewer.SignedOut, context.Session.Id));
         await using RecordStoreDbContext db = context.RecordStore.Contexts.CreateDbContext();
         Assert.Empty(await db.ResumePositions.ToListAsync(Ct));
     }
@@ -149,10 +150,10 @@ public sealed partial class RecordingAdminTests
         using var context = new SessionStoreTestContext();
         var logs = new ListLoggerProvider();
         RecordingAdmin admin = CreateAdmin(
-            context, out TestStorageMonitor storage, out TestProgress progress, out _,
+            context, out TestStorageMonitor storage, out TestViewingStore viewing, out _,
             new LoggerFactory([logs]).CreateLogger<RecordingAdmin>());
         await SeedCompleteAsync(context);
-        await progress.SetAsync(context.Session.Id, 1, Ct);
+        await viewing.SavePositionAsync(Viewer.SignedOut, context.Session.Id, 1);
         string channelDirectory = Path.GetDirectoryName(context.Directory)!;
         UnixFileMode mode = File.GetUnixFileMode(channelDirectory);
         File.SetUnixFileMode(channelDirectory, UnixFileMode.UserRead | UnixFileMode.UserExecute);
@@ -167,7 +168,7 @@ public sealed partial class RecordingAdminTests
 
         Assert.True(Directory.Exists(context.Directory));
         Assert.Null(context.Library.Find(context.Session.Id));
-        Assert.Null(progress.Get(context.Session.Id));
+        Assert.Null(viewing.ResumePosition(Viewer.SignedOut, context.Session.Id));
         Assert.Equal(1, storage.Refreshes);
         CapturedLogEntry orphan = Assert.Single(
             logs.Entries, entry => entry.Level == LogLevel.Warning);
@@ -185,10 +186,10 @@ public sealed partial class RecordingAdminTests
     {
         using var context = new SessionStoreTestContext();
         RecordingAdmin admin = CreateAdmin(
-            context, out TestStorageMonitor storage, out TestProgress progress, out _);
+            context, out TestStorageMonitor storage, out TestViewingStore viewing, out _);
         await SeedCompleteAsync(context);
         RecordingSummary listed = context.Library.Find(context.Session.Id)!;
-        await progress.SetAsync(context.Session.Id, 1, Ct);
+        await viewing.SavePositionAsync(Viewer.SignedOut, context.Session.Id, 1);
         context.Records.WritesFailing = true;
 
         await Assert.ThrowsAnyAsync<DbException>(() =>
@@ -196,7 +197,7 @@ public sealed partial class RecordingAdminTests
 
         Assert.Same(listed, context.Library.Find(context.Session.Id));
         Assert.True(Directory.Exists(context.Directory));
-        Assert.Equal(1, progress.Get(context.Session.Id));
+        Assert.Equal(1, viewing.ResumePosition(Viewer.SignedOut, context.Session.Id));
         Assert.Equal(0, storage.Refreshes);
         context.Records.WritesFailing = false;
         Assert.NotNull(await context.Store.TryLoadAsync(context.Scope, Ct));
@@ -208,18 +209,18 @@ public sealed partial class RecordingAdminTests
         using var context = new SessionStoreTestContext();
         await SeedCompleteAsync(context);
         context.Library.MarkLoaded();
-        using var progress = new ProgressStore(
+        using var viewing = new ViewingStore(
             context.Library,
             context.RecordStore.Contexts,
             await context.RecordStore.StartAsync(),
             context.Clock,
-            NullLogger<ProgressStore>.Instance);
-        await progress.LoadAsync(Ct);
-        await progress.SetAsync(context.Session.Id, 12, Ct);
+            NullLogger<ViewingStore>.Instance);
+        await viewing.LoadAsync(Ct);
+        await viewing.SavePositionAsync(Viewer.SignedOut, context.Session.Id, 12);
         var admin = new RecordingAdmin(
             context.Library,
             context.Store,
-            progress,
+            viewing,
             new ExportLeaseRegistry(),
             new TestStorageMonitor(),
             Options.Create(new StorageOptions { RecordingsRoot = context.Root }),
@@ -228,9 +229,9 @@ public sealed partial class RecordingAdminTests
 
         await Assert.ThrowsAnyAsync<DbException>(() =>
             admin.DeleteAsync(context.Session.Id, Admin, Ct));
-        await progress.FlushAsync(Ct);
+        await viewing.FlushAsync(Ct);
 
-        Assert.Equal(12, progress.Get(context.Session.Id));
+        Assert.Equal(12, viewing.ResumePosition(Viewer.SignedOut, context.Session.Id));
         await using RecordStoreDbContext db = context.RecordStore.Contexts.CreateDbContext();
         Assert.Equal(12, Assert.Single(await db.ResumePositions.ToListAsync(Ct)).PositionSeconds);
     }
@@ -255,9 +256,16 @@ public sealed partial class RecordingAdminTests
         {
             seeded.ResumePositions.Add(new ResumePositionRow
             {
+                ViewerKey = Viewer.SignedOut.Key,
                 SessionId = summary.Id,
                 PositionSeconds = 12,
                 UpdatedAt = context.Clock.GetUtcNow(),
+            });
+            seeded.SeenRecordings.Add(new SeenRecordingRow
+            {
+                ViewerKey = "1001",
+                SessionId = summary.Id,
+                SeenAt = context.Clock.GetUtcNow(),
             });
             seeded.CustomChapters.Add(new CustomChapterRow
             {
@@ -427,15 +435,15 @@ public sealed partial class RecordingAdminTests
     {
         using var context = new SessionStoreTestContext();
         RecordingAdmin admin = CreateAdmin(
-            context, out TestStorageMonitor storage, out TestProgress progress, out _);
+            context, out TestStorageMonitor storage, out TestViewingStore viewing, out _);
         await SeedCompleteAsync(context);
-        await progress.SetAsync(context.Session.Id, 1, Ct);
+        await viewing.SavePositionAsync(Viewer.SignedOut, context.Session.Id, 1);
 
         Assert.True(await ((IRecordingDeleter)admin).TryDeleteAsync(context.Session.Id, Ct));
 
         Assert.Null(context.Library.Find(context.Session.Id));
         Assert.False(Directory.Exists(context.Directory));
-        Assert.Contains(context.Session.Id, progress.Cleared);
+        Assert.Contains(context.Session.Id, viewing.Forgotten);
         Assert.Equal(1, storage.Refreshes);
     }
 
@@ -610,18 +618,18 @@ public sealed partial class RecordingAdminTests
     private static RecordingAdmin CreateAdmin(
         SessionStoreTestContext context,
         out TestStorageMonitor storage,
-        out TestProgress progress,
+        out TestViewingStore viewing,
         out ExportLeaseRegistry leases,
         ILogger<RecordingAdmin>? logger = null)
     {
         storage = new TestStorageMonitor();
-        progress = new TestProgress();
+        viewing = new TestViewingStore();
         leases = new ExportLeaseRegistry();
         var options = Options.Create(new StorageOptions { RecordingsRoot = context.Root });
         return new RecordingAdmin(
             context.Library,
             context.Store,
-            progress,
+            viewing,
             leases,
             storage,
             options,
@@ -653,6 +661,7 @@ public sealed partial class RecordingAdminTests
             ["ChatMessages"] = await db.ChatMessages.CountAsync(row => row.SessionId == id, Ct),
             ["ViewerSamples"] = await db.ViewerSamples.CountAsync(row => row.SessionId == id, Ct),
             ["ResumePositions"] = await db.ResumePositions.CountAsync(row => row.SessionId == id, Ct),
+            ["SeenRecordings"] = await db.SeenRecordings.CountAsync(row => row.SessionId == id, Ct),
             ["CustomChapters"] = await db.CustomChapters.CountAsync(row => row.SessionId == id, Ct),
         };
     }
@@ -661,33 +670,6 @@ public sealed partial class RecordingAdminTests
         new(new ClaimsIdentity([new Claim(ClaimTypes.Name, "admin")], "test"));
 
     private static ClaimsPrincipal Anonymous => new(new ClaimsIdentity());
-
-    private sealed class TestProgress : IProgressStore
-    {
-        private readonly Dictionary<string, double> _positions = new(StringComparer.Ordinal);
-
-        public List<string> Cleared { get; } = [];
-
-        public event Action? Changed;
-
-        public double? Get(string recordingId) =>
-            _positions.TryGetValue(recordingId, out double position) ? position : null;
-
-        public Task SetAsync(string recordingId, double positionSec, CancellationToken ct)
-        {
-            _positions[recordingId] = positionSec;
-            Changed?.Invoke();
-            return Task.CompletedTask;
-        }
-
-        public Task ClearAsync(string recordingId, CancellationToken ct)
-        {
-            _positions.Remove(recordingId);
-            Cleared.Add(recordingId);
-            Changed?.Invoke();
-            return Task.CompletedTask;
-        }
-    }
 
     private sealed class TestStorageMonitor : IStorageMonitor
     {

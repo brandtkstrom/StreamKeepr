@@ -19,10 +19,10 @@ describe("player-prefs.js", () => {
   });
 
   it("parses a v1 value and clamps or replaces invalid fields", () => {
-    expect(parsePlayerPrefs('{"v":1,"volume":0.4,"muted":true,"speed":1.5,"extra":1}'))
-      .toEqual({ volume: 0.4, muted: true, speed: 1.5 });
-    expect(parsePlayerPrefs('{"v":1,"volume":7,"muted":"yes","speed":3}'))
-      .toEqual({ volume: 1, muted: false, speed: 1 });
+    expect(parsePlayerPrefs('{"v":1,"volume":0.4,"muted":true,"speed":1.5,"autoplay":false,"extra":1}'))
+      .toEqual({ volume: 0.4, muted: true, speed: 1.5, autoplay: false });
+    expect(parsePlayerPrefs('{"v":1,"volume":7,"muted":"yes","speed":3,"autoplay":"no"}'))
+      .toEqual({ volume: 1, muted: false, speed: 1, autoplay: true });
     expect(parsePlayerPrefs('{"v":1,"volume":-2}').volume).toBe(0);
   });
 
@@ -33,11 +33,11 @@ describe("player-prefs.js", () => {
   });
 
   it("round-trips through localStorage under sk-player", () => {
-    writePlayerPrefs({ volume: 0.25, muted: true, speed: 2 });
+    writePlayerPrefs({ volume: 0.25, muted: true, speed: 2, autoplay: false });
 
     expect(JSON.parse(localStorage.getItem(PLAYER_PREFS_KEY)))
-      .toEqual({ v: 1, volume: 0.25, muted: true, speed: 2 });
-    expect(readPlayerPrefs()).toEqual({ volume: 0.25, muted: true, speed: 2 });
+      .toEqual({ v: 1, volume: 0.25, muted: true, speed: 2, autoplay: false });
+    expect(readPlayerPrefs()).toEqual({ volume: 0.25, muted: true, speed: 2, autoplay: false });
   });
 
   it("survives storage that throws", () => {

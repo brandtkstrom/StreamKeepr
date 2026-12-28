@@ -6,7 +6,7 @@ Binding: yes. Where this contract differs from the plan, this contract wins.
 
 ## 1. Scope
 
-This contract covers the recording player, its hls.js engine, control bar and seek bar, live-edge and live-to-VOD behaviour, resume progress, playback preferences, the Statistics overlay and the Viewers panel, the chapter-seek bridge, and the player's error/loading states. The details card, export, delete, and auth UX belong to the next ticket; this contract defines only the `PlayerBridge` they call and the player's reaction to deletion.
+This contract covers the recording player, its hls.js engine, control bar and seek bar, live-edge and live-to-VOD behaviour, the end card and autoplay, resume progress, playback preferences, the Statistics overlay and the Viewers panel, the chapter-seek bridge, and the player's error/loading states. The details card, export, delete, and auth UX belong to the next ticket; this contract defines only the `PlayerBridge` they call and the player's reaction to deletion.
 
 The stitched `index.m3u8` is a **single media playlist**, not a multi-variant master: one Streamlink quality is captured, with `#EXT-X-MAP` per part and `#EXT-X-DISCONTINUITY` between parts. The player therefore exposes one source level. Quality switching and a quality preference are deferred (E-20).
 
@@ -49,18 +49,20 @@ The stitched `index.m3u8` is a **single media playlist**, not a multi-variant ma
   - `recordingId`, `playlistUrl`, `title`, `streamerLogin`, `thumbnailUrl`
   - `state`: `recording`, `reconnecting`, `partial`, `saved`
   - `durationSec`, `resumeSec`, `autoplay`, `chapters[]`, `statsOpen`, `theater`, `theaterAvailable`
+  - `viewer`: the page's viewer key (ADR-0025), sent back only by the page-hide flush (§8).
+  - `upNext`: `{ next, suggestions[] }`, or `null` for no end card (§8a). `setUpNext(recordingId, upNext)` delivers a change that leaves the open recording's own view alone.
   - `audioOnlyUrl`: the audio-only playlist (`/media/{channel}/{id}/audio/index.m3u8`) when the recording offers audio-only mode, otherwise `null` (ADR-0023). It is answered on every payload, so a live recording offers the mode once its rendition is published.
   - `chapters[]` is `{ startSeconds, title, game }` from `RecordingView.Chapters`.
-  - `autoplay` is true only for a library selection; `update` payloads carry it but never apply it.
+  - `autoplay` is true only for a library selection or an end-card handover; `update` payloads carry it but never apply it.
 - `dispose()` flushes progress, destroys hls/native media, clears timers and listeners, and releases the module reference. The `DotNetObjectReference` is disposed by the component.
-- The .NET reference exposes `SaveProgress(string recordingId, double)`, `ClearProgress(string recordingId)`, `SetStatsOpen(bool)`, `SetTheater(bool)`, and `Notify(string)`. The progress calls carry the recording id so a save in flight across a recording change lands on the recording it belongs to. `Notify` shows a snackbar (`ISnackbar.Show`); it is used only for copy-stats confirmation/failure.
+- The .NET reference exposes `SaveProgress(string recordingId, double)`, `ClearProgress(string recordingId)`, `ReachedEnd(string recordingId, double)`, `SetStatsOpen(bool)`, `SetTheater(bool)`, and `Notify(string)`. The progress calls carry the recording id so a save in flight across a recording change lands on the recording it belongs to. `Notify` shows a snackbar (`ISnackbar.Show`); it is used only for copy-stats confirmation/failure.
 - `UiPreferences` is the single source for stats/theater state. JS applies `setStatsOpen(bool)`/`setTheater(bool)` when `UiPreferences.Changed` fires; the player's own buttons call .NET to persist.
 - The chat pane announces itself on `document` with `sk:chat` (`detail: { available, open }`) whenever it starts, opens or closes (`available: true`), and when it is disposed (`available: false`). The player's Chat button asks it to toggle with a detail-less `sk:chat-toggle` on `document`, the same request the C key makes; the pane stays the one owner of the open state and its persistence (`SetChatOpen`). At init the player also reads an already-rendered `[data-sk-chat]` and its `data-open`, so the order in which the two modules start does not matter.
 - The player dispatches a throttled `sk:playhead` DOM event (at most every 250 ms on `timeupdate`, and immediately after play, pause, seek, rate change, end, loaded metadata, and duration change) with `recordingId`, `time`, `duration`, `paused`, `rate`, and `live`. The chat pane listens on `document`; the event never crosses the Blazor circuit. A detail-less `sk:playhead-request` on `document` makes the player dispatch `sk:playhead` at once (unthrottled), so a listener that starts after the player positioned itself (a resume while paused, a remount) learns the playhead without waiting for play, a seek or a tick.
 
 ## 4. Playback model
 
-- **Autoplay only on a library selection.** Selecting a recording from the library drawer or a Home row opens the watch page playing. Selecting the recording that is already open starts it playing from its current position without reloading the source. The player positions the playhead first (the resume position when there is one, otherwise the live edge for Recording/Reconnecting, otherwise 0 for Completed), then calls `video.play()` with the saved volume, mute and speed preferences. A direct `/r/{id}` link, a reload, and back/forward show the poster and centre play button and wait for Play. A chapter seek never starts playback. If `video.play()` rejects (for example an audible-autoplay policy), the player stays paused with the Play icon/`aria-label` and centre Play, shows no error overlay, and does not retry.
+- **A recording opens playing only when it was selected.** That is a library selection, or the end card's handover (§8a), which navigates with the same one-shot intent. Selecting a recording from the library drawer or a Home row opens the watch page playing. Selecting the recording that is already open starts it playing from its current position without reloading the source. The player positions the playhead first (the resume position when there is one, otherwise the live edge for Recording/Reconnecting, otherwise 0 for Completed), then calls `video.play()` with the saved volume, mute and speed preferences. A direct `/r/{id}` link, a reload, and back/forward show the poster and centre play button and wait for Play. A chapter seek never starts playback. If `video.play()` rejects (for example an audible-autoplay policy), the player stays paused with the Play icon/`aria-label` and centre Play, shows no error overlay, and does not retry.
 - hls.js configuration is the defaults plus:
   - `enableWorker: true`
   - `lowLatencyMode: false`
@@ -92,13 +94,14 @@ Control order, left to right, matches the design system:
 5. Current / total timecode
 6. Jump to live (Recording/Reconnecting only; a `rec` dot plus the action label, which becomes “Live” at ≤520 px)
 7. Spacer
-8. Speed menu
-9. Stats toggle
-10. Chat toggle (only while a chat pane exists; mirrors C)
-11. Picture-in-picture (hidden when unsupported)
-12. Audio only (hidden unless the recording offers audio-only mode)
-13. Theater
-14. Fullscreen
+8. Autoplay switch (§8a; shown at every width)
+9. Speed menu
+10. Stats toggle
+11. Chat toggle (only while a chat pane exists; mirrors C)
+12. Picture-in-picture (hidden when unsupported)
+13. Audio only (hidden unless the recording offers audio-only mode)
+14. Theater
+15. Fullscreen
 
 - The title strip's second line is the streamer login and, when the recording has chapters, the chapter at the playhead: a 14 px `tertiary` `Toc` icon and the chapter title in `player-text`. The module updates it on timeupdate, seeks and chapter changes, and hides it before the first chapter or when there are none. It is supplementary text, not a live region. The chapter line shares the streamer's line at every width; both truncate as needed, and the seek tooltip still names the chapter.
 - Controls are 40 px (`player-button`) round buttons in `player-text` on the flat `player-scrim`; pressed toggles (stats, chat, theater) take `player-accent`. The centre Play/Replay button is a flat filled `player-accent` circle with the glyph in `player-background`; it is the paused state's one strong fill, scaling slightly on hover/press with no scale under reduced motion. Play/pause updates the icon and `aria-label`; the centre button shows `PlayArrow` when paused and `Replay` when ended. Mute shows `VolumeUp`/`VolumeOff`; fullscreen `Fullscreen`/`FullscreenExit`; picture-in-picture `PictureInPictureAlt`, then `PictureInPicture` while in PiP (Material Rounded has no "picture in picture off" glyph). Starting from the centre button moves focus to the control-bar play button. Replay starts at 0 and clears progress.
@@ -116,7 +119,7 @@ Control order, left to right, matches the design system:
 - The Chat toggle (`data-sk="chat"`, `aria-label="Chat"`, `aria-keyshortcuts="C"`, `aria-pressed`) is hidden until a chat pane announces itself through `sk:chat`, follows the pane's open state, and on click dispatches `sk:chat-toggle` (§3). It sits beside the stats toggle and is hidden again when the pane is disposed. In fullscreen of the watch row (below) the button and C show and hide the pane inside fullscreen. While any fullscreen element does not hold the chat pane (such as the native `video.requestFullscreen()` fallback or the player alone), the button is hidden and C ignores the pane (ADR-0020).
 - Picture-in-picture is button-only. It is hidden when `document.pictureInPictureEnabled` is false or the API is absent, disabled while fullscreen, and its icon/aria follows enter/leave events. No custom controls exist inside the PiP window.
 - Fullscreen targets a container so custom controls remain (ADR-0020). At Md and up (either the current viewport or the screen width), when the player sits in a watch row (`[data-watch-top]`) for a recording with chat (`[data-watch-has-chat]` or `[data-watch-chat] [data-sk-chat]`), the target is that row; otherwise it is the `.sk-player` container, including on phones before `MudBreakpointProvider` removes the desktop chat slot. A fullscreen row is pure black: the player fills it and letterboxes the video, and Md and up an open chat is a `chat-width` column on its right in the fullscreen chat look (design system `ChatPane`). A closed chat leaves the whole row to the player. `:fullscreen` fills the viewport, contains the video, and drops the radius. If container fullscreen is unavailable, fall back to `video.requestFullscreen()`; native Safari may use its own controls. Entering fullscreen focuses the player container; exiting returns focus to the fullscreen button. Chat's open state is the one `UiPreferences.ChatOpen`, so what C or the Chat button set in fullscreen holds after exit, in theater mode too.
-- **Audio only** (`data-sk="audio-only"`, `aria-label="Audio only"`, `aria-pressed`, `Headphones` glyph; #435, ADR-0023) is shown while the payload's `audioOnlyUrl` is set. Pressing it reloads the engine from the audio-only playlist (`switchSource`) where the viewer is, or at the live edge while following, keeping play/pause; pressing it again returns to the media the same way. While it is on the player carries `data-sk-audio-only` and the video area shows no picture. The mode belongs to the open recording: it is never remembered, `load` of another recording starts with video, and if an `update` withdraws `audioOnlyUrl` while it is on, playback returns to video. Retry reloads whichever playlist is playing.
+- **Audio only** (`data-sk="audio-only"`, `aria-label="Audio only"`, `aria-pressed`, `Headphones` glyph; #435, ADR-0023) is shown while the payload's `audioOnlyUrl` is set. Pressing it reloads the engine from the audio-only playlist (`switchSource`) where the viewer is, or at the live edge while following, keeping play/pause; pressing it again returns to the media the same way. While it is on the player carries `data-sk-audio-only` and the video area shows no picture. The mode belongs to the open recording: it is not a stored preference, and `load` of another recording starts with video unless the end card's handover opened it and it offers audio only (§8a), and if an `update` withdraws `audioOnlyUrl` while it is on, playback returns to video. Retry reloads whichever playlist is playing.
 - Theater calls `UiPreferences.SetTheater(!Theater)` and updates its pressed state through `Changed`; the shell owns hiding the drawer and the background change. Theater does not resize the player beyond the shell.
 - Responsive control hiding uses the existing container queries: ≤720 px hides skip, PiP, and speed; ≤520 px hides theater and volume and shortens the Jump to live label to “Live”; the title strip keeps both the streamer and the chapter line, truncating as needed. Below Md the watch layout also hides the player's Chat and Stats toggles because the tabs own those panels, and the theater toggle because theater has no compact form. Keyboard shortcuts remain available, except T below Md.
 - The status chip is the player's own (the module writes it): StatusChip's words, `data-status`/`data-status-icon` hooks and icons (`Sync` for Reconnecting, `Warning` for Partial, in `warning`) in overline type; REC is a filled `rec` chip with `rec-contrast-text`. Loading is a spinner in `player-accent`; the error overlay shows `Error` in `error`, a filled Retry (`player-accent`) and a text "Back to library".
@@ -126,7 +129,7 @@ Control order, left to right, matches the design system:
 - The title strip, centre control, and control bar fade after 3 s without pointer movement while playing. Idle is not applied while paused, while keyboard focus is on a control inside the player, or while a menu is open; the cursor hides with the overlays. Focus on the player container itself does not hold the overlays up: entering fullscreen focuses it, and after F that focus counts as keyboard focus that cannot leave the player. Fullscreen follows the same rules.
 - `pointermove`, `pointerdown`, `keydown`, and `focusin` reset the timer and reveal the overlays. A mouse/pen click on the video frame toggles play/pause; a touch tap only reveals the controls. The centre/control play button remains the keyboard and accessible play surface, and clicks on controls never bubble into a frame toggle.
 - Reduced motion removes the fade transitions but not the hide behaviour.
-- Focus order follows the DOM: centre play (when visible), seek bar, play, skip, volume, Jump to live, speed, stats, chat, PiP, audio only, theater, fullscreen. Every keyboard focus inside the player shows a solid 2 px `player-accent` ring with a 2 px offset (Keyboard card). Menus return focus to their trigger. The error overlay focuses Retry; the player regains focus after a successful retry.
+- Focus order follows the DOM: centre play (when visible), the end card's buttons (while it shows), seek bar, play, skip, volume, Jump to live, autoplay, speed, stats, chat, PiP, audio only, theater, fullscreen. Every keyboard focus inside the player shows a solid 2 px `player-accent` ring with a 2 px offset (Keyboard card). Menus return focus to their trigger. The error overlay focuses Retry; the player regains focus after a successful retry.
 - The status chip (`Rec`, `Reconnecting`, `Partial`) is a polite live region; timecode and stats values are not. Errors use `role="alert"`.
 
 ## 7. Keyboard
@@ -140,21 +143,33 @@ Control order, left to right, matches the design system:
 
 ## 8. Resume and progress
 
+- Resume positions and seen marks belong to the page's viewer: the signed-in person, or the one signed-out set (ADR-0025). The viewer is fixed for the life of the page.
 - Every recording starts at `ResumeSec` when it is set, clamped to `[0, duration - 1]`; there is no resume prompt, toast, or “start over” control. A null `ResumeSec` starts a Completed recording (Saved/Partial) at 0 and a Recording/Reconnecting one at the live edge. A library selection starts playing from that position (§4); a direct link or reload stays paused there.
-- Recording/Reconnecting write progress only while the viewer is not following: a pause or a seek behind the live edge starts writing, with the same cadence and flushes as below. Opening at the live edge, whether it starts playing or stays paused, is following and writes nothing; playing at the edge also writes nothing. While live the 30 s end margin is suspended, on the player and the server, because the live edge sits inside it; once ENDLIST makes the duration finite the margin applies again. When the capture finishes, the backend drops a resume position left within 30 s of the final end, so the finished recording opens at 0.
-- Save every 15 s while playing and once on pause through the component's `SaveProgress` call to `IProgressStore.SetAsync`; this keeps the library's resume bars updating through `LibraryView.Changed`.
-- Flush on route change, component dispose, `pagehide`, and `visibilitychange` → hidden with `PUT /api/recordings/{id}/progress`, `Content-Type: application/json`, `keepalive: true`. Skip a flush within 2 s of the previous write.
-- On `ended`, call `ClearProgress`. Within 30 s of the end, clear instead of writing a position. While the duration is unknown (still loading, or a pause fired while switching recordings), write nothing: clearing then would wipe a stored resume position the viewer never moved past. The backend clamps and enforces the same 30 s rule.
+- Recording/Reconnecting write progress only while the viewer is not following: a pause or a seek behind the live edge starts writing, with the same cadence and flushes as below. Opening at the live edge, whether it starts playing or stays paused, is following and writes nothing; playing at the edge also writes nothing. While live the 30 s end margin is suspended, because the live edge sits inside it; once ENDLIST makes the duration finite the margin applies again. When the capture finishes, a resume position left within 30 s of the final end becomes a seen mark, so the finished recording opens at 0.
+- Save every 15 s while playing and once on pause through the component's `SaveProgress` call to `IViewingStore.SavePositionAsync`; this keeps the library's resume bars updating through `LibraryView.Changed`.
+- Flush on route change, component dispose, `pagehide`, and `visibilitychange` → hidden with `PUT /api/recordings/{id}/progress`, `Content-Type: application/json`, `keepalive: true`. The body carries the page's `viewer`; the server drops the write when the request's own sign-in is somebody else. Skip a flush within 2 s of the previous write, and never re-send a position the server already has: that could undo a seen mark the viewer changed by hand. A circuit save that failed does not count as a write.
+- On `ended`, call `ReachedEnd`, which marks the recording seen. `ClearProgress` is only for a replay or a return to the live edge and never marks it seen. The 30 s end margin lives only in the viewing store: the player always sends the position, and one within the margin marks the recording seen instead of being stored. While the duration is unknown (still loading, or a pause fired while switching recordings), write nothing: clearing then would wipe a stored resume position the viewer never moved past.
 - No timeupdate or other high-frequency event crosses the circuit. No cross-tab progress sync; the last write wins.
 - The `RecordingView.ResumeSec` used at load is never re-applied after a parameter update.
+
+## 8a. End card and autoplay
+
+- When the open recording ends, the end card (`end-card.js`, `[data-sk="end-card"]`) shows inside the player frame, so theater and fullscreen keep it. The centre Replay is hidden; the card has its own. The server decides what it offers (`ILibraryView.UpNext`): the recording **up next**, or up to three suggestions, or "You’ve seen everything" with a way back to the library.
+- **Countdown.** 10 s, only when autoplay is on, a recording was up next at the moment the open one ended, and there was input within the last 4 hours. Input is a pointer, touch or key press on the page, or a lock-screen control; it is measured across handovers. Another recording taking its place restarts the count. One that first arrives while suggestions show leads the card without a count.
+- Seeking, Replay, opening the library, search, a dialog or a menu, Cancel, and turning autoplay off stop the count and leave the card. Pointer movement and scrolling chat do not. Playing again closes the card.
+- **Handover.** The count follows the card's own Play now link: ordinary navigation to the watch URL with the one-shot play intent, adding a history entry. Reached this way, a Recording/Reconnecting recording without a resume position opens at its beginning, not following; audio-only mode carries over when the next recording offers it, and is otherwise dropped. Play now pressed while the circuit is down loads the page instead; a one-shot `sessionStorage` note (`sk-handover`) keeps both rules for that load. A refused `play()` uses the paused fallback (§4). Suggestions open like any library selection.
+- While the circuit is down the count starts nothing and the card waits. Its links then load the page.
+- If the recording is reopened while the card shows, the card closes and playback carries on from the same position, or stays paused after 4 hours without input.
+- Native iPhone fullscreen is left when the recording ends, so the card and Cancel can be reached.
+- The card is a labelled region. Focus is not moved to it, and a status region announces it once; the ticking count is hidden from assistive technology.
 
 ## 9. Playback preferences
 
 - Stored as one versioned JSON object in `localStorage` under `sk-player`:
   ```json
-  {"v":1,"volume":1,"muted":false,"speed":1}
+  {"v":1,"volume":1,"muted":false,"speed":1,"autoplay":true}
   ```
-- Defaults: volume 1, muted false, speed 1. Volume clamps to `[0,1]`; speed must be one of 0.5, 1, 1.5, or 2; invalid values fall back. Unknown fields are ignored.
+- Defaults: volume 1, muted false, speed 1, autoplay on. Volume clamps to `[0,1]`; speed must be one of 0.5, 1, 1.5, or 2; invalid values fall back. Unknown fields are ignored.
 - Read once at module init and applied on every `load`. Writes happen on change, not on timeupdate. A malformed value, disabled storage, or quota error falls back to in-memory defaults and never blocks playback.
 - Layout state (`sk-ui`), viewer time zone (`sk-tz`), and player preferences (`sk-player`) stay separate. Player preferences are not cookies and are not sent to the server.
 - No quality preference or control: the recorder captures one source (E-20). No cross-tab sync.
@@ -300,7 +315,7 @@ A locked phone usually drops the Blazor Server connection. The server keeps the 
   - No captions: the recorder does not capture a subtitle track and the player has no caption control. The axe media-caption best-practice rule is not a v3 gate.
   - The live edge is about one target duration behind the true playlist end.
   - iPhone on iOS 17.1+ plays through hls.js on ManagedMediaSource, like every other supported browser. The native HLS fallback (§3), with native fullscreen/controls and limited stats, applies only to older iOS without MediaSource or ManagedMediaSource.
-  - Resume/progress and playback preferences are shared per recording/browser, not per user or tab.
+  - Resume positions and seen marks are per viewer (ADR-0025), and everyone signed out is one viewer. Playback preferences are per browser.
   - Fullscreen, PiP, and native-HLS transitions are unit-tested only. There is no manual iPhone Safari pass: it was dropped on 2026-11-12 because no iOS device is available (#108).
 
 ## 15. Test matrix
@@ -321,6 +336,7 @@ Vitest:
 
 - Timecode, chapter lookup/ticks, the current-chapter readout and two-line hover tooltip, seek math, prefs parse/clamp, ring buffer, retry policy, copy JSON, and title/URL text handling.
 - Module with a fake hls loader and fake media: init/load/update/dispose, source swap and live/VOD transitions, live edge/follow, selection autoplay at a resume position, the live edge and 0, repeat selection without a reload, a rejected `play()` leaving the paused UI, keyboard scope, idle, progress cadence/pagehide/dispose, retries and overlay, native fallback, stats sampler/sparkline/copy, stats/theater sync.
+- End card and autoplay (#490, `player.test.js`): the countdown and each rule that starts, restarts or stops it, the 4-hour limit, suggestions, a late arrival, a refused play, the reopened session, the audio-only carry-over, a lost circuit, and the stored preference.
 - Media Session with a fake `navigator.mediaSession` (`media-session.test.js`, `player.test.js`): metadata and artwork fallback, the action set for finished and live recordings, the 10 s jump and `fastSeek`, `playbackState`, position refresh and clearing, switch and dispose; a reload of `/r/{id}` opens paused at the saved position (`HomePlayerTests`, `player-engine.test.js`).
 - Waiting and reconnect policy (#247): first-load manifest, parse, timeout and empty-playlist waits; a buffered mid-stream playlist failure shows Reconnecting without a spinner and keeps playing; an empty-buffer failure spins with Reconnecting; `LEVEL_LOADED`/`FRAG_LOADED` recovery restores the capture chip; `waiting` with and without a buffer; a seek into an unbuffered region; the 0.5 s boundary; `bufferStalledError`; and Complete-without-a-segment versus mid-stream reconnect.
 - Menu and slider ARIA/keyboard behaviour; reduced motion paths; playhead throttle/immediate events; global keys ignored inside `[data-sk-chat]`.
@@ -338,7 +354,8 @@ xUnit/bUnit (islands):
 
 Playwright (Chrome channel against the Mock profile):
 
-- Selecting a finished recording opens it at 0 and playing; pause/play/seek; resume across reload; progress clears near the end.
+- Selecting a finished recording opens it at 0 and playing; pause/play/seek; resume across reload; reaching the end marks it seen.
+- End card (#490, `AutoplayJourneyTests`): a finished recording moves on and Back returns paused; Cancel from the keyboard stays; autoplay off shows no countdown; a caught-up channel shows suggestions; marking as seen by hand changes what is next for that viewer only; axe clean with the card open.
 - Selecting a drawer row or Home card starts playback, strips `autoplay` from the URL, and a reload, direct link, or back/forward stays paused; re-selecting the open recording plays without reloading; a rejected `video.play()` leaves Play and no overlay; deleting opens the next recording paused.
 - Growing capture: a selection opens playing at the live edge; leave the edge and pause, the row shows a partial resume bar, and a reload opens paused at that position, not following; Jump to live then restores the full bar and the next reload opens at the live edge.
 - Growing capture: open near the live edge, duration grows, seek back and press Jump to live, finalize and observe the live→VOD handoff; reopen a finalized session and observe VOD→live.
@@ -351,17 +368,17 @@ Playwright (Chrome channel against the Mock profile):
 - Chat preferences popover (#380): at 1280 the header trigger opens the panel under the header, clear of the pane's foot; Show badges and font weight apply to the open pane at once and show on the Settings page after a reload; Escape closes only the panel and returns focus to the trigger; the Close control and an outside press do too; player shortcuts do not fire from inside it; axe clean with it open. At 375 the Chat tab's control opens the panel with the log still visible below it.
 - The player's Chat button and C toggle the same pane and the button mirrors it; the drawer's header Close control closes it, persists the closed state across a reload and returns focus to the Chat button; with the library open, Escape closes the library and leaves chat open, and a second Escape from the log closes chat; the phone tab renders no header or Close control. The streamer's own message shows the channel colour the drawer shows; focus rings are `player-accent` in the player and `primary` in chat; the Stream section's empty state or viewer tile. Show badges hides the pane's badge images and chips live, restores them, and persists across a reload without a chat refetch; axe clean.
 
-Native HLS, iOS fullscreen, and PiP transitions are covered by Vitest/bUnit stubs only; the manual iPhone pass was dropped (#108), and the [iPhone Safari checklist](manual/iphone-safari-checklist.md) is kept for anyone who can test on a device; the E2E job installs branded Chrome because Playwright's bundled Chromium lacks H.264 (E-21). The E2E media fixture is a short H.264 fMP4 generated at test time; no large binaries are committed.
+For #490, iPhone fullscreen closing at the end, picture-in-picture across a handover, audio-only handover with the phone locked, and Android background playback after a handover need a real device. Native HLS, iOS fullscreen, and PiP transitions are covered by Vitest/bUnit stubs only; the manual iPhone pass was dropped (#108), and the [iPhone Safari checklist](manual/iphone-safari-checklist.md) is kept for anyone who can test on a device; the E2E job installs branded Chrome because Playwright's bundled Chromium lacks H.264 (E-21). The E2E media fixture is a short H.264 fMP4 generated at test time; no large binaries are committed.
 
 ## 16. Binding versus implementation freedom
 
-Binding: static-player/JS ownership, module loading and native fallback, source lifecycle and payload, selection-only autoplay and its paused fallback, live-edge/follow semantics, live/VOD transitions, delete reaction, control order and responsive hiding, seek commit and ARIA, keyboard scope, idle rules, fullscreen/PiP/theater behaviour, resume cadence/skip/clear rules, `sk-player` schema, stats sampling/metrics/copy JSON, `PlayerBridge`, the watch layout (§2a), media/auth assumptions, error/waiting policy, and the test matrix.
+Binding: static-player/JS ownership, module loading and native fallback, source lifecycle and payload, playing only on a selection or handover and its paused fallback, the end card's countdown and handover rules (§8a), live-edge/follow semantics, live/VOD transitions, delete reaction, control order and responsive hiding, seek commit and ARIA, keyboard scope, idle rules, fullscreen/PiP/theater behaviour, resume cadence/skip/clear rules, `sk-player` schema, stats sampling/metrics/copy JSON, `PlayerBridge`, the watch layout (§2a), media/auth assumptions, error/waiting policy, and the test matrix.
 
 Freedom: exact markup beyond the `sk-` classes, JS helper style and internal function names, error wording, menu animation, sparkline path details, and test implementation.
 
 ## 17. Related
 
-- `docs/backend-ui-contract.md` for `RecordingView`, `ProgressStore`, and `ILibraryView`.
+- `docs/backend-ui-contract.md` for `RecordingView`, `IViewingStore`, and `ILibraryView`.
 - `docs/frontend-foundation-contract.md` for the shell, `UiPreferences`, primitives, and reconnect.
 - `docs/library-contract.md` for the F8-T3 boundary and library live updates.
 - `docs/session-store-contract.md` for the stitched EVENT playlist and chapters.

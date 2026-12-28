@@ -33,8 +33,9 @@ The backend contract wins over the plan's F10-T3: export is **always one MP4**. 
 - No chapter is marked current yet (the card's `selection` highlight needs the player's position in the card).
 - Seeking while playing continues playback; seeking while paused stays paused. No progress is written just because a chapter was clicked.
 
-## 4. Copy playlist URL
+## 4. Copy playlist URL and Mark as seen
 
+- “Mark as seen” / “Mark as unseen” (`data-mark-seen`) follows Copy playlist URL in More actions, for every viewer, signed in or not, and for open sessions too. It writes the page's viewer's mark through `IViewingStore.SetSeenAsync` (ADR-0025) and is never wrapped in `RequiresTwitch`.
 - The “Copy playlist URL” item is in the public More actions menu, with the `PlaylistPlay` icon. It copies the HLS playlist's address and is never wrapped in `RequiresTwitch`.
 - The absolute URL is built from `NavigationManager.BaseUri` and the relative `RecordingView.PlaylistUrl` (`/media/{channel}/{id}/index.m3u8`). Use `new Uri(new Uri(NavigationManager.BaseUri), playlistUrl).AbsoluteUri`; never construct the media path by hand. Forwarded-header configuration makes this the public origin.
 - Copy through the clipboard API; confirm “Playlist URL copied” through a snackbar (`ISnackbar.Show`). A missing/rejected clipboard shows “Could not copy playlist URL”. No legacy fallback.

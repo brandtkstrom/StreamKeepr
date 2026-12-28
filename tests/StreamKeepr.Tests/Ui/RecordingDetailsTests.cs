@@ -451,6 +451,8 @@ public sealed class RecordingDetailsTests
         context.Services.AddScoped<ViewerClock>();
         context.Services.AddScoped<UiPreferences>();
         context.Services.AddScoped<ViewerPanelState>();
+        context.Services.AddSingleton<IViewingStore>(new TestViewingStore());
+        context.Services.AddScoped<CurrentViewer>();
         context.Services.AddScoped<PlayerBridge>();
         context.Services.AddSingleton<IExportService>(new TestExportService());
         context.Services.AddSingleton<IChannelsView>(new TestChannelsView());

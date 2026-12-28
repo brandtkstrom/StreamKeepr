@@ -46,7 +46,7 @@ The Auth column is for an empty `Auth:AllowedTwitchLogins`. With a non-empty lis
 | Recording media | `/media/{channel}/{id}/...` | Public |
 | Live/final index | `/media/{channel}/{id}/index.m3u8` | Public |
 | Audio-only live/final index (ADR-0023) | `/media/{channel}/{id}/audio/index.m3u8` | Public |
-| Progress write | `PUT /api/recordings/{id}/progress` | Public (viewing is open) |
+| Progress write | `PUT /api/recordings/{id}/progress` | Public (viewing is open); saved for the request's own sign-in, 409 when that is not the viewer the page was opened as (ADR-0025) |
 | Chat read | `GET /api/recordings/{id}/chat` | Public (viewing is open) |
 | Emote catalog read | `GET /api/recordings/{id}/emotes` | Public (viewing is open) |
 | Badge catalog read | `GET /api/recordings/{id}/badges` | Public (viewing is open) |

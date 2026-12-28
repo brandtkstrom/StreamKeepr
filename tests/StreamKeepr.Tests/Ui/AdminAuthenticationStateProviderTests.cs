@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.Components.Authorization;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Time.Testing;
 using StreamKeepr.Configuration;
+using StreamKeepr.Infrastructure.Storage;
 using StreamKeepr.Ui;
 
 namespace StreamKeepr.Tests.Ui;
@@ -16,7 +17,7 @@ public sealed class AdminAuthenticationStateProviderTests
         var validator = new FakeValidator { Valid = false };
         var session = new AdminSessionState();
         using var provider = new AdminAuthenticationStateProvider(
-            validator, Auth(), session, clock, NullLogger<AdminAuthenticationStateProvider>.Instance);
+            validator, Auth(), session, new CurrentViewer(new TestViewingStore()), clock, NullLogger<AdminAuthenticationStateProvider>.Instance);
         int changes = 0;
         provider.AuthenticationStateChanged += _ => changes++;
 
@@ -42,7 +43,7 @@ public sealed class AdminAuthenticationStateProviderTests
         var validator = new FakeValidator { Valid = true };
         var session = new AdminSessionState();
         using var provider = new AdminAuthenticationStateProvider(
-            validator, Auth(), session, clock, NullLogger<AdminAuthenticationStateProvider>.Instance);
+            validator, Auth(), session, new CurrentViewer(new TestViewingStore()), clock, NullLogger<AdminAuthenticationStateProvider>.Instance);
 
         provider.SetAuthenticationState(SignedIn("mock_admin"));
         await WaitForTimerAsync(clock, 1);
@@ -67,7 +68,7 @@ public sealed class AdminAuthenticationStateProviderTests
         var validator = new FakeValidator { Throws = true };
         var session = new AdminSessionState();
         using var provider = new AdminAuthenticationStateProvider(
-            validator, Auth(), session, clock, NullLogger<AdminAuthenticationStateProvider>.Instance);
+            validator, Auth(), session, new CurrentViewer(new TestViewingStore()), clock, NullLogger<AdminAuthenticationStateProvider>.Instance);
 
         provider.SetAuthenticationState(SignedIn("mock_admin"));
         await WaitForTimerAsync(clock, 1);
@@ -86,7 +87,7 @@ public sealed class AdminAuthenticationStateProviderTests
         var session = new AdminSessionState();
         TestOptionsMonitor<AuthOptions> auth = Auth("mock_admin", "other");
         using var provider = new AdminAuthenticationStateProvider(
-            validator, auth, session, clock, NullLogger<AdminAuthenticationStateProvider>.Instance);
+            validator, auth, session, new CurrentViewer(new TestViewingStore()), clock, NullLogger<AdminAuthenticationStateProvider>.Instance);
 
         provider.SetAuthenticationState(SignedIn("mock_admin"));
         await WaitForTimerAsync(clock, 1);
@@ -106,12 +107,38 @@ public sealed class AdminAuthenticationStateProviderTests
         Assert.Equal(1, validator.Calls);
     }
 
+    [Fact]
+    public async Task A_lapsed_sign_in_loses_admin_rights_but_keeps_the_pages_viewer()
+    {
+        var clock = new CountingClock();
+        var session = new AdminSessionState();
+        var viewing = new TestViewingStore();
+        var viewer = new CurrentViewer(viewing);
+        using var provider = new AdminAuthenticationStateProvider(
+            new FakeValidator { Valid = false }, Auth(), session, viewer, clock,
+            NullLogger<AdminAuthenticationStateProvider>.Instance);
+
+        provider.SetAuthenticationState(SignedIn("mock_admin", "1001"));
+        await WaitForTimerAsync(clock, 1);
+        clock.Advance(AdminAuthenticationStateProvider.RevalidationInterval);
+        await WaitUntilAsync(() => session.Expired);
+
+        Assert.False((await provider.GetAuthenticationStateAsync()).User.Identity!.IsAuthenticated);
+        Assert.Equal(Viewer.Person("1001"), viewer.Value);
+
+        // A reconnect hands the circuit whoever is signed in now; the page stays with its viewer.
+        provider.SetAuthenticationState(SignedIn("other", "2002"));
+        Assert.Equal(Viewer.Person("1001"), viewer.Value);
+        Assert.Equal([Viewer.Person("1001")], viewing.Claims);
+    }
+
     private static TestOptionsMonitor<AuthOptions> Auth(params string[] logins) =>
         new(new AuthOptions { AllowedTwitchLogins = [.. logins] });
 
-    internal static Task<AuthenticationState> SignedIn(string login) =>
-        Task.FromResult(new AuthenticationState(new ClaimsPrincipal(
-            new ClaimsIdentity([new Claim(ClaimTypes.Name, login)], "test"))));
+    internal static Task<AuthenticationState> SignedIn(string login, string? userId = null) =>
+        Task.FromResult(new AuthenticationState(new ClaimsPrincipal(new ClaimsIdentity(
+            [new Claim(ClaimTypes.Name, login), .. userId is null ? Array.Empty<Claim>() : [new Claim(ClaimTypes.NameIdentifier, userId)]],
+            "test"))));
 
     /// <summary>Waits until the provider has armed its next 30-minute delay on the clock.</summary>
     private static Task WaitForTimerAsync(CountingClock clock, int timers) =>

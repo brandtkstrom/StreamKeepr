@@ -3,7 +3,7 @@
 // persistence, .NET callbacks, and sk:* events. Playback, hls.js/native lifecycle, retries,
 // live-edge following, and buffering policy live in /js/player-engine.js.
 
-import { callDotNet } from "/js/circuit.js";
+import { callDotNet, circuitIsUp } from "/js/circuit.js";
 import {
   createStatsProbe,
   registerStatsSource,
@@ -16,6 +16,7 @@ import {
 } from "/js/player-engine.js";
 import { createWatchSession, openPlan } from "/js/watch-session.js";
 import { readPlayerPrefs, writePlayerPrefs } from "/js/player-prefs.js";
+import { createEndCard, END_CARD_HOOKS } from "/js/end-card.js";
 import { playerAction } from "/js/player-keys.js";
 import { formatTimecode } from "/js/timecode.js";
 import { createIcon, setIcon } from "/js/island-icons.js";
@@ -35,6 +36,11 @@ const SKIP_SECONDS = 10;
 const SEEK_STEP_SECONDS = 5;
 const VOLUME_STEP = 0.05;
 const IDLE_MS = 3000;
+// Autoplay waits for the viewer once there has been no input for this long (#490).
+export const AUTOPLAY_INPUT_LIMIT_MS = 4 * 60 * 60 * 1000;
+// What counts as doing something else: an open dialog or menu, and typing in the library search.
+const ELSEWHERE = "dialog[open], [role='dialog'], [role='menu']:not([hidden]), [data-search-input]:focus";
+const LIBRARY_OPEN = '[data-drawer="expanded"], [data-drawer-modal-open]';
 let seekGapsIdCounter = 0;
 
 const WAITING_MESSAGES = {
@@ -83,10 +89,34 @@ export const HOOKS = [
   "stats", "chat", "edge", "live", "waiting", "pip", "audio-only", "theater", "fullscreen",
   "add-chapter", "chapter-popover", "chapter-popover-time", "chapter-popover-input",
   "chapter-popover-error", "chapter-popover-cancel", "chapter-popover-save",
+  "autoplay", ...END_CARD_HOOKS,
 ];
 
 // Re-exported for the player's own callers and tests.
 export { defaultLoadHls, formatTimecode, HLS_CONFIG };
+
+// A handover that had to load the page (the circuit was down): the note tells the next page's
+// player how it was opened. This tab only, and read once.
+const HANDOVER_KEY = "sk-handover";
+
+function leaveHandover(note) {
+  try {
+    sessionStorage.setItem(HANDOVER_KEY, JSON.stringify(note));
+  } catch (error) {
+    console.debug("Stream Keepr: the handover could not be kept across the page load.", error);
+  }
+}
+
+function takeHandover() {
+  try {
+    const note = JSON.parse(sessionStorage.getItem(HANDOVER_KEY));
+    sessionStorage.removeItem(HANDOVER_KEY);
+    return typeof note?.recordingId === "string" ? note : null;
+  } catch (error) {
+    console.debug("Stream Keepr: no usable handover from the previous page.", error);
+    return null;
+  }
+}
 
 const clamp = (value, min, max) => Math.min(Math.max(value, min), max);
 const percent = (ratio) => `${Math.round(clamp(ratio, 0, 1) * 100000) / 1000}%`;
@@ -106,6 +136,7 @@ export function createPlayer(
     timelineRefreshMs,
     mediaSession: osSession = globalThis.navigator?.mediaSession,
     MediaMetadata = globalThis.MediaMetadata,
+    circuitUp = circuitIsUp,
   } = {},
 ) {
   // Progress saves use the page's fetch unless one is given; the timeline goes through the store.
@@ -161,7 +192,10 @@ export function createPlayer(
   let prefs = readPlayerPrefs(storage); // read once; applied on every load
   let theater = false;
   let theaterAvailable = true;
-  let audioOnly = false; // audio-only mode (ADR-0023): per open recording, never remembered
+  let audioOnly = false; // audio-only mode (ADR-0023): kept only through a handover
+  let handoverTo = null; // the recording the end card is opening, until it loads
+  let lastInput = Date.now(); // opening the page was the viewer's doing; kept across recordings
+  let libraryWasOpen = false;
   let idleTimer = 0;
   let pointerOnStats = false;
   let wasFullscreen = false;
@@ -169,8 +203,10 @@ export function createPlayer(
 
   const stats = createStatsProbe({ video });
   const session = createWatchSession({
-    save: (recordingId, seconds) => invokeDotNet("SaveProgress", recordingId, seconds),
-    clear: (recordingId) => invokeDotNet("ClearProgress", recordingId),
+    // Not invokeDotNet: the session has to know when a position did not reach the server.
+    save: (recordingId, seconds) => report("SaveProgress", recordingId, seconds),
+    clear: (recordingId) => report("ClearProgress", recordingId),
+    reachedEnd: (recordingId, seconds) => report("ReachedEnd", recordingId, seconds),
     fetch,
   });
 
@@ -191,9 +227,15 @@ export function createPlayer(
 
   /** Player events the watch session reacts to, by the name the engine reports them under. */
   const sessionEvents = {
-    playing: () => session.playing(),
+    playing: () => {
+      endCard.close();
+      session.playing();
+    },
     paused: () => session.paused(),
-    ended: () => session.ended(),
+    ended: () => {
+      session.ended();
+      showEndCard();
+    },
     rejoinedLive: () => session.rejoinedLive(),
     restarted: () => session.restarted(),
   };
@@ -204,12 +246,64 @@ export function createPlayer(
     Metadata: MediaMetadata,
     skipSeconds: SKIP_SECONDS,
     actions: {
-      play: () => view && engine.play(),
-      pause: () => view && engine.pause(),
-      seekTo: (time, fast) => view && engine.seek(time, { fast }),
-      seekBy: (seconds) => view && engine.seekBy(seconds),
+      play: () => lockScreen(() => engine.play()),
+      pause: () => lockScreen(() => engine.pause()),
+      seekTo: (time, fast) => lockScreen(() => engine.seek(time, { fast })),
+      seekBy: (seconds) => lockScreen(() => engine.seekBy(seconds)),
     },
   });
+
+  function lockScreen(action) {
+    if (!view) return;
+    noteInput();
+    action();
+  }
+
+  // ----- end card and autoplay (#490) -----
+
+  const endCard = createEndCard(el, {
+    connected: circuitUp,
+    interrupted: () => {
+      // The library may have been open all along; only opening it is doing something else.
+      const libraryOpen = doc.querySelector(LIBRARY_OPEN) !== null;
+      const opened = libraryOpen && !libraryWasOpen;
+      libraryWasOpen = libraryOpen;
+      return opened || doc.querySelector(ELSEWHERE) !== null;
+    },
+    onHandover: (recordingId, { pageLoad }) => {
+      if (pageLoad) leaveHandover({ recordingId, audioOnly });
+      else handoverTo = recordingId;
+    },
+    onReplay: () => {
+      engine.play();
+      el.play.focus();
+    },
+    onToggle: () => renderPlayState(),
+  });
+
+  function noteInput() {
+    lastInput = Date.now();
+  }
+
+  const recentInput = () => Date.now() - lastInput < AUTOPLAY_INPUT_LIMIT_MS;
+
+  function showEndCard() {
+    // iPhone plays fullscreen in its own player, which would hide the card and its Cancel.
+    if (video.webkitDisplayingFullscreen) video.webkitExitFullscreen?.();
+    libraryWasOpen = doc.querySelector(LIBRARY_OPEN) !== null;
+    endCard.show({ countdown: prefs.autoplay && recentInput() });
+  }
+
+  function renderAutoplay() {
+    el.autoplay.setAttribute("aria-checked", prefs.autoplay ? "true" : "false");
+  }
+
+  function toggleAutoplay() {
+    prefs = { ...prefs, autoplay: !prefs.autoplay };
+    writePlayerPrefs(prefs, storage);
+    renderAutoplay();
+    if (!prefs.autoplay) endCard.stop();
+  }
 
   function syncMediaSession() {
     mediaSession.setRecording(
@@ -426,7 +520,8 @@ export function createPlayer(
     const playing = !state.paused && !state.ended;
     el.play.setAttribute("aria-label", playing ? "Pause" : "Play");
     setIcon(el.play, playing ? "Pause" : "PlayArrow");
-    el.center.hidden = playing;
+    // The card has its own Replay.
+    el.center.hidden = playing || endCard.isOpen();
     el.center.setAttribute("aria-label", state.ended ? "Replay" : "Play");
     setIcon(el.center, state.ended ? "Replay" : "PlayArrow");
   }
@@ -517,17 +612,17 @@ export function createPlayer(
   // ----- preferences, theater, fullscreen, picture-in-picture -----
 
   function setVolume(value) {
-    prefs = engine.setVolume(value);
+    prefs = { ...prefs, ...engine.setVolume(value) };
     writePlayerPrefs(prefs, storage);
   }
 
   function toggleMute() {
-    prefs = engine.toggleMute();
+    prefs = { ...prefs, ...engine.toggleMute() };
     writePlayerPrefs(prefs, storage);
   }
 
   function setRate(rate) {
-    prefs = engine.setRate(rate);
+    prefs = { ...prefs, ...engine.setRate(rate) };
     writePlayerPrefs(prefs, storage);
   }
 
@@ -725,6 +820,12 @@ export function createPlayer(
     return { available: pane !== null, open: pane?.dataset.open === "true" };
   }
 
+  /** A call whose failure the caller handles; without a circuit it was not delivered. */
+  function report(identifier, ...args) {
+    if (!dotNet?.invokeMethodAsync) return Promise.reject(new Error(`${identifier}: no circuit reference.`));
+    return callDotNet(dotNet, identifier, ...args);
+  }
+
   async function invokeDotNet(identifier, ...args) {
     if (!dotNet?.invokeMethodAsync) return;
     try {
@@ -790,6 +891,11 @@ export function createPlayer(
   on(el.theater, "click", toggleTheater);
   on(el["audio-only"], "click", () => setAudioOnly(!audioOnly));
   on(el.fullscreen, "click", () => void toggleFullscreen());
+  on(el.autoplay, "click", toggleAutoplay);
+  on(video, "seeking", () => endCard.stop());
+  for (const type of ["pointerdown", "touchstart", "keydown"])
+    doc.addEventListener(type, noteInput, { signal: listeners.signal, capture: true, passive: true });
+  renderAutoplay();
   on(el.pip, "click", () => void togglePip());
   on(doc, "fullscreenchange", renderFullscreen);
   on(doc, "webkitfullscreenchange", renderFullscreen);
@@ -1143,6 +1249,15 @@ export function createPlayer(
       if (disposed || !next) return;
       // Route change: the previous recording's position goes out before its engine is torn down.
       if (view && view.recordingId !== next.recordingId) session.flush();
+      const note = takeHandover();
+      if (!view && note?.recordingId === next.recordingId) {
+        handoverTo = note.recordingId;
+        audioOnly = note.audioOnly === true;
+      }
+      const handover = handoverTo !== null && handoverTo === next.recordingId;
+      handoverTo = null;
+      endCard.close();
+      endCard.setUpNext(next.upNext);
       view = next;
       // The player is reused across recordings, so its seek bar stays enabled until start()
       // resets it below. Naming the recording in this same task means a reader that sees the
@@ -1155,6 +1270,7 @@ export function createPlayer(
       renderCuts();
       session.track({
         recordingId: next.recordingId,
+        viewer: next.viewer,
         position: () => engine.getState().time,
         duration: () => engine.getState().duration,
         live: () => engine.getState().live,
@@ -1167,7 +1283,7 @@ export function createPlayer(
       setStatsPressed(Boolean(next.statsOpen));
       theater = Boolean(next.theater);
       theaterAvailable = next.theaterAvailable !== false;
-      audioOnly = false;
+      audioOnly = handover && audioOnly && Boolean(next.audioOnlyUrl);
       renderAudioOnly();
       renderTheater();
       renderPip();
@@ -1175,9 +1291,9 @@ export function createPlayer(
       engine.applyPrefs(prefs);
       renderView();
       // One plan for both consumers: the timeline needs the same liveness the open decision does.
-      const plan = openPlan(next);
+      const plan = openPlan(next, { handover });
       startTimeline(plan.live);
-      await engine.load({ playlistUrl: next.playlistUrl, ...plan });
+      await engine.load({ playlistUrl: audioOnly ? next.audioOnlyUrl : next.playlistUrl, ...plan });
     },
 
     update(next) {
@@ -1199,7 +1315,12 @@ export function createPlayer(
       // A finish can settle the duration while the view still said live, which cleared the OS
       // scrubber; now that the server agrees, report it. Same recording, so the state is ours.
       mediaSession.setPosition(state);
-      engine.setLive(nowLive);
+      // There is more to watch: the card goes and playback carries on, if anyone is there.
+      const reopened = nowLive && !state.live && endCard.isOpen();
+      if (reopened) endCard.close();
+      else endCard.setUpNext(next.upNext);
+      engine.setLive(nowLive, { resume: reopened && recentInput() });
+      if (reopened) endCard.setUpNext(next.upNext);
       if (prevState === "reconnecting" && next.state === "recording") {
         timelineSubscription?.refresh();
       } else if (wasLive && !nowLive) {
@@ -1207,6 +1328,12 @@ export function createPlayer(
       } else if (!wasLive && nowLive) {
         timelineSubscription?.setLive(true);
       }
+    },
+
+    /** What follows the open recording changed, though the recording itself did not. */
+    setUpNext(recordingId, upNext) {
+      if (disposed || view?.recordingId !== recordingId) return;
+      endCard.setUpNext(upNext);
     },
 
     /** UiPreferences.Changed: the shell's theater state, from either control. */
@@ -1250,6 +1377,7 @@ export function createPlayer(
       if (ownWatchData) timelineStore.reset();
       seekResizeObserver?.disconnect();
       clearTimeout(idleTimer);
+      endCard.dispose();
       disposed = true;
       mediaSession.dispose();
       engine.dispose();

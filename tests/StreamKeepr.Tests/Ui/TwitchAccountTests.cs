@@ -1,3 +1,4 @@
+using StreamKeepr.Infrastructure.Storage;
 using System.Security.Claims;
 using Bunit;
 using Bunit.TestDoubles;
@@ -376,6 +377,8 @@ public sealed class TwitchAccountTests
     private static BunitContext CreateContext(out AdminSessionState session)
     {
         var context = new BunitContext();
+        context.Services.AddSingleton<IViewingStore>(new TestViewingStore());
+        context.Services.AddScoped<CurrentViewer>();
         context.JSInterop.Mode = JSRuntimeMode.Loose;
         context.Services.AddLogging();
         context.Services.AddStreamKeeprMudServices();
