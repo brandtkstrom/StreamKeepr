@@ -1218,7 +1218,8 @@ mark.sk-mark { background: var(--highlight); color: var(--highlight-contrast-tex
 
 /* The overlay: semi-transparent so the video shows through, above the title strip and control
    bar and below the menus (z-index 5). While the overlays show it sits between the title strip
-   and the seek bar; idle, it moves up and may grow down. */
+   and the seek bar; idle, it moves up. It never covers the seek bar, even while that is hidden:
+   the pointer on the card does not wake the overlays, so clicks there would not seek. */
 .sk-stats-panel[data-chrome="overlay"] {
   --sk-stats-top: 64px; --sk-stats-bottom: 96px;
   position: absolute; z-index: 4; left: var(--space-3); top: var(--sk-stats-top);
@@ -1228,7 +1229,7 @@ mark.sk-mark { background: var(--highlight); color: var(--highlight-contrast-tex
   color: var(--player-text); transition: top 200ms cubic-bezier(0.2, 0, 0, 1), max-height 200ms cubic-bezier(0.2, 0, 0, 1);
   user-select: text; cursor: auto;
 }
-.sk-player.idle .sk-stats-panel[data-chrome="overlay"] { --sk-stats-top: var(--space-3); --sk-stats-bottom: var(--space-3); }
+.sk-player.idle .sk-stats-panel[data-chrome="overlay"] { --sk-stats-top: var(--space-3); }
 .sk-stats-panel[data-chrome="overlay"] :focus-visible { outline-color: var(--player-accent); }
 .sk-stats-card-head { display: flex; align-items: center; gap: var(--space-1); flex: none; height: 40px; padding: 0 var(--space-1) 0 var(--space-3); }
 .sk-stats-card-head .title { flex: 1; margin: 0; font: var(--text-subtitle2); letter-spacing: var(--text-subtitle2-letter-spacing); }
