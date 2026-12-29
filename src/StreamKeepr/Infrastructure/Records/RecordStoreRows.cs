@@ -264,8 +264,35 @@ public sealed class CustomChapterRow
     public DateTimeOffset CreatedAt { get; set; }
 }
 
-/// <summary>The shared resume position for one session.</summary>
+/// <summary>One viewer's resume position for one session (ADR-0025).</summary>
 public sealed class ResumePositionRow
+{
+    /// <summary>A Twitch user id, or the reserved key of the signed-out viewer.</summary>
+    public required string ViewerKey { get; set; }
+
+    public required string SessionId { get; set; }
+
+    public double PositionSeconds { get; set; }
+
+    public DateTimeOffset UpdatedAt { get; set; }
+}
+
+/// <summary>One recording one viewer has seen (ADR-0025).</summary>
+public sealed class SeenRecordingRow
+{
+    /// <summary>A Twitch user id, or the reserved key of the signed-out viewer.</summary>
+    public required string ViewerKey { get; set; }
+
+    public required string SessionId { get; set; }
+
+    public DateTimeOffset SeenAt { get; set; }
+}
+
+/// <summary>
+/// A resume position from before viewing state was per person, waiting for the first signed-in
+/// person to take it. Only the migration adds rows; the claim removes them all.
+/// </summary>
+public sealed class UnclaimedResumePositionRow
 {
     public required string SessionId { get; set; }
 

@@ -151,7 +151,7 @@ public sealed class RecordingDetailsLayoutTests
 
         cut.Find("button[aria-label='More actions']").Click();
 
-        popovers.WaitForAssertion(() => Assert.Equal(5, popovers.FindAll("[role='menuitem']").Count));
+        popovers.WaitForAssertion(() => Assert.Equal(6, popovers.FindAll("[role='menuitem']").Count));
         IElement export = MenuItem(popovers, "Export MP4");
         Assert.Equal("true", export.GetAttribute("aria-disabled"));
         Assert.Contains("Available when the recording finishes", export.TextContent);
@@ -173,7 +173,7 @@ public sealed class RecordingDetailsLayoutTests
 
         cut.Find("button[aria-label='More actions']").Click();
 
-        popovers.WaitForAssertion(() => Assert.Equal(4, popovers.FindAll("[role='menuitem']").Count));
+        popovers.WaitForAssertion(() => Assert.Equal(5, popovers.FindAll("[role='menuitem']").Count));
         MenuItem(popovers, "Delete recording").Click();
         dialogs.WaitForAssertion(() => Assert.True(dialogs.HasOpenDialog("Delete recording?")));
     }
@@ -250,18 +250,20 @@ public sealed class RecordingDetailsLayoutTests
 
         more.Click();
 
-        popovers.WaitForAssertion(() => Assert.Equal(5, popovers.FindAll("[role='menuitem']").Count));
+        popovers.WaitForAssertion(() => Assert.Equal(6, popovers.FindAll("[role='menuitem']").Count));
         IReadOnlyList<IElement> items = popovers.FindAll("[role='menuitem']");
         Assert.StartsWith("Copy playlist URL", items[0].TextContent.Trim(), StringComparison.Ordinal);
-        Assert.StartsWith("Export MP4", items[1].TextContent.Trim(), StringComparison.Ordinal);
-        Assert.StartsWith("Keep", items[2].TextContent.Trim(), StringComparison.Ordinal);
-        Assert.StartsWith("Stop recording", items[3].TextContent.Trim(), StringComparison.Ordinal);
-        Assert.StartsWith("Delete recording", items[4].TextContent.Trim(), StringComparison.Ordinal);
+        Assert.StartsWith("Mark as seen", items[1].TextContent.Trim(), StringComparison.Ordinal);
+        Assert.StartsWith("Export MP4", items[2].TextContent.Trim(), StringComparison.Ordinal);
+        Assert.StartsWith("Keep", items[3].TextContent.Trim(), StringComparison.Ordinal);
+        Assert.StartsWith("Stop recording", items[4].TextContent.Trim(), StringComparison.Ordinal);
+        Assert.StartsWith("Delete recording", items[5].TextContent.Trim(), StringComparison.Ordinal);
         Assert.Equal("false", items[0].GetAttribute("aria-disabled"));
-        Assert.Equal("true", items[1].GetAttribute("aria-disabled"));
-        Assert.Contains("finishes", items[1].TextContent);
-        Assert.Equal("false", items[2].GetAttribute("aria-disabled"));
-        Assert.Equal("true", items[4].GetAttribute("aria-disabled"));
+        Assert.Equal("false", items[1].GetAttribute("aria-disabled"));
+        Assert.Equal("true", items[2].GetAttribute("aria-disabled"));
+        Assert.Contains("finishes", items[2].TextContent);
+        Assert.Equal("false", items[3].GetAttribute("aria-disabled"));
+        Assert.Equal("true", items[5].GetAttribute("aria-disabled"));
     }
 
     [Fact]
@@ -273,10 +275,11 @@ public sealed class RecordingDetailsLayoutTests
 
         cut.Find("button[aria-label='More actions']").Click();
 
-        popovers.WaitForAssertion(() => Assert.Equal(4, popovers.FindAll("[role='menuitem']").Count));
+        popovers.WaitForAssertion(() => Assert.Equal(5, popovers.FindAll("[role='menuitem']").Count));
         IElement copy = MenuItem(popovers, "Copy playlist URL");
         Assert.Equal("false", copy.GetAttribute("aria-disabled"));
         Assert.Null(copy.GetAttribute("title"));
+        Assert.Equal("false", MenuItem(popovers, "Mark as seen").GetAttribute("aria-disabled"));
 
         foreach (string label in new[] { "Export MP4", "Stop recording", "Delete recording" })
         {
@@ -357,6 +360,8 @@ public sealed class RecordingDetailsLayoutTests
         context.Services.AddScoped<ViewerClock>();
         context.Services.AddScoped<UiPreferences>();
         context.Services.AddScoped<ViewerPanelState>();
+        context.Services.AddSingleton<IViewingStore>(new TestViewingStore());
+        context.Services.AddScoped<CurrentViewer>();
         context.Services.AddScoped<PlayerBridge>();
         context.Services.AddSingleton<IExportService>(new TestExportService());
         context.Services.AddSingleton<IRecordingAdmin>(new TestRecordingAdmin());

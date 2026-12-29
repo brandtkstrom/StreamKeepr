@@ -40,6 +40,7 @@ export function createCircuit(target) {
       if (!up) return Promise.reject(new CircuitDownError(identifier));
       return reference.invokeMethodAsync(identifier, ...args);
     },
+    isUp: () => up,
     dispose() {
       target.removeEventListener(RECONNECT_EVENT, onReconnectState, true);
     },
@@ -47,6 +48,11 @@ export function createCircuit(target) {
 }
 
 const pageCircuit = createCircuit(document);
+
+/** Whether the page's circuit is connected, for what must fall back to an ordinary page load. */
+export function circuitIsUp() {
+  return pageCircuit.isUp();
+}
 
 /** `reference.invokeMethodAsync(identifier, ...args)` that rejects while the circuit is down. */
 export function callDotNet(reference, identifier, ...args) {

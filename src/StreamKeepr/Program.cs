@@ -240,7 +240,7 @@ try
         services => services.GetRequiredService<LiveIndex>());
     builder.Services.AddSingleton<LiveIndexRefresher>();
     builder.Services.AddSingleton<ChannelStore>();
-    builder.Services.AddSingleton<ProgressStore>();
+    builder.Services.AddSingleton<ViewingStore>();
     builder.Services.AddSingleton<RecordingTimelineCache>();
 
     // Chat capture is a best-effort read-only tap; it never participates in recording decisions.
@@ -265,7 +265,7 @@ try
     builder.Services.AddSingleton<IRecordingDeleter>(services => services.GetRequiredService<RecordingAdmin>());
     builder.Services.AddSingleton<ExportService>();
     builder.Services.AddSingleton<IExportService>(services => services.GetRequiredService<ExportService>());
-    builder.Services.AddSingleton<IProgressStore>(services => services.GetRequiredService<ProgressStore>());
+    builder.Services.AddSingleton<IViewingStore>(services => services.GetRequiredService<ViewingStore>());
     builder.Services.AddSingleton<RecoveryService>();
     builder.Services.AddSingleton<ThumbnailService>();
     builder.Services.AddSingleton<RecorderJob>();
@@ -348,8 +348,8 @@ try
         builder.Services.AddHostedService<MockChatSeeder>();
     }
 
-    // Loads resume positions from the record store; shutdown waits out a write in flight.
-    builder.Services.AddHostedService(services => services.GetRequiredService<ProgressStore>());
+    // Loads viewing state from the record store; shutdown waits out a write in flight.
+    builder.Services.AddHostedService(services => services.GetRequiredService<ViewingStore>());
     // Seeds each emote provider's app setting once, then loads the stored flags.
     builder.Services.AddHostedService(services => services.GetRequiredService<EmoteProviderSettingsStore>());
     // Seeds the retention period once, then loads it.
@@ -410,6 +410,7 @@ try
     // Re-checks the admin's Twitch token every 30 minutes; on failure the circuit signs out
     // and the top bar shows the expired state while playback continues.
     builder.Services.AddScoped<AdminSessionState>();
+    builder.Services.AddScoped<CurrentViewer>();
     builder.Services.AddScoped<AuthenticationStateProvider, AdminAuthenticationStateProvider>();
 
     builder.Services.AddHttpContextAccessor();
@@ -426,7 +427,8 @@ try
     builder.Services.AddScoped<IConnectionStatusView, ConnectionStatusView>();
 
     builder.Services.AddRazorComponents()
-           .AddInteractiveServerComponents();
+           .AddInteractiveServerComponents()
+           .RegisterPersistentService<CurrentViewer>(Microsoft.AspNetCore.Components.Web.RenderMode.InteractiveServer);
     builder.Services.AddMudServices(options => StreamKeeprSnackbars.Configure(options.SnackbarConfiguration));
 
     var app = builder.Build();

@@ -14,6 +14,7 @@ using StreamKeepr.Tests.Hosting;
 using StreamKeepr.Tests.Records;
 using StreamKeepr.Tests.Storage;
 using StreamKeepr.Ui;
+using StreamKeepr.Tests.Ui;
 
 namespace StreamKeepr.Tests.Runtime;
 
@@ -247,7 +248,7 @@ public sealed class ChannelAdminTests
         var recordingAdmin = new RecordingAdmin(
             context.Library,
             context.Store,
-            new NullProgressStore(),
+            new TestViewingStore(),
             leases,
             new NullStorageMonitor(),
             Options.Create(new StorageOptions { RecordingsRoot = context.Root }),
@@ -382,14 +383,6 @@ public sealed class ChannelAdminTests
                 throw CancelFailure;
             events.Add($"cancel:{exportId}");
         }
-    }
-
-    private sealed class NullProgressStore : IProgressStore
-    {
-        public event Action? Changed { add { } remove { } }
-        public double? Get(string recordingId) => null;
-        public Task SetAsync(string recordingId, double positionSeconds, CancellationToken ct) => Task.CompletedTask;
-        public Task ClearAsync(string recordingId, CancellationToken ct) => Task.CompletedTask;
     }
 
     private sealed class NullStorageMonitor : IStorageMonitor

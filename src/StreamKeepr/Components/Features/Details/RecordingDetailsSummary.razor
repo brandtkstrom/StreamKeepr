@@ -14,6 +14,8 @@
 @inject AuthenticationStateProvider AuthStateProvider
 @inject UiPreferences Preferences
 @inject ViewerPanelState ViewerState
+@inject IViewingStore Viewing
+@inject CurrentViewer Viewer
 
 @* The recording's title, channel byline, fact slate and actions (design system:
    RecordingDetails, #178, #175): the title on its own row, then a byline row with the linked
@@ -113,6 +115,10 @@
                     <MudBlazor.MudMenuItem Icon="@MudBlazor.Icons.Material.Rounded.PlaylistPlay"
                                            OnClick="CopyPlaylistAsync"
                                            data-copy-playlist="true">Copy playlist URL</MudBlazor.MudMenuItem>
+                    @* For every viewer, signed in or not, and for open sessions too (ADR-0025). *@
+                    <MudBlazor.MudMenuItem Icon="@(Recording.IsSeen ? MudBlazor.Icons.Material.Rounded.VisibilityOff : MudBlazor.Icons.Material.Rounded.Visibility)"
+                                           OnClick="ToggleSeenAsync"
+                                           data-mark-seen="true">@(Recording.IsSeen ? "Mark as unseen" : "Mark as seen")</MudBlazor.MudMenuItem>
                     @if (_signedIn)
                     {
                         <MudBlazor.MudMenuItem Icon="@MudBlazor.Icons.Material.Rounded.Output"
@@ -320,6 +326,9 @@
 
     private Task ToggleKeepAsync() =>
         RecordingKeep.ToggleAsync(Admin, AuthenticationState, Recording, Snackbars, Logger);
+
+    private Task ToggleSeenAsync() =>
+        Viewing.SetSeenAsync(Viewer.Value, Recording.Id, !Recording.IsSeen);
 
     private bool ExportActive => Exports.FindByRecording(Recording.Id) is { IsActive: true };
 

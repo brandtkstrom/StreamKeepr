@@ -92,7 +92,8 @@ public sealed class IslandBootRaceTests
         context.Services.AddScoped<ViewerClock>();
         context.Services.AddScoped<PlayerBridge>();
         context.Services.AddSingleton(TimeProvider.System);
-        context.Services.AddSingleton<IProgressStore>(new TestProgressStore());
+        context.Services.AddSingleton<IViewingStore>(new TestViewingStore());
+        context.Services.AddScoped<CurrentViewer>();
         context.Services.AddSingleton<IRecordingAdmin>(new TestRecordingAdmin());
         context.Services.AddSingleton<IAudioOnlyAvailability>(new TestAudioOnlyAvailability());
         context.Services.AddSingleton<IEmoteProviderSettings>(new FakeEmoteProviderSettings());

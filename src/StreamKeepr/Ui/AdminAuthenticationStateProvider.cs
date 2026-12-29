@@ -63,6 +63,7 @@ public sealed class AdminAuthenticationStateProvider :
     private readonly IAdminSessionValidator _validator;
     private readonly IOptionsMonitor<AuthOptions> _auth;
     private readonly AdminSessionState _session;
+    private readonly CurrentViewer _viewer;
     private readonly TimeProvider _clock;
     private readonly ILogger<AdminAuthenticationStateProvider> _logger;
     private readonly CancellationTokenSource _stop = new();
@@ -75,12 +76,14 @@ public sealed class AdminAuthenticationStateProvider :
         IAdminSessionValidator validator,
         IOptionsMonitor<AuthOptions> auth,
         AdminSessionState session,
+        CurrentViewer viewer,
         TimeProvider clock,
         ILogger<AdminAuthenticationStateProvider> logger)
     {
         _validator = validator;
         _auth = auth;
         _session = session;
+        _viewer = viewer;
         _clock = clock;
         _logger = logger;
     }
@@ -91,6 +94,12 @@ public sealed class AdminAuthenticationStateProvider :
     public void SetAuthenticationState(Task<AuthenticationState> authenticationStateTask)
     {
         ArgumentNullException.ThrowIfNull(authenticationStateTask);
+        // The framework hands over a finished task, before any component runs. The first one says
+        // whose viewing state this page uses; a reconnect calls this again and changes
+        // nothing, and a resumed page restores its own viewer afterwards (CurrentViewer).
+        if (!authenticationStateTask.IsCompletedSuccessfully)
+            throw new ArgumentException("The authentication state must already be known.", nameof(authenticationStateTask));
+        _viewer.Settle(authenticationStateTask.Result.User);
         _state = authenticationStateTask;
         NotifyAuthenticationStateChanged(_state);
 

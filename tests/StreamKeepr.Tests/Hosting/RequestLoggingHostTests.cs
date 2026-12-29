@@ -91,8 +91,8 @@ public sealed class RequestLoggingHostTests
     {
         using var factory = CreateFactory(services =>
         {
-            services.RemoveAll<IProgressStore>();
-            services.AddSingleton<IProgressStore, ThrowingProgressStore>();
+            services.RemoveAll<IViewingStore>();
+            services.AddSingleton<IViewingStore, ThrowingViewingStore>();
         });
         using HttpClient client = factory.CreateClient();
         // The home page reads each recording's progress while it renders.
@@ -224,20 +224,29 @@ public sealed class RequestLoggingHostTests
     /// <summary>
     /// Fails the first read only: the error page re-renders the layout, which reads again.
     /// </summary>
-    private sealed class ThrowingProgressStore : IProgressStore
+    private sealed class ThrowingViewingStore : IViewingStore
     {
         private int _reads;
 
         public event Action? Changed { add { } remove { } }
 
-        public double? Get(string recordingId) =>
+        public double? ResumePosition(Viewer viewer, string recordingId) =>
             Interlocked.Increment(ref _reads) == 1
                 ? throw new InvalidOperationException("progress store failure")
                 : null;
 
-        public Task SetAsync(string recordingId, double positionSec, CancellationToken ct) =>
-            Task.CompletedTask;
+        public bool IsSeen(Viewer viewer, string recordingId) => false;
 
-        public Task ClearAsync(string recordingId, CancellationToken ct) => Task.CompletedTask;
+        public Task SavePositionAsync(Viewer viewer, string recordingId, double positionSec) => Task.CompletedTask;
+
+        public Task ClearPositionAsync(Viewer viewer, string recordingId) => Task.CompletedTask;
+
+        public Task ReachedEndAsync(Viewer viewer, string recordingId, double positionSec) => Task.CompletedTask;
+
+        public Task SetSeenAsync(Viewer viewer, string recordingId, bool seen) => Task.CompletedTask;
+
+        public Task ForgetAsync(string recordingId) => Task.CompletedTask;
+
+        public Task ClaimAsync(Viewer viewer) => Task.CompletedTask;
     }
 }

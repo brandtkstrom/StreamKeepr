@@ -5,7 +5,8 @@
 @inject IJSRuntime JS
 @inject UiPreferences Preferences
 @inject PlayerBridge Bridge
-@inject StreamKeepr.Infrastructure.Storage.IProgressStore Progress
+@inject StreamKeepr.Infrastructure.Storage.IViewingStore Viewing
+@inject CurrentViewer Viewer
 @inject ILogger<VideoPlayer> Logger
 @inject StreamKeepr.Infrastructure.Storage.IRecordingAdmin Admin
 @inject StreamKeepr.Infrastructure.Storage.IAudioOnlyAvailability AudioOnly
@@ -44,6 +45,22 @@
     </div>
 
     <button type="button" class="sk-player-center" data-sk="center" aria-label="Play">@IslandIcon.Svg("PlayArrow")</button>
+
+    @* The end card (#490; player contract §8a). The module fills it and shows it when the
+       recording ends. It sits here so its buttons are next in the tab order, and inside the frame
+       so theater and fullscreen show it. Its links are real, so they work without the circuit. *@
+    <section class="sk-end-card" data-sk="end-card" role="region" aria-labelledby="@EndHeadingId" hidden>
+        <p class="hd"><span id="@EndHeadingId" data-sk="end-heading"></span> <span class="count" data-sk="end-count" aria-hidden="true" hidden></span></p>
+        <div class="next" id="@EndNextId" data-sk="end-next" hidden></div>
+        <div class="actions">
+            <a class="sk-player-action filled" data-sk="end-play" aria-describedby="@EndNextId" hidden>Play now</a>
+            <button type="button" class="sk-player-action text" data-sk="end-cancel" hidden>Cancel</button>
+            <button type="button" class="sk-player-action text" data-sk="end-replay">Replay</button>
+            <a class="sk-player-action text" data-sk="end-library" href="/" hidden>Back to library</a>
+        </div>
+        <ul class="suggestions" data-sk="end-suggestions" aria-label="Suggestions" hidden></ul>
+    </section>
+    <p class="sk-visually-hidden" data-sk="end-status" role="status"></p>
 
     <div class="sk-player-spinner" data-sk="spinner" hidden>
         <span class="sk-spin" data-spinner aria-hidden="true"></span>
@@ -134,6 +151,13 @@
                 <span class="lbl-short">Live</span>
             </button>
             <span class="grow"></span>
+            @* Autoplay (#490): a browser preference, so the module sets the state it stored. *@
+            <button type="button"
+                    class="sk-player-btn sk-autoplay"
+                    data-sk="autoplay"
+                    role="switch"
+                    aria-label="Autoplay"
+                    aria-checked="true"><span class="track" aria-hidden="true"><span class="thumb">@IslandIcon.Svg("PlayArrow")</span></span></button>
             <div class="sk-player-menu-anchor">
                 <button type="button"
                         class="sk-pill"
@@ -203,10 +227,13 @@
 
     private readonly string SpeedMenuId = $"sk-speed-{Guid.NewGuid():N}";
     private readonly string ChapterPopoverTitleId = $"sk-chapter-popover-{Guid.NewGuid():N}";
+    private readonly string EndHeadingId = $"sk-end-heading-{Guid.NewGuid():N}";
+    private readonly string EndNextId = $"sk-end-next-{Guid.NewGuid():N}";
     private ElementReference _root;
     private StatsPanel? _stats;
     private DotNetObjectReference<VideoPlayer>? _self;
     private RecordingView? _loaded;
+    private EndCardView? _upNext;
     private bool _ready;
     private bool _theater;
     private bool _theaterAvailable = true;
@@ -234,6 +261,9 @@
     /// so a same-recording update never starts playback again.
     /// </summary>
     [Parameter] public bool Autoplay { get; set; }
+
+    /// <summary>What the end card offers when this recording ends; null shows no card.</summary>
+    [Parameter] public EndCardView? UpNext { get; set; }
 
     private string Max => Math.Max(0, Recording.DurationSec).ToString("0.###", CultureInfo.InvariantCulture);
 
@@ -269,8 +299,15 @@
             await CallAsync("setTheaterAvailable", _theaterAvailable);
         }
 
+        bool upNextChanged = !Equals(_upNext, UpNext);
+        _upNext = UpNext;
         if (ReferenceEquals(_loaded, Recording))
+        {
+            // Another recording arrived, went or was seen; the open one did not change.
+            if (upNextChanged)
+                await CallAsync("setUpNext", Recording.Id, UpNext);
             return;
+        }
 
         bool sameRecording = string.Equals(_loaded.Id, Recording.Id, StringComparison.Ordinal);
         _loaded = Recording;
@@ -293,6 +330,7 @@
         try
         {
             _loaded = Recording;
+            _upNext = UpNext;
             await Islands.BootAsync(JS, Island, _root, _self, ToPayload(Recording));
             if (_disposed)
             {
@@ -377,6 +415,10 @@
         },
         durationSec = recording.DurationSec,
         resumeSec = recording.ResumeSec,
+        // Sent back by the page-hide flush, which drops the write when it is no longer who is
+        // signed in (ADR-0025). The page's own viewer, never anyone else's.
+        viewer = Viewer.Value.Key,
+        upNext = UpNext,
         autoplay = Autoplay,
         statsOpen = StatsOpen,
         theater = Preferences.Theater,
@@ -414,12 +456,17 @@
     /// </summary>
     [JSInvokable]
     public Task SaveProgress(string recordingId, double positionSec) =>
-        Progress.SetAsync(recordingId, positionSec, CancellationToken.None);
+        Viewing.SavePositionAsync(Viewer.Value, recordingId, positionSec);
 
-    /// <summary>Ended, replay, or a position near the end: drop the stored position.</summary>
+    /// <summary>Playback reached the end: the recording is seen.</summary>
+    [JSInvokable]
+    public Task ReachedEnd(string recordingId, double positionSec) =>
+        Viewing.ReachedEndAsync(Viewer.Value, recordingId, positionSec);
+
+    /// <summary>Replay, or back at the live edge: drop the stored position.</summary>
     [JSInvokable]
     public Task ClearProgress(string recordingId) =>
-        Progress.ClearAsync(recordingId, CancellationToken.None);
+        Viewing.ClearPositionAsync(Viewer.Value, recordingId);
 
     /// <summary>Persists a theater toggle made from the player button or the T shortcut.</summary>
     [JSInvokable]

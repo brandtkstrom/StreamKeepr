@@ -514,6 +514,43 @@ mark.sk-mark { background: var(--highlight); color: var(--highlight-contrast-tex
 .sk-player-action.filled { background: var(--player-accent); color: var(--player-background); box-shadow: var(--elevation-4); }
 .sk-player-action.text:hover { background: color-mix(in srgb, var(--player-text) calc(var(--hover-opacity) * 100%), transparent); }
 
+/* End card (#490): over the ended frame, between the title strip and the control bar, which
+   both stay usable. It scrolls when a small player cannot hold it. */
+.sk-end-card {
+  position: absolute; inset: 0; box-sizing: border-box; display: flex; flex-direction: column; align-items: center;
+  gap: var(--space-3); padding: 64px var(--space-4) calc(var(--control-bar-height) + 40px); overflow-y: auto;
+  background: color-mix(in srgb, var(--player-background) 84%, transparent); color: var(--player-text); cursor: auto;
+}
+/* Auto margins centre the content and, unlike justify-content, keep its top reachable when it scrolls. */
+.sk-end-card > :first-child { margin-top: auto; }
+.sk-end-card::after { content: ""; margin-bottom: auto; }
+.sk-end-card .hd { margin-bottom: 0; font: var(--text-subtitle1); letter-spacing: var(--text-subtitle1-letter-spacing); text-align: center; }
+.sk-end-card .count { color: var(--player-accent); font-variant-numeric: tabular-nums; }
+.sk-end-card .next, .sk-end-card .suggestions a {
+  display: flex; align-items: center; gap: var(--space-3); min-width: 0; max-width: 100%; color: var(--player-text); text-decoration: none;
+}
+.sk-end-card img { flex: none; width: 128px; aspect-ratio: 16 / 9; object-fit: cover; border-radius: var(--radius-sm); }
+.sk-end-card .text { display: flex; flex-direction: column; min-width: 0; }
+.sk-end-card .text b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: var(--text-body1); font-weight: 500; }
+.sk-end-card .meta { color: color-mix(in srgb, var(--player-text) 84%, transparent); font: var(--text-caption); letter-spacing: var(--text-caption-letter-spacing); }
+.sk-end-card .actions { display: flex; flex-wrap: wrap; justify-content: center; gap: var(--space-2); }
+.sk-end-card .suggestions { display: flex; flex-direction: column; gap: var(--space-1); max-width: 100%; margin: 0; padding: 0; list-style: none; }
+.sk-end-card .suggestions a { padding: var(--space-1) var(--space-2); border-radius: var(--radius-sm); }
+.sk-end-card .suggestions a:hover { background: color-mix(in srgb, var(--player-text) calc(var(--hover-opacity) * 100%), transparent); }
+.sk-end-card .suggestions img { width: 80px; }
+@container (max-width: 599.98px) {
+  .sk-end-card { gap: var(--space-2); padding-top: var(--space-2); }
+  .sk-end-card img, .sk-end-card .suggestions img { width: 64px; }
+  .sk-player:has(> .sk-end-card:not([hidden])) > .sk-player-top { display: none; }
+}
+
+/* Autoplay: a small switch in the control bar, its thumb the play glyph. */
+.sk-autoplay .track { display: flex; width: 32px; height: 16px; border-radius: var(--radius-full); background: color-mix(in srgb, var(--player-text) 40%, transparent); }
+.sk-autoplay .thumb { display: grid; place-items: center; width: 16px; height: 16px; border-radius: var(--radius-full); background: var(--player-text); color: var(--player-background); transition: transform 120ms; }
+.sk-player .sk-autoplay svg[data-icon] { width: 14px; height: 14px; }
+.sk-autoplay[aria-checked="true"] .track { background: color-mix(in srgb, var(--player-accent) 48%, transparent); }
+.sk-autoplay[aria-checked="true"] .thumb { transform: translateX(16px); background: var(--player-accent); }
+
 /* Seek: a 4px track at 24% player-text, buffered in player-buffered, played and the 14px knob in
    player-accent. Chapter boundaries are tall tertiary notches, so a scrub reveals the session's
    structure; the live-edge tick stays rec. A 28px band keeps the slider touchable. */
@@ -661,6 +698,7 @@ mark.sk-mark { background: var(--highlight); color: var(--highlight-contrast-tex
   .sk-player-center { transition: none; }
   .sk-player-center:hover, .sk-player-center:active { transform: translate(-50%, -50%); }
   .sk-player-chip.rec .dot { animation: none; }
+  .sk-autoplay .thumb { transition: none; }
   .sk-player-spinner .sk-spin { animation-duration: 2400ms; }
 }
 

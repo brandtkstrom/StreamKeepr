@@ -7,8 +7,13 @@ namespace StreamKeepr.E2E;
 [Trait("Category", "E2E")]
 public sealed class ExpiringSoonJourneyTests : IAsyncLifetime
 {
-    // Retention and Keep change stored state, so this class owns a disposable app.
-    private readonly MockAppFixture _app = new("expiring");
+    // Retention and Keep change stored state, so this class owns a disposable app. The timed feed is
+    // off because it reopens, ends and deletes finished recordings, which moves cards in and out of
+    // the row while the test counts them.
+    private readonly MockAppFixture _app = new("expiring", new Dictionary<string, string>
+    {
+        ["Mock__Feed__Enabled"] = "false",
+    });
 
     public Task InitializeAsync() => _app.InitializeAsync();
 

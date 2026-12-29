@@ -48,6 +48,38 @@ public sealed class HomePlayerTests
     }
 
     [Fact]
+    public async Task The_player_is_told_what_is_up_next_and_again_only_when_that_changes()
+    {
+        await using BunitContext context = CreateContext(out _, out TestLibraryView view);
+        RecordingView open = view.FindById["r1"];
+        RecordingView next = open with { Id = "r9", Title = "Ninth", StreamId = "999" };
+        view.UpNextById["r1"] = new UpNextView(next, []);
+
+        IRenderedComponent<Home> cut = context.Render<Home>(p => p.Add(c => c.RecordingId, "r1"));
+
+        IslandCall init = Assert.Single(context.IslandCalls(Player), call => call.Verb == "boot");
+        JsonElement offered = init.Json(1).GetProperty("upNext").GetProperty("next");
+        Assert.Equal("Ninth", offered.GetProperty("title").GetString());
+        // The next recording's own watch URL, carrying the one-shot play intent.
+        string href = offered.GetProperty("href").GetString()!;
+        Assert.StartsWith(next.AddressPath, href, StringComparison.Ordinal);
+        Assert.Contains("autoplay", href, StringComparison.Ordinal);
+        Assert.Equal("signed-out", init.Json(1).GetProperty("viewer").GetString());
+
+        await cut.InvokeAsync(view.RaiseChanged);
+        Assert.DoesNotContain(context.IslandCalls(Player), call => call.Verb == "setUpNext");
+
+        view.UpNextById["r1"] = new UpNextView(null, [next]);
+        await cut.InvokeAsync(view.RaiseChanged);
+        cut.WaitForAssertion(() =>
+        {
+            IslandCall update = Assert.Single(context.IslandCalls(Player), call => call.Verb == "setUpNext");
+            Assert.Equal("r1", update.Arguments[0]);
+            Assert.Equal("r9", Assert.Single(((EndCardView)update.Arguments[1]!).Suggestions).Id);
+        });
+    }
+
+    [Fact]
     public async Task The_canonical_route_picks_the_recording_by_stream_id_and_ignores_the_channel()
     {
         await using BunitContext context = CreateContext(out _);
@@ -401,7 +433,8 @@ public sealed class HomePlayerTests
             context.AddAuthorization().SetAuthorized("mock_admin");
         else
             context.AddAuthorization().SetNotAuthorized();
-        context.Services.AddSingleton<IProgressStore>(new TestProgressStore());
+        context.Services.AddSingleton<IViewingStore>(new TestViewingStore());
+        context.Services.AddScoped<CurrentViewer>();
         context.Services.AddSingleton<ILibraryView>(view);
 
         // Production defaults: chat capture and third-party emotes are off.

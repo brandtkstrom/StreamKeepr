@@ -15,7 +15,7 @@ internal static class MockMedia
     public const string TemplateInit = "init_001.mp4";
     public const string Thumbnail = "thumb.jpg";
 
-    // Longer than the 30 s resume end margin (ProgressStore.EndMargin) so a mock recording can
+    // Longer than the 30 s resume end margin (ViewingStore.EndMargin) so a mock recording can
     // keep a watch position; at 320x180 and 15 fps the clip stays small and quick to generate.
     private const int ClipSeconds = 60;
 

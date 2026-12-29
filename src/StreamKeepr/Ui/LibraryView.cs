@@ -12,13 +12,15 @@ namespace StreamKeepr.Ui;
 /// </summary>
 public sealed class LibraryView : ILibraryView
 {
+    private const int MaxSuggestions = 3;
     private static readonly TimeSpan Throttle = TimeSpan.FromMilliseconds(500);
 
     private readonly RecordingLibrary _library;
     private readonly ChannelStore _channels;
     private readonly DvrStatus _dvrStatus;
     private readonly IStorageMonitor _storage;
-    private readonly IProgressStore _progress;
+    private readonly IViewingStore _viewing;
+    private readonly CurrentViewer _viewer;
     private readonly IRetention _retention;
     private readonly TimeProvider _clock;
     private readonly object _gate = new();
@@ -37,7 +39,8 @@ public sealed class LibraryView : ILibraryView
         ChannelStore channels,
         DvrStatus dvrStatus,
         IStorageMonitor storage,
-        IProgressStore progress,
+        IViewingStore viewing,
+        CurrentViewer viewer,
         IRetention retention,
         TimeProvider clock)
     {
@@ -45,7 +48,8 @@ public sealed class LibraryView : ILibraryView
         ArgumentNullException.ThrowIfNull(channels);
         ArgumentNullException.ThrowIfNull(dvrStatus);
         ArgumentNullException.ThrowIfNull(storage);
-        ArgumentNullException.ThrowIfNull(progress);
+        ArgumentNullException.ThrowIfNull(viewing);
+        ArgumentNullException.ThrowIfNull(viewer);
         ArgumentNullException.ThrowIfNull(retention);
         ArgumentNullException.ThrowIfNull(clock);
 
@@ -53,7 +57,8 @@ public sealed class LibraryView : ILibraryView
         _channels = channels;
         _dvrStatus = dvrStatus;
         _storage = storage;
-        _progress = progress;
+        _viewing = viewing;
+        _viewer = viewer;
         _retention = retention;
         _clock = clock;
 
@@ -64,7 +69,7 @@ public sealed class LibraryView : ILibraryView
         _channels.Changed += OnSourceChanged;
         _dvrStatus.Changed += OnSourceChanged;
         _storage.Changed += OnSourceChanged;
-        _progress.Changed += OnSourceChanged;
+        _viewing.Changed += OnSourceChanged;
         _retention.Changed += OnSourceChanged;
     }
 
@@ -154,8 +159,7 @@ public sealed class LibraryView : ILibraryView
 
         lock (_gate)
         {
-            RecordingView candidate = BuildRecording(
-                summary, _clock.GetUtcNow(), _dvrStatus.Current, _progress, _retention, _channels);
+            RecordingView candidate = BuildRecording(summary, _clock.GetUtcNow(), _dvrStatus.Current);
 
             if (_recordingsById.TryGetValue(id, out RecordingView? existing) &&
                 Equivalent(existing, candidate))
@@ -167,6 +171,36 @@ public sealed class LibraryView : ILibraryView
             // Keep the cache warm so the next rebuild can reuse this instance.
             _recordingsById[id] = candidate;
             return candidate;
+        }
+    }
+
+    public UpNextView UpNext(string recordingId)
+    {
+        ArgumentNullException.ThrowIfNull(recordingId);
+        if (Find(recordingId) is not { } open)
+            return new UpNextView(null, []);
+
+        lock (_gate)
+        {
+            RecordingView[] unseen = _recordingsByChannel.Values
+                .SelectMany(recordings => recordings)
+                .Where(recording => !recording.IsSeen && recording.Id != open.Id)
+                .ToArray();
+
+            RecordingView? next = unseen
+                .Where(recording => recording.StreamerLogin == open.StreamerLogin && recording.StartedAt > open.StartedAt)
+                .OrderBy(recording => recording.StartedAt)
+                .ThenBy(recording => recording.Id, StringComparer.Ordinal)
+                .FirstOrDefault();
+            if (next is not null)
+                return new UpNextView(next, []);
+
+            return new UpNextView(null, unseen
+                .OrderByDescending(recording => recording.ResumeSec > 0)
+                .ThenByDescending(recording => recording.StartedAt)
+                .ThenBy(recording => recording.Id, StringComparer.Ordinal)
+                .Take(MaxSuggestions)
+                .ToArray());
         }
     }
 
@@ -190,7 +224,7 @@ public sealed class LibraryView : ILibraryView
         _channels.Changed -= OnSourceChanged;
         _dvrStatus.Changed -= OnSourceChanged;
         _storage.Changed -= OnSourceChanged;
-        _progress.Changed -= OnSourceChanged;
+        _viewing.Changed -= OnSourceChanged;
         _retention.Changed -= OnSourceChanged;
         timer?.Dispose();
     }
@@ -252,7 +286,7 @@ public sealed class LibraryView : ILibraryView
 
         foreach (RecordingSummary summary in _library.All)
         {
-            RecordingView candidate = BuildRecording(summary, now, status, _progress, _retention, _channels);
+            RecordingView candidate = BuildRecording(summary, now, status);
             if (_recordingsById.TryGetValue(summary.Id, out RecordingView? existing) &&
                 Equivalent(existing, candidate))
             {
@@ -305,15 +339,12 @@ public sealed class LibraryView : ILibraryView
         return changed;
     }
 
-    private static RecordingView BuildRecording(
+    private RecordingView BuildRecording(
         RecordingSummary summary,
         DateTimeOffset now,
-        IReadOnlyDictionary<string, DvrSnapshot> status,
-        IProgressStore progress,
-        IRetention retention,
-        ChannelStore channels)
+        IReadOnlyDictionary<string, DvrSnapshot> status)
     {
-        (bool isKept, bool keptByChannel) = channels.KeptState(summary);
+        (bool isKept, bool keptByChannel) = _channels.KeptState(summary);
         bool hasActiveJob = summary.IsRecording &&
             status.TryGetValue(summary.Channel, out DvrSnapshot? snapshot) &&
             snapshot.ActiveJob is { } job &&
@@ -340,15 +371,16 @@ public sealed class LibraryView : ILibraryView
             summary.ThumbnailUrl,
             summary.PlaylistUrl,
             // Live recordings resume too: a viewer who left the live edge has a position.
-            ResumeSec: progress.Get(summary.Id),
+            ResumeSec: _viewing.ResumePosition(_viewer.Value, summary.Id),
             summary.Chapters,
             summary.HasChat,
-            retention.ExpiryOf(summary),
+            _retention.ExpiryOf(summary),
             // Kept by its own flag or by its channel (ADR-0018); the view says which only so the
             // Keep control can explain why it is disabled.
             isKept,
             keptByChannel,
-            StreamId: summary.StreamId);
+            StreamId: summary.StreamId,
+            IsSeen: _viewing.IsSeen(_viewer.Value, summary.Id));
     }
 
     private static StreamerView BuildStreamer(
@@ -490,6 +522,7 @@ public sealed class LibraryView : ILibraryView
         left.ThumbnailUrl == right.ThumbnailUrl &&
         left.PlaylistUrl == right.PlaylistUrl &&
         left.ResumeSec == right.ResumeSec &&
+        left.IsSeen == right.IsSeen &&
         left.ExpiresAt == right.ExpiresAt &&
         left.IsKept == right.IsKept &&
         left.IsKeptByChannel == right.IsKeptByChannel &&

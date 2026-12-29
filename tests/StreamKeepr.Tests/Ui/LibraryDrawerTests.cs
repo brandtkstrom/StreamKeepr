@@ -643,7 +643,8 @@ public sealed class LibraryDrawerTests
         context.Services.AddSingleton<IChannelsView>(new TestChannelsView());
         context.Services.AddSingleton<IRecordingAdmin>(new TestRecordingAdmin());
         context.Services.AddSingleton<StreamKeepr.Infrastructure.Storage.IAudioOnlyAvailability>(new TestAudioOnlyAvailability());
-        context.Services.AddSingleton<IProgressStore>(new TestProgressStore());
+        context.Services.AddSingleton<IViewingStore>(new TestViewingStore());
+        context.Services.AddScoped<CurrentViewer>();
         context.Services.AddSingleton<TimeProvider>(new FakeTimeProvider(Now));
         context.Services.AddSingleton<ILibraryView>(view);
         context.Services.AddScoped<UiPreferences>();
@@ -717,6 +718,12 @@ internal sealed class TestLibraryView : ILibraryView
 
     public Dictionary<string, RecordingView> FindById { get; } =
         new(StringComparer.Ordinal);
+
+    /// <summary>What follows each recording; nothing by default.</summary>
+    public Dictionary<string, UpNextView> UpNextById { get; } = new(StringComparer.Ordinal);
+
+    public UpNextView UpNext(string recordingId) =>
+        UpNextById.GetValueOrDefault(recordingId) ?? new UpNextView(null, []);
 
     public StorageView Storage { get; set; } = new(50L * 1024 * 1024 * 1024, 100L * 1024 * 1024 * 1024);
 

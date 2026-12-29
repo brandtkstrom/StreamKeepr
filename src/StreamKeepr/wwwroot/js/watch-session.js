@@ -1,14 +1,14 @@
 // The watch session for the recording player (player contract §8): what a viewer's position is
 // worth remembering, and when. The player reports what happens; this module decides when a position
-// is saved through the circuit, cleared, or flushed over HTTP with keepalive, and owns the listeners
+// is saved through the circuit, cleared, reported as the end, or flushed over HTTP with keepalive, and owns the listeners
 // that flush when the page is hidden. Nothing high-frequency crosses the circuit.
 
 import { isLiveState } from "/js/recording-state.js";
 
 export const SAVE_INTERVAL_MS = 15_000;
 export const FLUSH_SKIP_MS = 2_000;
-// Mirrors ProgressStore.EndMargin (the source of truth, which enforces the same rule).
-export const END_MARGIN_SEC = 30;
+// Two positions closer than this are the same place: nothing new to tell the server.
+const SAME_POSITION_SEC = 0.5;
 
 // Mirrors ProgressEndpoint.Route (the source of truth): PUT /api/recordings/{id}/progress.
 export function progressUrl(recordingId) {
@@ -19,36 +19,47 @@ export function progressUrl(recordingId) {
  * value `player-engine.js` maps to its own live-edge seek target. */
 export const LIVE_EDGE = "live-edge";
 
+/** Where {@link openPlan} sends an open session that autoplay reached: its beginning, not the edge.
+ * Explicit, because without a position the engine opens a live source at the edge. */
+export const RECORDING_START = "recording-start";
+
 /**
  * Where a recording opens and whether it plays. A resume position wins; without one a live
  * capture opens at the live edge and a finished recording at the start. Only a library selection
  * (an explicit `autoplay: true`) plays; the engine starts it once, after loadedmetadata has
- * applied the position, so playback never begins at 0 and then jumps.
+ * applied the position, so playback never begins at 0 and then jumps. An open session reached by
+ * a handover (#490) opens at its beginning, so the viewer misses none of the broadcast.
  *
  * @param {{ state: string, resumeSec?: number | null, autoplay?: boolean }} view
- * @returns {{ live: boolean, startAt: number | typeof LIVE_EDGE | null, autoplay: boolean }}
+ * @param {{ handover?: boolean }} [how]
+ * @returns {{ live: boolean, startAt: number | typeof LIVE_EDGE | typeof RECORDING_START | null, autoplay: boolean }}
  */
-export function openPlan({ state, resumeSec, autoplay }) {
+export function openPlan({ state, resumeSec, autoplay }, { handover = false } = {}) {
   const live = isLiveState(state);
   const resume = typeof resumeSec === "number" && Number.isFinite(resumeSec) && resumeSec > 0 ? resumeSec : null;
-  return { live, startAt: resume ?? (live ? LIVE_EDGE : null), autoplay: autoplay === true };
+  return { live, startAt: resume ?? (live ? (handover ? RECORDING_START : LIVE_EDGE) : null), autoplay: autoplay === true };
 }
 
 /**
  * @param {object} options
  * @param {(recordingId: string, seconds: number) => unknown} options.save circuit save (SaveProgress)
  * @param {(recordingId: string) => unknown} options.clear circuit clear (ClearProgress)
+ * @param {(recordingId: string, seconds: number) => unknown} options.reachedEnd circuit report (ReachedEnd)
  * @param {(url: string, init: RequestInit) => unknown} [options.fetch] keepalive transport
  * @param {() => number} [options.now]
  */
 export function createWatchSession({
   save,
   clear,
+  reachedEnd,
   fetch = globalThis.fetch,
   now = () => Date.now(),
 }) {
-  let source = null; // { recordingId, position(), duration(), live(), following() }
+  let source = null; // { recordingId, viewer, position(), duration(), live(), following() }
   let lastWrite = -Infinity;
+  // The last position the server is known to have for this recording. Sending it again could undo
+  // what the viewer did since: a flush from the end would re-mark a recording marked unseen.
+  let delivered = null;
   let timer = 0;
   let listeners = null; // AbortController while listening
   let disposed = false;
@@ -62,30 +73,38 @@ export function createWatchSession({
     // Unknown duration (still loading, or a pause fired while switching recordings): skip.
     // Clearing here would wipe a stored resume position the viewer never moved past.
     if (!Number.isFinite(position) || !Number.isFinite(duration) || duration <= 0) return null;
-    // While live the edge sits inside the end margin, so a position behind it is always kept.
-    if (!source.live() && position >= duration - END_MARGIN_SEC) return "clear";
+    // Being near the end is the server's call (ViewingStore.EndMargin): it marks the recording seen.
     return Math.max(0, position);
   }
 
   function write() {
     if (!eligible()) return;
-    const decision = decide();
-    if (decision === null) return;
+    const position = decide();
+    if (position === null || isDelivered(position)) return;
     const recordingId = source.recordingId;
-    lastWrite = now();
-    if (decision === "clear") send(() => clear(recordingId));
-    else send(() => save(recordingId, decision));
+    send(() => save(recordingId, position), position);
   }
+
+  const isDelivered = (position) => delivered !== null && Math.abs(position - delivered) < SAME_POSITION_SEC;
 
   // A circuit call during teardown rejects (the circuit is gone, which is exactly when the page is
   // being hidden). The next save covers it, so it is worth a debug line, not an unhandled rejection.
-  function send(call) {
-    try {
-      Promise.resolve(call())?.catch?.((error) =>
-        console.debug("Stream Keepr: watch position update failed.", error),
-      );
-    } catch (error) {
+  // `position` is what the server will hold once the call lands, or null for none.
+  function send(call, position = null) {
+    const target = source;
+    lastWrite = now();
+    delivered = null;
+    const failed = (error) => {
+      // Nothing reached the server, so the flush must not treat this write as recent.
+      if (source === target) lastWrite = -Infinity;
       console.debug("Stream Keepr: watch position update failed.", error);
+    };
+    try {
+      Promise.resolve(call()).then(() => {
+        if (source === target) delivered = position;
+      }, failed);
+    } catch (error) {
+      failed(error);
     }
   }
 
@@ -118,6 +137,7 @@ export function createWatchSession({
       stopTimer();
       source = next;
       lastWrite = -Infinity;
+      delivered = null;
     },
 
     /** Runs the cadence while playing; each tick writes only when eligible, so a seek off the
@@ -136,19 +156,18 @@ export function createWatchSession({
       stopTimer();
       if (!source) return;
       const recordingId = source.recordingId;
-      lastWrite = now();
-      send(() => clear(recordingId));
+      const position = source.position();
+      send(() => reachedEnd(recordingId, position), position);
     },
 
     /**
      * The viewer returned to the live edge: the next open starts there anyway, so the stored
      * position goes. Called once per return, not while staying at the edge, so a position
-     * another viewer saves meanwhile survives until someone next returns.
+     * saved from another tab or device meanwhile survives until the viewer next returns.
      */
     rejoinedLive() {
       if (!source) return;
       const recordingId = source.recordingId;
-      lastWrite = now();
       send(() => clear(recordingId));
     },
 
@@ -156,13 +175,13 @@ export function createWatchSession({
     restarted() {
       if (!eligible()) return;
       const recordingId = source.recordingId;
-      lastWrite = now();
       send(() => clear(recordingId));
     },
 
     /**
      * Keepalive flush for page hide, route change, and dispose. The server applies the
-     * same clamp and end rule (none while live), so a position near the end clears there too.
+     * clamp and the end rule (none while live), so a position near the end marks it seen there,
+     * and drops the write when the request's sign-in is not the viewer the page was opened as.
      */
     flush() {
       if (!eligible() || now() - lastWrite < FLUSH_SKIP_MS || typeof fetch !== "function") return;
@@ -172,13 +191,14 @@ export function createWatchSession({
         const position = source.position();
         const duration = source.duration();
         if (!Number.isFinite(position) || !Number.isFinite(duration) || duration <= 0) return;
+        if (isDelivered(position)) return;
         // Stamped before the attempt on purpose: a page that hides repeatedly must not re-send, and
         // a lost flush is covered by the next save (the server applies the same clamp and end rule).
         lastWrite = now();
         const sent = fetch(progressUrl(source.recordingId), {
           method: "PUT",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ positionSec: Math.max(0, position) }),
+          body: JSON.stringify({ positionSec: Math.max(0, position), viewer: source.viewer }),
           keepalive: true,
         });
         // A deleted recording answers 404 and the page may be going away; the next save

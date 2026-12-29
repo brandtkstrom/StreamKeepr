@@ -3,7 +3,7 @@
 // transitions, buffering/spinner timing, and all playback mutations on <video>.
 // VideoPlayer.razor.js owns the DOM chrome, preferences persistence, .NET bridge, and sk:* events.
 
-import { LIVE_EDGE } from "/js/watch-session.js";
+import { LIVE_EDGE, RECORDING_START } from "/js/watch-session.js";
 
 // Defaults plus the contract's overrides. The stitched playlist targets 12 s segments, so one
 // target duration behind the end is the live edge.
@@ -47,9 +47,10 @@ const PLAYABLE_BUFFER_SEC = 0.5;
 const LIVE_EDGE_SEEK = Symbol("live edge");
 const NATIVE_HLS = "application/vnd.apple.mpegurl";
 
-/** The seek target for an open plan's `startAt`: the live sentinel, a resume position, or the start. */
+/** The seek target for an open plan's `startAt`: the live edge, a resume position, or the start. */
 function openAt(startAt) {
   if (startAt === LIVE_EDGE) return LIVE_EDGE_SEEK;
+  if (startAt === RECORDING_START) return 0;
   return Number.isFinite(startAt) && startAt > 0 ? startAt : null;
 }
 
@@ -587,7 +588,7 @@ export function createPlayerEngine(
   return {
     /**
      * Opens a playlist where the watch session decided (`openPlan` in watch-session.js): `startAt`
-     * is a resume position in seconds, {@link LIVE_EDGE}, or null for the start. Anything else —
+     * is a resume position in seconds, {@link LIVE_EDGE}, {@link RECORDING_START}, or null for the start. Anything else —
      * zero, a negative, a non-number — opens at the start: the engine validates its own boundary
      * instead of trusting a caller to have done it. `autoplay` plays once, after loadedmetadata.
      */
@@ -614,14 +615,15 @@ export function createPlayerEngine(
       await start(at);
     },
 
-    setLive(nowLive) {
+    /** `resume` plays a session that reopened after the viewer had reached its end. */
+    setLive(nowLive, { resume = false } = {}) {
       if (disposed || !playlistUrl) return;
       const nextLive = Boolean(nowLive);
       if (nextLive && !live) {
         // VOD->live: a finished session reopened. Reload the same playlist where the viewer
         // is, keeping play/pause; Jump to live is theirs to press.
         live = true;
-        playWhenReady = !video.paused && !video.ended;
+        playWhenReady = resume || (!video.paused && !video.ended);
         void start(video.currentTime);
       } else if (!nextLive && live) {
         networkUnhealthy = false;

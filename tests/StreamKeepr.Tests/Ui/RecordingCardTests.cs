@@ -113,6 +113,21 @@ public sealed class RecordingCardTests
             .Select(text => text.Data)).Trim();
 
     [Fact]
+    public async Task A_seen_recording_is_labelled_and_says_so_in_its_name()
+    {
+        await using BunitContext context = CreateContext();
+        RecordingView recording = Recording("r1", RecordingState.Partial, title: "Practice");
+
+        IRenderedComponent<RecordingCard> unseen = Render(context, recording);
+        Assert.Empty(unseen.FindAll("[data-seen-badge]"));
+        Assert.DoesNotContain("seen", AccessibleName(unseen.Find("a[data-recording-id]")), StringComparison.Ordinal);
+
+        IRenderedComponent<RecordingCard> seen = Render(context, recording with { IsSeen = true });
+        Assert.Contains("Seen", seen.Find("[data-seen-badge]").TextContent, StringComparison.Ordinal);
+        Assert.Contains(", seen", AccessibleName(seen.Find("a[data-recording-id]")), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task The_keep_action_is_part_of_the_card_beside_its_link_and_names_the_next_action()
     {
         await using BunitContext context = CreateContext();

@@ -1,3 +1,4 @@
+using StreamKeepr.Infrastructure.Storage;
 using System.Net;
 using AspNet.Security.OAuth.Twitch;
 using Microsoft.AspNetCore.Authentication;
@@ -86,6 +87,9 @@ public sealed class TwitchSignInTests
 
         var ticket = DecryptTicket(harness, result.AuthCookieValue!);
         Assert.Equal(AdminAuthHarness.Start.AddDays(7), ticket.Properties.ExpiresUtc);
+
+        // Viewing state is kept by the Twitch user id, never the login (ADR-0025).
+        Assert.Equal(Viewer.Person("123456"), Viewer.Of(ticket.Principal));
 
         Assert.DoesNotContain(result.SetCookies,
             cookie => cookie.Contains(TwitchOAuthStub.AccessToken, StringComparison.Ordinal));

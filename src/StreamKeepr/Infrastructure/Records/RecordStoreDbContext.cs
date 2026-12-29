@@ -36,6 +36,10 @@ public sealed class RecordStoreDbContext(DbContextOptions<RecordStoreDbContext> 
 
     public DbSet<ResumePositionRow> ResumePositions => Set<ResumePositionRow>();
 
+    public DbSet<SeenRecordingRow> SeenRecordings => Set<SeenRecordingRow>();
+
+    public DbSet<UnclaimedResumePositionRow> UnclaimedResumePositions => Set<UnclaimedResumePositionRow>();
+
     public DbSet<AdminTokenRow> AdminTokens => Set<AdminTokenRow>();
 
     public DbSet<EventSubConduitRow> EventSubConduits => Set<EventSubConduitRow>();
@@ -172,9 +176,27 @@ public sealed class RecordStoreDbContext(DbContextOptions<RecordStoreDbContext> 
         modelBuilder.Entity<ResumePositionRow>(position =>
         {
             position.ToTable("ResumePositions");
+            position.HasKey(row => new { row.ViewerKey, row.SessionId });
+            position.HasOne<SessionRow>().WithMany()
+                .HasForeignKey(row => row.SessionId)
+                .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        modelBuilder.Entity<SeenRecordingRow>(seen =>
+        {
+            seen.ToTable("SeenRecordings");
+            seen.HasKey(row => new { row.ViewerKey, row.SessionId });
+            seen.HasOne<SessionRow>().WithMany()
+                .HasForeignKey(row => row.SessionId)
+                .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        modelBuilder.Entity<UnclaimedResumePositionRow>(position =>
+        {
+            position.ToTable("UnclaimedResumePositions");
             position.HasKey(row => row.SessionId);
             position.HasOne<SessionRow>().WithOne()
-                .HasForeignKey<ResumePositionRow>(row => row.SessionId)
+                .HasForeignKey<UnclaimedResumePositionRow>(row => row.SessionId)
                 .OnDelete(DeleteBehavior.Cascade);
         });
 

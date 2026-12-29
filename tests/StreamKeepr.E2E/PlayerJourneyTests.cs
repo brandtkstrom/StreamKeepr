@@ -1052,7 +1052,7 @@ public sealed class PlayerJourneyTests(MockAppFixture app)
                 await fetch(`/api/recordings/${id}/progress`, {
                     method: "PUT",
                     headers: { "Content-Type": "application/json" },
-                    body: JSON.stringify({ positionSec: 0 }),
+                    body: JSON.stringify({ positionSec: 0, viewer: "mock_admin" }),
                 });
             }
             """,

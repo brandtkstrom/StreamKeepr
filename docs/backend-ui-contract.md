@@ -27,7 +27,10 @@ public sealed record RecordingView(
     string? ThumbnailUrl, string PlaylistUrl, double? ResumeSec,
     IReadOnlyList<Chapter> Chapters, bool HasChat = false,
     DateTimeOffset? ExpiresAt = null, bool IsKept = false,
-    bool IsKeptByChannel = false);
+    bool IsKeptByChannel = false, string StreamId = "",
+    bool IsSeen = false);
+
+public sealed record UpNextView(RecordingView? Next, IReadOnlyList<RecordingView> Suggestions);
 
 public sealed record StorageView(long FreeBytes, long TotalBytes);
 
@@ -41,18 +44,21 @@ public interface ILibraryView : IDisposable
     IReadOnlyList<RecordingView> Recordings(string streamerLogin, LibraryQuery query);
     IReadOnlyList<RecordingView> AllRecordings(LibraryQuery query);
     RecordingView? Find(string id);
+    UpNextView UpNext(string recordingId);
     StorageView Storage { get; }
 }
 ```
 
-- Scoped: one per circuit; subscribes to `RecordingLibrary.Changed`, `ChannelStore.Changed`, `DvrStatus.Changed`, `StorageMonitor.Changed`, and `ProgressStore.Changed`; throttles `Changed` to at most every 500 ms; unsubscribes on dispose.
+- Scoped: one per circuit; subscribes to `RecordingLibrary.Changed`, `ChannelStore.Changed`, `DvrStatus.Changed`, `StorageMonitor.Changed`, and `IViewingStore.Changed`; throttles `Changed` to at most every 500 ms; unsubscribes on dispose.
 - `AllRecordings` merges every streamer's recordings that match the query, in the query's recording order (ties by `Id`); the Home rows read the Recording and Saved sets from it (#182, `docs/library-contract.md` §10). This is additive.
 - `ILibraryView` also exposes `bool IsLoaded` so the drawer can gate its skeleton rows without reading `RecordingLibrary` directly. This is additive to the view-model contract.
 - `Streamers` includes streamers with at least one recording. A watched channel with zero recordings appears in `ChannelsView`, not the library. `LastRecordedAt` is nullable for safety.
 - `RecordingView.DurationSec`: complete sessions use the manifest/index duration; recording/reconnecting sessions use elapsed time since `StartedAt` (non-negative).
 - `SizeBytes` is null while recording; otherwise media bytes.
 - `PlaylistUrl` is `/media/{channel}/{id}/index.m3u8`.
-- `ResumeSec` is the recording's resume position, or null when it has none. Recording/reconnecting sessions have one once a viewer leaves the live edge; complete sessions never hold one within 30 s of the end.
+- `UpNext` returns what follows a recording for the page's viewer: `Next` is the unseen recording on the same channel with the earliest later start, open or complete. Without one, `Suggestions` holds up to three unseen recordings from any channel, those with a resume position first, newest first in each group. Search, filter and sort never apply.
+- `IsSeen` is whether the page's viewer has seen the recording; a change counts as a change of the view.
+- `ResumeSec` is the page's viewer's resume position, or null when it has none. Recording/reconnecting sessions have one once a viewer leaves the live edge; complete sessions never hold one within 30 s of the end.
 - `HasChat` is true when the session has a chat row in the record store; it gates the chat pane.
 
 ### State derivation
@@ -175,27 +181,36 @@ public interface IConnectionStatusView : IDisposable
 - Body: `{"v":1,"recordingId":"…","state":"recording"|"complete","mediaDurationSec":…,"wallDurationSec":…,"pieces":[{"wallStart":0,"mediaStart":0,"seconds":…}, …],"mediaGaps":[{"kind":"unrecorded"|"ad","wallStart":…,"mediaAt":…,"seconds":…}, …]}`. Seconds are rounded to 0.1 s; `wallDurationSec` matches `/viewers`' `durationSec`. Both arrays are in media order and empty for a recording without media. It is never called `gaps`, which is chat replay's field.
 - The body is `RecordingTimeline` (session-store contract §7.4) serialized; the endpoint adds no rules of its own.
 
-## 4. Progress store
+## 4. Viewing state
 
 ```csharp
-public sealed record ProgressRequest(double PositionSec);
+public sealed record ProgressRequest(double PositionSec, string Viewer);
 
-public interface IProgressStore
+public interface IViewingStore
 {
     event Action? Changed;
-    double? Get(string recordingId);
-    Task SetAsync(string recordingId, double positionSec, CancellationToken ct);
-    Task ClearAsync(string recordingId, CancellationToken ct);
+    double? ResumePosition(Viewer viewer, string recordingId);
+    bool IsSeen(Viewer viewer, string recordingId);
+    Task SavePositionAsync(Viewer viewer, string recordingId, double positionSec);
+    Task ClearPositionAsync(Viewer viewer, string recordingId);
+    Task ReachedEndAsync(Viewer viewer, string recordingId, double positionSec);
+    Task SetSeenAsync(Viewer viewer, string recordingId, bool seen);
+    Task ForgetAsync(string recordingId);
+    Task ClaimAsync(Viewer viewer);
 }
 ```
 
-- Storage: the record store's `ResumePositions` table (ADR-0014, #318), one row per session with its position and update time. `progress.json` is neither read nor written; a leftover one is logged once at startup as ignored.
-- Load at startup into an in-memory projection; rows that are negative or not finite are skipped, and an unreadable store logs and starts empty.
-- Reads are synchronous from the projection. Each change updates the projection, raises `Changed`, then writes its row through (upsert or delete), one write at a time in change order. A failed write logs a warning and never throws: the projection keeps the change and playback and recording carry on (ADR-0014's write-failure policy).
-- `SetAsync` validates the recording exists. For a finished recording it clamps to `[0, duration]` and clears positions within 30 s of the end. For a recording still being captured it only clamps the lower bound to 0: the live edge sits inside the 30 s margin and the library's duration trails the player's, so neither the margin nor the upper clamp applies. When the capture finishes, a position within 30 s of the final end is dropped (and so is one loaded at startup for a session recovered as finished), so the finished recording opens at 0. Unknown id is a no-op for in-process callers; the HTTP endpoint returns 404.
-- `ClearAsync` removes the entry and its row; deleting the session record cascades the row, and the library removal prunes the projection.
-- `Changed` fires per update; `ILibraryView` throttles resume-bar updates.
-- `PUT /api/recordings/{id}/progress` is public while viewing is open (empty allowlist); in private mode it requires an allowed sign-in and answers `401` otherwise (ADR-0013). Body `{ positionSec }`; 204 on success; 400 for a non-finite or negative position; 404 for an unknown recording. `Cache-Control: no-store`.
+- `IViewingStore` is the only writer of resume positions and seen recordings, and every read and write names the viewer (ADR-0025). A `Viewer` is a signed-in person, by Twitch user ID and never by login, or everyone who is signed out as one viewer. A sign-in without a user ID reads and writes nothing.
+- `CurrentViewer` (scoped) settles the page's viewer from the first sign-in state its circuit receives. A lapsed sign-in or a reconnect never changes it. Its key is persisted component state (`RegisterPersistentService`), encrypted by the server, so a page resumed on a new circuit keeps its viewer whoever is signed in by then. It is for viewing state only, never authorization.
+- Storage: the record store's `ResumePositions` and `SeenRecordings` tables, one row per viewer and session. `progress.json` is neither read nor written; a leftover one is logged once at startup as ignored.
+- Load at startup into an in-memory projection; positions that are negative or not finite are skipped, and an unreadable store logs and starts empty.
+- Reads are synchronous from the projection. Each change updates the projection, raises `Changed`, then writes its rows through, one write at a time in change order. A failed write logs a warning and never throws: the projection keeps the change and playback and recording carry on (ADR-0014's write-failure policy). Viewer keys and viewing history are never logged.
+- **The 30 s rule.** `SavePositionAsync` clamps a finished recording's position to `[0, duration]`; one within 30 s of the end is dropped and the recording marked seen. A position of 0 never counts as the end. While the capture is open only the lower bound is clamped, and the rule runs when it finishes. Unknown ids are a no-op for in-process callers; the HTTP endpoint returns 404.
+- `ReachedEndAsync` marks the recording seen; on an open session it keeps the position and the 30 s rule decides once it finishes. `ClearPositionAsync` (replay, back at the live edge) never marks it seen.
+- `SetSeenAsync` is the manual action, for open sessions too. Seen drops the resume position; unseen leaves any position alone. Rewatching never removes a mark.
+- A complete session that is reopened becomes unseen for every viewer; positions are kept. `ForgetAsync` and the session record's cascade remove every viewer's state for a deleted recording.
+- `ClaimAsync` gives the positions stored before viewing state was per person to the first signed-in person, once, in one transaction. A position they already have wins.
+- `PUT /api/recordings/{id}/progress` is public while viewing is open (empty allowlist); in private mode it requires an allowed sign-in and answers `401` otherwise (ADR-0013). Body `{ positionSec, viewer }`, where `viewer` is who the page was opened as; it is only compared with the request's own sign-in. 204 on success; 400 for a missing viewer or a non-finite or negative position; 404 for an unknown recording; 409, with nothing written, when the request's sign-in is another viewer. `Cache-Control: no-store`.
 
 ## 5. Export service
 
@@ -259,7 +274,7 @@ public interface IStorageMonitor
 }
 ```
 
-- `DeleteAsync` requires an authenticated admin, only Complete sessions, takes `SessionStore.LockFor`, refuses while an export lease exists, removes the library entry, deletes the session record (its rows cascade; see the session-store contract §7), deletes the folder (best effort; an orphan is logged), clears progress, and releases the lease entry. A failed record delete restores the library entry and resume position and rethrows. Recording/Reconnecting throws `InvalidOperationException`; unknown id throws `KeyNotFoundException`.
+- `DeleteAsync` requires an authenticated admin, only Complete sessions, takes `SessionStore.LockFor`, refuses while an export lease exists, removes the library entry, deletes the session record (its rows cascade; see the session-store contract §7), deletes the folder (best effort; an orphan is logged), drops every viewer's viewing state, and releases the lease entry. A failed record delete restores the library entry and rethrows; viewing state was not touched. Recording/Reconnecting throws `InvalidOperationException`; unknown id throws `KeyNotFoundException`.
 - `DeleteAsync` authorizes, then runs `IRecordingDeleter.TryDeleteAsync`, which returns false (deleting nothing) while an export or another delete holds the recording, or when `stillEligible` says no; `DeleteAsync` turns that false into the same `InvalidOperationException`. `stillEligible` sees the library entry with the kept flag read from the stored record under the session lock.
 - `SetKeptAsync` requires an authenticated caller, accepts any session in the library (open or complete), is a no-op when the flag already has that value, and updates the library entry so every circuit sees it through `ILibraryView.Changed`. Unknown id throws `KeyNotFoundException`. `RecordingView.ExpiresAt` is the session's expiry (null while retention is Off, for open sessions and for kept ones); `IsKept` drives the Kept badge.
 - `AddChapterAsync`, `RenameChapterAsync`, and `DeleteChapterAsync` (#461) require an authenticated caller and accept any session in the library (open or complete); they never change Kept. Add floors the position to whole seconds and rejects a negative, non-finite, or out-of-`int`-range one (`ArgumentOutOfRangeException`); add and rename trim the title and require 1–120 characters (`ArgumentException`). `chapterId` is `Chapter.CustomId`; an automatic chapter, another recording's chapter, or an unknown id throws `KeyNotFoundException`, as does an unknown recording (including one deleted while the call waits for the session lock). Each success updates the library entry, so the chapter list, chapter count, and player chapters refresh through `ILibraryView.Changed` without reloading playback. See the session-store contract §7.5.
@@ -271,7 +286,7 @@ public interface IStorageMonitor
 | Service | Authorization |
 |---|---|
 | `ILibraryView` | Public read |
-| `IProgressStore` | Public write while viewing is open; allowed sign-in in private mode (ADR-0013) |
+| `IViewingStore` | Public write while viewing is open; allowed sign-in in private mode (ADR-0013) |
 | `IChannelsView` | Signed-in for read and mutation |
 | `IExportService.Start/Cancel` | Signed-in; `ClaimsPrincipal` parameter |
 | `IExportService.Find/FindByRecording` | Public read of job metadata; the download itself stays signed-in |
@@ -325,7 +340,7 @@ Export:
 
 Admin/storage:
 
-- Complete-only delete; lock; lease refusal; library/progress cleanup.
+- Complete-only delete; lock; lease refusal; library and viewing-state cleanup.
 - Storage monitor 60 s/after-event sampling; >1% threshold; `TotalBytes`.
 
 Graph/integration:

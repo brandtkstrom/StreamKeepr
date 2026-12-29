@@ -49,7 +49,7 @@ The colour that identifies a channel's Twitch login wherever it appears, such as
 _Avoid_: Streamer colour, user colour
 
 **Record store**:
-The app's single durable record of its channels, sessions, chat logs, resume positions, sign-in state and app settings. It is kept apart from the recordings media, which it describes but does not contain.
+The app's single durable record of its channels, sessions, chat logs, resume positions, seen recordings, sign-in state and app settings. It is kept apart from the recordings media, which it describes but does not contain.
 _Avoid_: Database, data store, app data
 
 **App setting**:
@@ -289,7 +289,7 @@ The player mode in which playback stays at the live edge while the session is st
 _Avoid_: Live mode, auto-follow, catching up
 
 **Audio-only mode**:
-The player mode in which a recording plays its sound with no picture, so playback carries on when an iPhone locks and uses less data. The viewer turns it on for the open recording; it is never remembered, and it is offered only for sessions that can be played this way. Leaving it returns to video at the same position.
+The player mode in which a recording plays its sound with no picture, so playback carries on when an iPhone locks and uses less data. The viewer turns it on for the open recording; it carries over only to a recording that autoplay starts, is otherwise never remembered, and is offered only for sessions that can be played this way. Leaving it returns to video at the same position.
 _Avoid_: Listen mode, background mode, audio mode
 
 **Audio-only rendition**:
@@ -297,8 +297,24 @@ A session's sound kept on its own, part by part, beside its media; audio-only mo
 _Avoid_: Audio track, audio variant, audio copy
 
 **Resume position**:
-The one saved playback position per recording, shared by every viewer of the app, where playback starts when the recording is opened. It exists only while the viewer is away from the live edge and short of the end: following, reaching the end, or a capture finishing within 30 s of it discards it.
+The saved playback position where a recording starts when a viewer opens it. Each signed-in person has their own for a recording; everyone who is signed out shares one. It exists only while the viewer is away from the live edge and short of the end: following, reaching the end, or a capture finishing within 30 s of it discards it.
 _Avoid_: Watch progress, bookmark, last position
+
+**Seen**:
+Said of a recording that a viewer has played to within 30 s of its end, or has marked as seen by hand; any other recording is **unseen**, including one with a resume position. Each signed-in person has their own seen recordings; everyone who is signed out shares one set. Rewatching keeps a recording seen, but a session that is reopened becomes unseen for everyone, because there is more to watch.
+_Avoid_: Watched (a watched channel is one Stream Keepr records), finished, completed, played
+
+**Up next**:
+The recording that follows the open one when it ends: the nearest newer unseen recording on the same channel. It is worked out from the library whenever it is needed, never stored, and it may be an open session. A channel with nothing newer and unseen has none.
+_Avoid_: Queue, playlist, next recording (that is also where deleting the open recording leads)
+
+**Autoplay**:
+A viewer's own choice, kept in their browser, that the recording up next starts by itself when the open one ends. Distinct from a library selection, which always opens its recording playing.
+_Avoid_: Auto-advance, continuous play
+
+**End card**:
+What the player shows over a recording that has ended: the recording up next, counting down when autoplay will start it, or a few suggestions from any channel when there is none. A suggestion never starts by itself.
+_Avoid_: End screen, up next (that is the recording, not the card)
 
 **Chapter**:
 A named point on a session's media timeline, shown in the chapter list, on the seek bar, and in the player's title strip. Chapters are either automatic chapters or custom chapters, ordered together by position.

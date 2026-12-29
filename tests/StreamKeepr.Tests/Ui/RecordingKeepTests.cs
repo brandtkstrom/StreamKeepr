@@ -29,6 +29,27 @@ public sealed class RecordingKeepTests
         Assert.Empty(popovers.FindAll("[data-keep]"));
     }
 
+    [Theory]
+    [InlineData(false, false, "Mark as seen")]
+    [InlineData(true, false, "Mark as unseen")]
+    [InlineData(false, true, "Mark as seen")]
+    public async Task Any_viewer_marks_a_recording_seen_or_unseen_from_the_menu(bool seen, bool open, string label)
+    {
+        await using BunitContext context = CreateContext(out _, signedIn: false);
+        var viewing = (TestViewingStore)context.Services.GetRequiredService<IViewingStore>();
+        if (seen)
+            viewing.Seen.Add((Viewer.SignedOut, "r1"));
+        context.Render<MudBlazor.MudDialogProvider>();
+        RecordingView recording = Recording() with { IsSeen = seen };
+        var cut = RenderDetails(context, open ? recording with { State = RecordingState.Recording } : recording);
+
+        var item = MoreActions.Item(context, cut, "data-mark-seen");
+        Assert.Equal(label, item.TextContent.Trim());
+        item.Click();
+
+        cut.WaitForAssertion(() => Assert.Equal(!seen, viewing.IsSeen(Viewer.SignedOut, "r1")));
+    }
+
     [Fact]
     public async Task An_admin_keeps_a_recording_from_the_menu()
     {
@@ -265,6 +286,8 @@ public sealed class RecordingKeepTests
         context.Services.AddScoped<ViewerClock>();
         context.Services.AddScoped<UiPreferences>();
         context.Services.AddScoped<ViewerPanelState>();
+        context.Services.AddSingleton<IViewingStore>(new TestViewingStore());
+        context.Services.AddScoped<CurrentViewer>();
         context.Services.AddScoped<StreamKeepr.Components.Features.Player.PlayerBridge>();
         context.Services.AddSingleton<IExportService>(new TestExportService());
         admin = new TestRecordingAdmin();

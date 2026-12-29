@@ -41,6 +41,10 @@
         {
             <KeptBadge />
         }
+        @if (Recording.IsSeen)
+        {
+            <SeenBadge />
+        }
         @if (Status is StatusChipKind status)
         {
             <StatusChip Status="status" />

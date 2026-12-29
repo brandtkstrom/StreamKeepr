@@ -95,7 +95,7 @@ public sealed class UiPreferences
 - Cookie attributes: `Path=/; SameSite=Lax; Max-Age=31536000`; `Secure` when HTTPS. It is not `HttpOnly` because `prefs.js` writes it. No secrets.
 - The state is a few fixed fields, far under the 4 KB cookie limit, which `prefs.js` still enforces. Unknown fields are ignored.
 - Writes go through `prefs.js`; `UiPreferences` updates in memory and raises `Changed`. A reload reads the cookie at prerender, so the first paint matches.
-- Layout state is not stored in localStorage. Player preferences (volume, mute, speed) remain localStorage in the player module later. The chat sync offset is part of this cookie (`chatSync`); the `sk-chat` localStorage per-recording offsets are no longer read or written.
+- Layout state is not stored in localStorage. Player preferences (volume, mute, speed, autoplay) remain localStorage in the player module later. The chat sync offset is part of this cookie (`chatSync`); the `sk-chat` localStorage per-recording offsets are no longer read or written.
 - Components subscribe to `Changed` and re-render through `InvokeAsync`; dispose unsubscribes.
 
 ## 6. `ViewerClock` and formatting
@@ -108,7 +108,7 @@ public sealed class UiPreferences
 
 ## 7. `LibraryView`
 
-- Scoped `LibraryView : ILibraryView` over `RecordingLibrary`, `DvrStatus`, `ProgressStore`, and `StorageMonitor`; it builds the view models from `docs/backend-ui-contract.md`.
+- Scoped `LibraryView : ILibraryView` over `RecordingLibrary`, `DvrStatus`, `IViewingStore`, `CurrentViewer`, and `StorageMonitor`; it builds the view models from `docs/backend-ui-contract.md`.
 - `Changed` is throttled to at most every 500 ms; subscriptions and the throttle dispose with the circuit.
 - `Streamers` includes streamers with at least one recording; `RecordingCount`, `LastRecordedAt?`, `IsWatched`, and current recording/paused state.
 - `Recordings` applies state/search/sort with the deterministic rules; `Find` resolves a recording by its id and `FindByStreamId` by the broadcast's stream ID. The watch URL shape lives in `WatchUrl`; no caller builds one.

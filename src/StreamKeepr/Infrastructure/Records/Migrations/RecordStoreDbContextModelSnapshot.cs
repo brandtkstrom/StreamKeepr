@@ -14,7 +14,7 @@ partial class RecordStoreDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261219065737_ChatMessageUserIndex";
+    public override string LastMigrationId => "20261228203251_PerViewerViewingState";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -366,6 +366,9 @@ partial class RecordStoreDbContextModelSnapshot : ModelSnapshot
 
         modelBuilder.Entity("StreamKeepr.Infrastructure.Records.ResumePositionRow", b =>
             {
+                b.Property<string>("ViewerKey")
+                    .HasColumnType("TEXT");
+
                 b.Property<string>("SessionId")
                     .HasColumnType("TEXT");
 
@@ -375,7 +378,9 @@ partial class RecordStoreDbContextModelSnapshot : ModelSnapshot
                 b.Property<long>("UpdatedAt")
                     .HasColumnType("INTEGER");
 
-                b.HasKey("SessionId");
+                b.HasKey("ViewerKey", "SessionId");
+
+                b.HasIndex("SessionId");
 
                 b.ToTable("ResumePositions");
             });
@@ -394,6 +399,24 @@ partial class RecordStoreDbContextModelSnapshot : ModelSnapshot
                     {
                         t.HasCheckConstraint("CK_RetentionSettings_Singleton", "\"Id\" = 1");
                     });
+            });
+
+        modelBuilder.Entity("StreamKeepr.Infrastructure.Records.SeenRecordingRow", b =>
+            {
+                b.Property<string>("ViewerKey")
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("SessionId")
+                    .HasColumnType("TEXT");
+
+                b.Property<long>("SeenAt")
+                    .HasColumnType("INTEGER");
+
+                b.HasKey("ViewerKey", "SessionId");
+
+                b.HasIndex("SessionId");
+
+                b.ToTable("SeenRecordings");
             });
 
         modelBuilder.Entity("StreamKeepr.Infrastructure.Records.SessionMetadataChangeRow", b =>
@@ -478,6 +501,22 @@ partial class RecordStoreDbContextModelSnapshot : ModelSnapshot
                 b.ToTable("Sessions");
             });
 
+        modelBuilder.Entity("StreamKeepr.Infrastructure.Records.UnclaimedResumePositionRow", b =>
+            {
+                b.Property<string>("SessionId")
+                    .HasColumnType("TEXT");
+
+                b.Property<double>("PositionSeconds")
+                    .HasColumnType("REAL");
+
+                b.Property<long>("UpdatedAt")
+                    .HasColumnType("INTEGER");
+
+                b.HasKey("SessionId");
+
+                b.ToTable("UnclaimedResumePositions");
+            });
+
         modelBuilder.Entity("StreamKeepr.Infrastructure.Records.ViewerSampleRow", b =>
             {
                 b.Property<long>("Id")
@@ -549,8 +588,17 @@ partial class RecordStoreDbContextModelSnapshot : ModelSnapshot
         modelBuilder.Entity("StreamKeepr.Infrastructure.Records.ResumePositionRow", b =>
             {
                 b.HasOne("StreamKeepr.Infrastructure.Records.SessionRow", null)
-                    .WithOne()
-                    .HasForeignKey("StreamKeepr.Infrastructure.Records.ResumePositionRow", "SessionId")
+                    .WithMany()
+                    .HasForeignKey("SessionId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+            });
+
+        modelBuilder.Entity("StreamKeepr.Infrastructure.Records.SeenRecordingRow", b =>
+            {
+                b.HasOne("StreamKeepr.Infrastructure.Records.SessionRow", null)
+                    .WithMany()
+                    .HasForeignKey("SessionId")
                     .OnDelete(DeleteBehavior.Cascade)
                     .IsRequired();
             });
@@ -560,6 +608,15 @@ partial class RecordStoreDbContextModelSnapshot : ModelSnapshot
                 b.HasOne("StreamKeepr.Infrastructure.Records.SessionRow", null)
                     .WithMany()
                     .HasForeignKey("SessionId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+            });
+
+        modelBuilder.Entity("StreamKeepr.Infrastructure.Records.UnclaimedResumePositionRow", b =>
+            {
+                b.HasOne("StreamKeepr.Infrastructure.Records.SessionRow", null)
+                    .WithOne()
+                    .HasForeignKey("StreamKeepr.Infrastructure.Records.UnclaimedResumePositionRow", "SessionId")
                     .OnDelete(DeleteBehavior.Cascade)
                     .IsRequired();
             });
