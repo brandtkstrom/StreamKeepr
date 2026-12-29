@@ -15,7 +15,7 @@ Keep `StatsPanel.razor.js` owning the values, the sparklines and the open state,
 
 ## Placement
 
-- Top-left, `space-3` in from the frame. While the player's overlays show, the card sits between the title strip and the seek bar; when they hide after 3 s idle, it slides up to `space-3` from the top and may grow down to `space-3` from the bottom (200 ms, no motion under reduced motion). It never hides with the overlays: it stays until closed.
+- Top-left, `space-3` in from the frame. While the player's overlays show, the card sits between the title strip and the seek bar; when they hide after 3 s idle, it slides up to `space-3` from the top (200 ms, no motion under reduced motion) and still ends above the seek bar, so it never takes the bar's clicks. It never hides with the overlays: it stays until closed.
 - It sits above the video and below the menus (speed), so an open menu draws over it.
 - Clicks on the card never reach the video, so they don't play or pause it.
 - In a player narrower than 560px (a small window with chat open, phone landscape in fullscreen) the card takes half the width, at least 220px, and drops its sparklines.

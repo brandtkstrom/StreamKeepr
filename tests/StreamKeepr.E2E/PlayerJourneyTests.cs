@@ -750,6 +750,44 @@ public sealed class PlayerJourneyTests(MockAppFixture app)
     }
 
     [Fact]
+    public async Task The_seek_bar_takes_clicks_after_the_player_idles_with_Statistics_open()
+    {
+        await using Journey session = await OpenAsync(app);
+        IPage page = session.Page;
+        await session.OpenRecordingAsync(await LibraryHooks.RowAsync(page, LibraryHooks.SavedRow));
+        await page.Locator(Ready).WaitForAsync(new() { Timeout = 20_000 });
+        await WaitForPlayingAsync(page);
+        // A known start, well short of the click below, so playback alone cannot reach it in time.
+        await page.Locator("[data-sk='video']").EvaluateAsync("v => { v.currentTime = 0; }");
+
+        ILocator panel = page.Locator("[data-sk-player] [data-sk-stats]");
+        await page.Locator("[data-sk='stats']").ClickAsync();
+        await Assertions.Expect(panel).ToBeVisibleAsync();
+        await page.Mouse.MoveAsync(5, 5);
+        await page.Locator("[data-sk-player][data-idle]").WaitForAsync(new() { Timeout = 6_000 });
+        await panel.EvaluateAsync("card => Promise.all(card.getAnimations().map(a => a.finished))");
+
+        // The pointer on the card does not wake the overlays, so a card over the bar would keep
+        // every click there from seeking (contract §10).
+        LocatorBoundingBoxResult card = (await panel.BoundingBoxAsync())!;
+        LocatorBoundingBoxResult seek = (await page.Locator("[data-sk='seek']").BoundingBoxAsync())!;
+        const double Ratio = 0.3; // a double: Playwright hands the page a float as {}
+        float x = seek.X + (seek.Width * (float)Ratio);
+        Assert.InRange(x, card.X, card.X + card.Width);
+        await page.Mouse.ClickAsync(x, seek.Y + (seek.Height / 2));
+        await page.WaitForFunctionAsync(
+            """
+            (ratio) => {
+              const v = document.querySelector('[data-sk=video]');
+              return Math.abs(v.currentTime - ratio * v.duration) < 3;
+            }
+            """,
+            Ratio,
+            new PageWaitForFunctionOptions { Timeout = 3_000 });
+        Assert.True(card.Y + card.Height <= seek.Y, $"card {card.Y}+{card.Height}, seek {seek.Y}");
+    }
+
+    [Fact]
     public async Task A_paused_position_resumes_after_reload_and_shows_a_resume_bar()
     {
         await using Journey session = await OpenAsync(app);
