@@ -3,6 +3,7 @@
 @inject MudBlazor.ISnackbar Snackbars
 @inject ILogger<DeleteRecordingDialog> Logger
 @inject IRecordingAdmin Admin
+@inject ViewerClock Clock
 
 @* "Delete recording?" (design system: Dialog), shared by the title block's More menu and the
    library row's Delete button. It deletes through IRecordingAdmin; the library and the watch
@@ -11,26 +12,63 @@
                VisibleChanged="OnVisibleChanged"
                Title="Delete recording?"
                ConfirmLabel="Delete"
+               BusyLabel="Deleting…"
                HookPrefix="delete"
-               Busy="@_deleting"
+               Busy="@Deleting"
                ConfirmDisabled="@(BlockedReason is not null)"
                OnCancel="Cancel"
                OnConfirm="ConfirmAsync">
-    @* The banner is an alert only once it carries an error; before that it states the
-       consequence, which the dialog's name already introduces. *@
-    <MudBlazor.MudAlert Severity="MudBlazor.Severity.Error"
-                        Variant="MudBlazor.Variant.Text"
-                        Dense="true"
-                        role="@(_error is null ? "note" : "alert")"
-                        data-delete-banner>
-        <b>@Recording?.Title — @Recording?.StreamerLogin</b><br />
-        @(_error ?? "The files and watch progress are removed permanently.")
-        @if (Recording?.IsKept == true)
-        {
-            @* Keeping never blocks Delete (ADR-0017); the dialog only says so. *@
-            <br /><span data-delete-kept>@KeptNote</span>
-        }
-    </MudBlazor.MudAlert>
+    @if (Recording is { } recording)
+    {
+        <div class="sk-delete-recording" data-delete-recording>
+            <span class="sk-thumb">
+                @if (recording.ThumbnailUrl is string thumbnail)
+                {
+                    @* Decorative: the title next to it names the recording. *@
+                    <img src="@thumbnail" alt="" decoding="async" />
+                }
+                else
+                {
+                    <MudBlazor.MudIcon Icon="@MudBlazor.Icons.Material.Rounded.Movie" aria-hidden="true" />
+                }
+                <span class="dur">@Format.Timecode(recording.DurationSec)</span>
+            </span>
+            <div class="sk-delete-identity">
+                <MudBlazor.MudText Typo="MudBlazor.Typo.subtitle2" HtmlTag="p" Class="sk-delete-title" data-delete-title>@recording.Title</MudBlazor.MudText>
+                <p data-delete-channel>@recording.StreamerLogin</p>
+                <p data-delete-date>@Format.Date(Clock.ToLocal(recording.StartedAt))</p>
+            </div>
+        </div>
+        <ul class="sk-delete-effects" data-delete-effects>
+            <li>
+                <MudBlazor.MudIcon Icon="@MudBlazor.Icons.Material.Rounded.DeleteForever" aria-hidden="true" />
+                <span>@(recording.HasChat ? "The video, chat and watch progress are removed permanently." : "The video and watch progress are removed permanently.")</span>
+            </li>
+            @if (recording.SizeBytes is > 0)
+            {
+                <li>
+                    <MudBlazor.MudIcon Icon="@MudBlazor.Icons.Material.Rounded.Storage" aria-hidden="true" />
+                    <span data-delete-size>Frees <b class="num">@Format.Bytes(recording.SizeBytes)</b> of disk space.</span>
+                </li>
+            }
+            @if (recording.IsKept)
+            {
+                @* Keeping never blocks Delete (ADR-0017); the dialog only says so. *@
+                <li>
+                    <MudBlazor.MudIcon Icon="@MudBlazor.Icons.Material.Rounded.PushPin" aria-hidden="true" />
+                    <span data-delete-kept>@KeptNote</span>
+                </li>
+            }
+        </ul>
+    }
+    @if (_error is not null)
+    {
+        <MudBlazor.MudAlert Severity="MudBlazor.Severity.Error"
+                            Variant="MudBlazor.Variant.Text"
+                            Dense="true"
+                            role="alert"
+                            data-delete-error>@_error</MudBlazor.MudAlert>
+    }
 </ConfirmDialog>
 
 @code {
@@ -38,9 +76,14 @@
 
     public const string SessionEnded = "Your Twitch session ended. Reconnect to delete recordings.";
 
-    private bool _deleting;
+    // The recording whose delete is in flight. An id, not a flag: the watch page moves to the next
+    // recording as soon as the library drops this one, which can be before its files are gone, and
+    // that late completion must not touch the next recording's dialog.
+    private string? _deletingId;
     private string? _error;
     private string? _recordingId;
+
+    private bool Deleting => _deletingId is not null && _deletingId == Recording?.Id;
 
     /// <summary>The recording to delete; null renders nothing.</summary>
     [Parameter] public RecordingView? Recording { get; set; }
@@ -73,13 +116,13 @@
     private Task OnVisibleChanged(bool open)
     {
         // A native Esc/close must not hide the dialog while the server call is in flight.
-        if (!open && _deleting)
+        if (!open && Deleting)
             return Task.CompletedTask;
 
         return SetVisibleAsync(open);
     }
 
-    private Task Cancel() => _deleting ? Task.CompletedTask : SetVisibleAsync(false);
+    private Task Cancel() => Deleting ? Task.CompletedTask : SetVisibleAsync(false);
 
     private Task SetVisibleAsync(bool open)
     {
@@ -90,46 +133,67 @@
 
     private async Task ConfirmAsync()
     {
-        if (_deleting || AuthenticationState is null || Recording is not { } recording)
+        if (Deleting || AuthenticationState is null || Recording is not { } recording)
             return;
 
-        _deleting = true;
+        _deletingId = recording.Id;
         _error = null;
         try
         {
             ClaimsPrincipal user = (await AuthenticationState).User;
             await Admin.DeleteAsync(recording.Id, user, CancellationToken.None);
-            _deleting = false;
+            // Read before OnDeleted, which may clear Recording.
+            bool showing = IsShowing(recording);
+            EndDelete(recording);
             // Deleted first, then closed, so the host can tell a deletion from a cancel.
             await OnDeleted.InvokeAsync(recording.Id);
-            await SetVisibleAsync(false);
+            if (showing)
+                await SetVisibleAsync(false);
         }
         catch (KeyNotFoundException)
         {
-            _deleting = false;
-            await SetVisibleAsync(false);
+            await CloseAfterAsync(recording);
             Snackbars.Show("Recording was already deleted");
         }
         catch (UnauthorizedAccessException)
         {
-            _deleting = false;
-            await SetVisibleAsync(false);
+            await CloseAfterAsync(recording);
             Snackbars.Show(SessionEnded);
         }
         catch (InvalidOperationException ex)
         {
-            // Live or leased: the dialog stays open and the server's user-safe text replaces
-            // the permanence copy. A concurrent export may have started in another tab.
-            _error = ex.Message;
+            // Live or leased: the dialog stays open with the server's user-safe text. A
+            // concurrent export may have started in another tab.
+            ShowError(recording, ex.Message);
         }
         catch (Exception ex)
         {
             Logger.LogWarning(ex, "Deleting recording {RecordingId} failed.", recording.Id);
-            _error = "Could not delete the recording. Try again.";
+            ShowError(recording, "Could not delete the recording. Try again.");
         }
         finally
         {
-            _deleting = false;
+            EndDelete(recording);
         }
+    }
+
+    private bool IsShowing(RecordingView recording) => Recording?.Id == recording.Id;
+
+    private void EndDelete(RecordingView recording)
+    {
+        if (_deletingId == recording.Id)
+            _deletingId = null;
+    }
+
+    private Task CloseAfterAsync(RecordingView recording)
+    {
+        EndDelete(recording);
+        return IsShowing(recording) ? SetVisibleAsync(false) : Task.CompletedTask;
+    }
+
+    private void ShowError(RecordingView recording, string message)
+    {
+        if (IsShowing(recording))
+            _error = message;
     }
 }

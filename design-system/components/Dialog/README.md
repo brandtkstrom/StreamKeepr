@@ -8,9 +8,15 @@ Use `IDialogService.ShowMessageBoxAsync` for plain confirms, or a `MudDialog` co
 <MudDialog>
     <TitleContent><MudText Typo="Typo.h6">Delete recording?</MudText></TitleContent>
     <DialogContent>
-        <MudAlert Severity="Severity.Error" Variant="Variant.Text" Dense="true">
-            <b>@Recording.Title · @Recording.StreamerLogin</b><br />The files and watch progress are removed permanently.
-        </MudAlert>
+        @* The recording (thumbnail, title, channel, date), then one line per effect. *@
+        <ul class="sk-delete-effects">
+            <li><MudIcon Icon="@Icons.Material.Rounded.DeleteForever" /><span>The video, chat and watch progress are removed permanently.</span></li>
+            <li><MudIcon Icon="@Icons.Material.Rounded.Storage" /><span>Frees <b>12.4 GB</b> of disk space.</span></li>
+        </ul>
+        @if (_error is not null)
+        {
+            <MudAlert Severity="Severity.Error" Variant="Variant.Text" Dense="true" role="alert">@_error</MudAlert>
+        }
     </DialogContent>
     <DialogActions>
         <MudButton OnClick="Cancel">Cancel</MudButton>
@@ -25,5 +31,6 @@ Use `IDialogService.ShowMessageBoxAsync` for plain confirms, or a `MudDialog` co
 
 - The title names the thing as a question ("Stop recording for nightjar_tv?"). The body states the consequence in one or two sentences, in `body1`.
 - Cancel (text, `Color.Default`) comes first, and the confirm (filled, `Color.Error`) is last and repeats the verb.
-- While working, disable both buttons and set `aria-busy`. On failure, keep the dialog open and show the error in the banner (`role="alert"`).
+- Deleting a recording shows which one (thumbnail, title, channel, date) and lists what is removed and the disk space freed. Red is for the confirm and for errors, not for the consequence.
+- While working, disable both buttons and set `aria-busy`; when the work can take more than a moment, the confirm shows a spinner and the verb in progress ("Deleting…"). On failure, keep the dialog open and show the error in an alert (`role="alert"`).
 - Ground `surface`, `radius-lg`, `elevation-24`, over `overlay-dark`.

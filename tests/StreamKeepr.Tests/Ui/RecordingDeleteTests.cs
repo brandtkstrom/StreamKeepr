@@ -72,8 +72,10 @@ public sealed class RecordingDeleteTests
         MoreActions.Item(context, cut, "data-delete").Click();
         dialogs.WaitForAssertion(() => Assert.True(dialogs.HasOpenDialog(DeleteName)));
         Assert.True(dialogs.HasOpenDialog(DeleteName));
-        Assert.Contains("Title — ann", dialogs.Find("[data-delete-banner]").TextContent);
-        Assert.Contains("permanently", dialogs.Find("[data-delete-banner]").TextContent);
+        Assert.Equal("Title", dialogs.Find("[data-delete-title]").TextContent);
+        Assert.Equal("ann", dialogs.Find("[data-delete-channel]").TextContent);
+        Assert.Contains("permanently", dialogs.Find("[data-delete-effects]").TextContent);
+        Assert.Empty(dialogs.FindAll("[role='alert']"));
         Assert.Empty(admin.Deletes);
 
         dialogs.Find("[data-delete-cancel]").Click();
@@ -153,6 +155,9 @@ public sealed class RecordingDeleteTests
         dialogs.WaitForAssertion(() => Assert.True(dialogs.Find("[data-delete-confirm]").HasAttribute("disabled")));
         Assert.True(dialogs.Find("[data-delete-cancel]").HasAttribute("disabled"));
         Assert.Equal("true", dialogs.Find("[data-delete-dialog]").GetAttribute("aria-busy"));
+        Assert.NotNull(dialogs.Find("[data-delete-confirm] [data-spinner]"));
+        Assert.Equal("Deleting…", dialogs.Find("[data-delete-confirm]").TextContent.Trim());
+        Assert.Equal("Deleting…", dialogs.Find("[data-delete-dialog] > [role='status']").TextContent);
         // Escape and the backdrop are ignored while the server call runs.
         await PressEscapeAsync(dialogs);
         await ClickBackdropAsync(dialogs);
@@ -160,6 +165,72 @@ public sealed class RecordingDeleteTests
 
         gate.SetResult();
         dialogs.WaitForAssertion(() => Assert.False(dialogs.HasOpenDialog(DeleteName)));
+    }
+
+    [Theory]
+    [InlineData(10_522_669_875L, "Frees 9.8 GB of disk space.")]
+    [InlineData(null, null)]
+    [InlineData(0L, null)]
+    public async Task The_dialog_says_how_much_disk_space_is_freed_when_the_size_is_known(long? size, string? expected)
+    {
+        await using BunitContext context = CreateContext(out _, signedIn: true);
+        var dialogs = context.Render<MudBlazor.MudDialogProvider>();
+        var cut = Render(context, Recording() with { SizeBytes = size });
+
+        MoreActions.Item(context, cut, "data-delete").Click();
+
+        dialogs.WaitForAssertion(() => Assert.True(dialogs.HasOpenDialog(DeleteName)));
+        Assert.Equal(expected, dialogs.FindAll("[data-delete-size]").SingleOrDefault()?.TextContent);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task The_dialog_mentions_chat_only_when_the_recording_has_it(bool hasChat)
+    {
+        await using BunitContext context = CreateContext(out _, signedIn: true);
+        var dialogs = context.Render<MudBlazor.MudDialogProvider>();
+        var cut = Render(context, Recording() with { HasChat = hasChat });
+
+        MoreActions.Item(context, cut, "data-delete").Click();
+
+        dialogs.WaitForAssertion(() => Assert.True(dialogs.HasOpenDialog(DeleteName)));
+        Assert.Equal(hasChat, dialogs.Find("[data-delete-effects]").TextContent.Contains("chat", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_delete_that_ends_after_the_page_moved_on_leaves_the_next_recordings_dialog_alone(bool succeeds)
+    {
+        // The library drops the recording before its folder is gone, so the watch page can already
+        // show the next one, with its own delete dialog open, when the first delete ends.
+        await using BunitContext context = CreateContext(out TestRecordingAdmin admin, out _, signedIn: true);
+        var dialogs = context.Render<MudBlazor.MudDialogProvider>();
+        var gate = new TaskCompletionSource();
+        admin.Gate = gate;
+        admin.Failure = _ => succeeds ? null : new InvalidOperationException("Late failure.");
+        var closed = new List<bool>();
+        var deleted = new List<string>();
+        var cut = context.Render<DeleteRecordingDialog>(parameters => parameters
+            .AddCascadingValue(Task.FromResult(new Microsoft.AspNetCore.Components.Authorization.AuthenticationState(
+                new System.Security.Claims.ClaimsPrincipal(new System.Security.Claims.ClaimsIdentity("test")))))
+            .Add(component => component.Recording, Recording())
+            .Add(component => component.Visible, true)
+            .Add(component => component.VisibleChanged, closed.Add)
+            .Add(component => component.OnDeleted, deleted.Add));
+        Task confirm = dialogs.Find("[data-delete-confirm]").ClickAsync(new Microsoft.AspNetCore.Components.Web.MouseEventArgs());
+        dialogs.WaitForAssertion(() => Assert.Single(admin.Deletes));
+
+        cut.Render(parameters => parameters.Add(component => component.Recording, Recording(id: "r2", title: "Next")));
+        Assert.False(dialogs.Find("[data-delete-confirm]").HasAttribute("disabled"));
+        gate.SetResult();
+        await confirm;
+
+        Assert.Equal(succeeds ? ["r1"] : [], deleted);
+        Assert.Empty(closed);
+        Assert.Equal("Next", dialogs.Find("[data-delete-title]").TextContent);
+        Assert.Empty(dialogs.FindAll("[data-delete-error]"));
     }
 
     [Fact]
@@ -199,7 +270,7 @@ public sealed class RecordingDeleteTests
         // The refusal comes back through the async delete, so the banner may render a moment
         // after the click on a slow machine (CI, PR #262).
         dialogs.WaitForAssertion(() =>
-            Assert.Contains("being exported", dialogs.Find("[data-delete-banner]").TextContent));
+            Assert.Contains("being exported", dialogs.Find("[data-delete-error][role='alert']").TextContent));
         Assert.True(dialogs.HasOpenDialog(DeleteName));
         cut.WaitForAssertion(() =>
             Assert.True(dialogs.Find("[data-delete-confirm]").HasAttribute("disabled")));

@@ -15,9 +15,9 @@ name: stream-keepr
 
 services:
   stream-keepr:
-    # Pin a release tag (1.0.0) so the deployment only changes when you change it.
+    # Pin a release tag (1.1.0) so the deployment only changes when you change it.
     # ":latest" follows main and changes on every merge.
-    image: ghcr.io/brandtkstrom/streamkeepr:${STREAMKEEP_VERSION:-1.0.0}
+    image: ghcr.io/brandtkstrom/streamkeepr:${STREAMKEEP_VERSION:-1.1.0}
     container_name: stream-keepr
     restart: unless-stopped
 
@@ -42,11 +42,12 @@ services:
       # time zone regardless of this setting.
       TZ: ${TZ:-UTC}
 
-      # Recordings and sign-in keys live here (the recordings volume below).
+      # Recordings live here (the recordings volume below).
       Storage__RecordingsRoot: /recordings
 
       # The record store: one SQLite database for the channel list and other app
-      # records (the data volume below). It is never reset automatically; before
+      # records (the data volume below). Sign-in keys live beside it in /data/keys.
+      # It is never reset automatically; before
       # an upgrade migrates it, a backup is written to /data/backups (three kept).
       Storage__DatabasePath: /data/streamkeepr.db
 
@@ -69,6 +70,17 @@ services:
 
       # Streamlink quality (default "best").
       # Recorder__Quality: best
+
+      # Record chat with each stream (default off).
+      # Chat__Enabled: "true"
+
+      # Delete finished recordings after this many days (1-365, default off). Used
+      # only on the first start; afterwards, change it in Settings > Recordings.
+      # Retention__Days: "30"
+
+      # Export OpenTelemetry data to a collector. Set both values together.
+      # Telemetry__Enabled: "true"
+      # OTEL_EXPORTER_OTLP_ENDPOINT: http://collector:4317
 
       # EventSub push transport: WebSocket (default; needs a signed-in admin and
       # covers about five channels) or Conduit (app token; no sign-in needed).

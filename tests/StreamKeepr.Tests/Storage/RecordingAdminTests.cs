@@ -61,6 +61,47 @@ public sealed partial class RecordingAdminTests
     }
 
     [Fact]
+    public async Task A_users_delete_returns_to_the_caller_while_its_blocking_work_runs()
+    {
+        // The caller is a Blazor circuit: work that blocked it would freeze the page.
+        using var context = new SessionStoreTestContext();
+        await SeedCompleteAsync(context);
+        using var release = new ManualResetEventSlim();
+        var admin = new RecordingAdmin(
+            context.Library,
+            context.Store,
+            new TestViewingStore(),
+            new BlockingLeaseRegistry(release),
+            new TestStorageMonitor(),
+            Options.Create(new StorageOptions { RecordingsRoot = context.Root }),
+            NullLogger<RecordingAdmin>.Instance);
+
+        Task delete = admin.DeleteAsync(context.Session.Id, Admin, Ct);
+        bool finishedBeforeReturning = delete.IsCompleted;
+        release.Set();
+        await delete;
+
+        Assert.False(finishedBeforeReturning);
+        Assert.False(Directory.Exists(context.Directory));
+    }
+
+    /// <summary>Blocks its thread, as the folder delete does. The timeout only bounds a failing test.</summary>
+    private sealed class BlockingLeaseRegistry(ManualResetEventSlim release) : IExportLeaseRegistry
+    {
+        private readonly ExportLeaseRegistry _inner = new();
+
+        public IDisposable Acquire(string recordingId) => _inner.Acquire(recordingId);
+
+        public bool IsLeased(string recordingId) => _inner.IsLeased(recordingId);
+
+        public IDisposable? TryBeginDelete(string recordingId)
+        {
+            release.Wait(TimeSpan.FromSeconds(5));
+            return _inner.TryBeginDelete(recordingId);
+        }
+    }
+
+    [Fact]
     public async Task Delete_removes_the_viewer_samples_with_the_session()
     {
         using var context = new SessionStoreTestContext();

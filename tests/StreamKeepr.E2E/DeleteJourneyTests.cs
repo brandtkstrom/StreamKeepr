@@ -43,8 +43,8 @@ public sealed class DeleteJourneyTests : IAsyncLifetime
         await delete.ClickAsync();
         ILocator dialog = Feedback.Dialog(page, "Delete recording?");
         await dialog.WaitForAsync();
-        Assert.Contains("Retro marathon", await page.Locator("[data-delete-banner]").InnerTextAsync());
-        Assert.Contains("permanently", await page.Locator("[data-delete-banner]").InnerTextAsync());
+        Assert.Contains("Retro marathon", await page.Locator("[data-delete-title]").InnerTextAsync());
+        Assert.Contains("permanently", await page.Locator("[data-delete-effects]").InnerTextAsync());
         await new LibraryJourneyTests(_app).AssertAxeCleanAsync(page, "delete-dialog");
         await page.Locator("[data-delete-cancel]").ClickAsync();
         await dialog.WaitForAsync(new() { State = WaitForSelectorState.Hidden });
@@ -95,7 +95,7 @@ public sealed class DeleteJourneyTests : IAsyncLifetime
         await page.Keyboard.PressAsync("Delete");
         ILocator dialog = Feedback.Dialog(page, "Delete recording?");
         await dialog.WaitForAsync();
-        Assert.Contains("Chat picks the route", await page.Locator("[data-delete-banner]").InnerTextAsync());
+        Assert.Contains("Chat picks the route", await page.Locator("[data-delete-title]").InnerTextAsync());
         await page.Locator("[data-delete-confirm]").ClickAsync();
 
         await Feedback.Snackbar(page, "Recording deleted").WaitForAsync();

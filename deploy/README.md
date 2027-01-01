@@ -6,7 +6,7 @@ This folder holds what you need to run the image from `ghcr.io/brandtkstrom/stre
 
 | File | Purpose |
 | --- | --- |
-| `compose.yaml` | The service, with every setting explained inline |
+| `compose.yaml` | The service, with the common settings explained inline |
 | `.env.example` | Optional overrides: image tag, host port, time zone |
 | `secrets/*.txt.example` | Empty templates for the Twitch credentials |
 
@@ -60,9 +60,11 @@ Rotating the token is manual. If subscriber recordings start failing, get a fres
 cp .env.example .env
 ```
 
-`.env` sets the image tag (`STREAMKEEP_VERSION`, default `1.0.0`), the host port (`STREAMKEEP_PORT`, default `8080`) and the time zone for logs (`TZ`).
+`.env` sets the image tag (`STREAMKEEP_VERSION`, default `1.1.0`), the host port (`STREAMKEEP_PORT`, default `8080`) and the time zone for logs (`TZ`).
 
-The rest of the settings are commented out under `environment:` in `compose.yaml`:
+> **Upgrading from `1.0.0`** starts with an empty library, because that version had no record store. See [Stopping and data](#stopping-and-data).
+
+The other common settings are commented out under `environment:` in `compose.yaml`:
 
 | Setting | When to set it |
 | --- | --- |
@@ -71,8 +73,10 @@ The rest of the settings are commented out under `environment:` in `compose.yaml
 | `Storage__MinFreeGb` | To change when recording stops for low disk space (default 10 GB). |
 | `Storage__DatabaseMinFreeGb` | To change the free space the data volume needs for startup and for each new recording part (default 1 GB). |
 | `Retention__Days` | To start with a retention period (1–365 days) on a fresh install. Used only on the first start; afterwards change it in **Settings › Recordings**. Absent means Off. |
+| `Chat__Enabled` | To record chat with each stream. Off by default; streams recorded while it is off have no chat. |
 | `Recorder__Quality` | To record something other than Streamlink's `best`. |
 | `Twitch__EventSubTransport` | To try `Conduit` push: it uses the app credentials, keeps working without an admin signed in, and covers far more than five channels. The default `WebSocket` needs a signed-in admin. Setting it back to `WebSocket` deletes the conduit on the next start. |
+| `Telemetry__Enabled`, `OTEL_EXPORTER_OTLP_ENDPOINT` | To export metrics, traces and logs to an OpenTelemetry collector. Set both together. |
 | `Hosting__ForwardedHeaders__…` | When the app runs behind an HTTPS reverse proxy. See the next section. |
 
 Uncomment a setting to use it; don't leave one set to an empty value, because empty values fail validation at startup.
@@ -120,7 +124,15 @@ Compose stops the old container gracefully. Active recordings finalize, and the 
 - Upgrading from a version that kept its records as JSON files beside the recordings (before the record store) starts clean: the library is empty until new recordings are made, the channel list comes from `Twitch__Channels__0`, and the admin signs in again. Old recordings stay on the `recordings` volume untouched, to manage by hand; the startup log says once that the old files were found and ignored.
 - Keep `/data` on a local disk used by this one container. Network shares (NFS, SMB) and two containers on the same `data` volume are not supported.
 
-To back up, copy both volumes' contents while the app is stopped; one without the other is incomplete. `docker volume inspect stream-keepr_recordings` (or `stream-keepr_data`) shows where a volume lives on the host. To keep recordings in an ordinary folder instead, use the bind mount described in `compose.yaml`.
+To back up, copy both volumes' contents while the app is stopped; one without the other is incomplete. `docker volume inspect stream-keepr_recordings` (or `stream-keepr_data`) shows where a volume lives on the host.
+To keep the data in ordinary folders instead, replace the two volumes in `compose.yaml` with `./recordings:/recordings` and `./data:/data`, and give the container user ownership:
+
+```sh
+mkdir -p recordings data
+sudo chown -R 1654:1654 ./recordings ./data
+```
+
+Startup fails with this instruction when either folder isn't writable. Recording pauses when the recordings volume falls below `Storage__MinFreeGb` or the data volume below `Storage__DatabaseMinFreeGb`, and `/health/ready` reports both.
 
 ## Log levels
 
