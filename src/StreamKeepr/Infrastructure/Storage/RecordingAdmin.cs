@@ -145,7 +145,10 @@ public sealed class RecordingAdmin(
         CancellationToken ct)
     {
         Authorize(recordingId, user, "delete");
-        return TryDeleteAsync(recordingId, ct);
+
+        // SQLite and the recursive folder delete both block their thread. A user's delete is called
+        // from a Blazor circuit, which could not render its busy state until they finished.
+        return Task.Run(() => TryDeleteAsync(recordingId, ct));
     }
 
     public async Task DeleteAsync(

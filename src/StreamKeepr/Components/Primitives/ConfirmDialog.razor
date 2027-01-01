@@ -26,8 +26,21 @@
                                      Color="MudBlazor.Color.Error"
                                      Disabled="@(Busy || ConfirmDisabled)"
                                      OnClick="OnConfirm"
-                                     @attributes="ConfirmHook">@ConfirmLabel</MudBlazor.MudButton>
+                                     @attributes="ConfirmHook">
+                    @if (ShowsProgress)
+                    {
+                        <MudBlazor.MudProgressCircular Size="MudBlazor.Size.Small" Indeterminate="true" aria-hidden="true" data-spinner />
+                        @BusyLabel
+                    }
+                    else
+                    {
+                        @ConfirmLabel
+                    }
+                </MudBlazor.MudButton>
             </div>
+            @* Always rendered, so the text arriving in it is announced: the disabled button that
+               shows the same words has lost focus. *@
+            <span class="sk-visually-hidden" role="status">@(ShowsProgress ? BusyLabel : null)</span>
         </div>
     </DialogContent>
 </MudBlazor.MudDialog>
@@ -53,6 +66,12 @@
     /// <summary>A server call is in flight: both buttons are disabled and the content is <c>aria-busy</c>.</summary>
     [Parameter] public bool Busy { get; set; }
 
+    /// <summary>
+    /// What the confirm button says beside a spinner while <see cref="Busy"/> ("Deleting…"), also
+    /// announced as a status. Null keeps <see cref="ConfirmLabel"/> and shows no spinner.
+    /// </summary>
+    [Parameter] public string? BusyLabel { get; set; }
+
     /// <summary>The confirm is unavailable for a reason other than <see cref="Busy"/>.</summary>
     [Parameter] public bool ConfirmDisabled { get; set; }
 
@@ -62,6 +81,8 @@
 
     /// <summary>The consequence, in <c>body1</c>, and any error banner.</summary>
     [Parameter] public RenderFragment? ChildContent { get; set; }
+
+    private bool ShowsProgress => Busy && BusyLabel is not null;
 
     private Dictionary<string, object> DialogHook => Hook("dialog");
 

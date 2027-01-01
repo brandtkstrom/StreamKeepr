@@ -322,7 +322,8 @@ public sealed class LibraryChannelsTests
 
         cut.Find("[data-recording-id='a1'] ~ button[data-row-delete]").Click();
         dialogs.WaitForAssertion(() => Assert.True(dialogs.HasOpenDialog("Delete recording?")));
-        Assert.Contains("Title a1 — alpha", dialogs.Find("[data-delete-banner]").TextContent);
+        Assert.Equal("Title a1", dialogs.Find("[data-delete-title]").TextContent);
+        Assert.Equal("alpha", dialogs.Find("[data-delete-channel]").TextContent);
         // The row is watched from here, so it can collapse out once the library drops it.
         Assert.Contains(context.IslandCalls(Drawer),
             call => call.Verb == "armRowCollapse" && Equals(call.Arguments[0], "a1"));

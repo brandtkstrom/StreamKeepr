@@ -1758,6 +1758,22 @@ body:has(#components-reconnect-modal[open]) .sk-reconnect-notice { display: none
    out as MudBlazor's own dialog actions would be. */
 .sk-confirm { display: flex; flex-direction: column; gap: var(--space-4); }
 .sk-confirm-actions { display: flex; justify-content: flex-end; gap: var(--space-2); }
+.sk-confirm-actions .mud-progress-circular { width: 18px; height: 18px; margin-right: var(--space-2); }
+/* The working confirm is disabled, but its spinner and "Deleting…" are the feedback, so they stay
+   legible. !important because MudBlazor's own .mud-button-root:disabled colour is. */
+.sk-confirm-actions .mud-button-root:disabled:has([data-spinner]) { color: var(--text-primary) !important; transition: none; }
+/* "Delete recording?": which recording, then what deleting it does. */
+.sk-delete-recording { display: flex; align-items: flex-start; gap: var(--space-3); }
+.sk-delete-recording .sk-thumb { width: 128px; }
+.sk-delete-identity { flex: 1; min-width: 0; color: var(--text-secondary); font: var(--text-body2); letter-spacing: var(--text-body2-letter-spacing); }
+.sk-delete-identity p { margin: 0; overflow-wrap: anywhere; }
+.sk-delete-identity .sk-delete-title {
+  color: var(--text-primary);
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden;
+}
+.sk-delete-effects { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-2); font: var(--text-body2); letter-spacing: var(--text-body2-letter-spacing); }
+.sk-delete-effects li { display: flex; align-items: flex-start; gap: var(--space-3); }
+.sk-delete-effects .mud-icon-root { flex: none; width: 20px; height: 20px; font-size: 20px; color: var(--action-default); }
 
 /* ---------- snackbar (MudSnackbarProvider; design system Feedback card) ---------- */
 .mud-snackbar.mud-snackbar-surface {

@@ -56,6 +56,22 @@ public sealed class ConfirmDialogTests
         Assert.All(dialogs.FindAll("[data-test-dialog] button"), button => Assert.True(button.HasAttribute("disabled")));
     }
 
+    [Theory]
+    [InlineData(false, "Deleting…", "Delete", "")]
+    [InlineData(true, "Deleting…", "Deleting…", "Deleting…")]
+    [InlineData(true, null, "Delete", "")]
+    public async Task The_confirm_shows_and_announces_its_progress_only_while_busy_with_a_busy_label(
+        bool busy, string? busyLabel, string confirm, string status)
+    {
+        await using var context = CreateContext();
+        var dialogs = context.Render<MudDialogProvider>();
+        Render(context, busy, _ => { }, busyLabel);
+
+        Assert.Equal(confirm, dialogs.Find("[data-test-confirm]").TextContent.Trim());
+        Assert.Equal(status, dialogs.Find("[data-test-dialog] > [role='status']").TextContent);
+        Assert.Equal(status.Length > 0, dialogs.FindAll("[data-test-confirm] [data-spinner]").Count == 1);
+    }
+
     [Fact]
     public async Task Other_keys_leave_the_dialog_open()
     {
@@ -76,7 +92,7 @@ public sealed class ConfirmDialogTests
             ? dialogs.Find("[data-test-dialog]").KeyDownAsync(new KeyboardEventArgs { Key = "Escape" })
             : dialogs.Find("[role='dialog']").ParentElement!.QuerySelector("[aria-hidden='true']")!.ClickAsync(new MouseEventArgs());
 
-    private static IRenderedComponent<ConfirmDialog> Render(BunitContext context, bool busy, Action<bool> onVisibleChanged) =>
+    private static IRenderedComponent<ConfirmDialog> Render(BunitContext context, bool busy, Action<bool> onVisibleChanged, string? busyLabel = null) =>
         context.Render<ConfirmDialog>(parameters => parameters
             .Add(component => component.Visible, true)
             .Add(component => component.VisibleChanged, EventCallback.Factory.Create(new object(), onVisibleChanged))
@@ -84,6 +100,7 @@ public sealed class ConfirmDialogTests
             .Add(component => component.ConfirmLabel, "Delete")
             .Add(component => component.HookPrefix, "test")
             .Add(component => component.Busy, busy)
+            .Add(component => component.BusyLabel, busyLabel)
             .AddChildContent("<p>The files are removed permanently.</p>"));
 
     private static BunitContext CreateContext()

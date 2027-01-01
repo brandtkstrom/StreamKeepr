@@ -1,20 +1,24 @@
-<!-- @dsCard group="Feedback" height=340 width=1000 subtitle="MudDialog: destructive confirmations" -->
+<!-- @dsCard group="Feedback" height=380 width=1000 subtitle="MudDialog: destructive confirmations" -->
 <!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <style>
   html, body { margin: 0; }
-  .ds-scrim { grid-template-columns: 1fr 1fr; gap: var(--space-6); height: 340px; align-items: center; }
-  .banner { margin: 0; padding: var(--space-3); border-radius: var(--radius-md); background: color-mix(in srgb, var(--error) 14%, transparent); color: var(--text-primary); display: flex; gap: var(--space-3); }
-  .banner .ds-i { color: var(--error); }
+  .ds-scrim { grid-template-columns: 1fr 1fr; gap: var(--space-6); height: 380px; align-items: center; }
+  .recording { display: flex; gap: var(--space-3); margin-bottom: var(--space-4); font: var(--text-body2); color: var(--text-secondary); }
+  .recording b { display: block; font: var(--text-subtitle2); color: var(--text-primary); }
+  .recording .thumb { flex: none; width: 128px; aspect-ratio: 16 / 9; border-radius: var(--radius-md); background: var(--surface-raised); }
+  .effects { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-2); font: var(--text-body2); }
+  .effects li { display: flex; gap: var(--space-3); }
+  .effects .ds-i { color: var(--action-default); }
 </style>
 </head>
 <body class="ds">
 <div class="ds-scrim">
   <div class="ds-dialog" role="dialog" aria-labelledby="d1">
     <h2 id="d1">Delete recording?</h2>
-    <div class="content"><p class="banner"><i data-i="warning" class="sm"></i><span><b>Route planning with chat · nightjar_tv</b><br>The files and watch progress are removed permanently.</span></p></div>
+    <div class="content"><div class="recording"><span class="thumb"></span><span><b>Route planning with chat</b>nightjar_tv<br>Wed, Nov 11, 2026</span></div><ul class="effects"><li><i data-i="delete" class="sm"></i><span>The video, chat and watch progress are removed permanently.</span></li><li><i data-i="storage" class="sm"></i><span>Frees <b>12.4 GB</b> of disk space.</span></li></ul></div>
     <div class="actions"><button class="ds-btn text default">Cancel</button><button class="ds-btn filled error">Delete</button></div>
   </div>
   <div class="ds-dialog" role="dialog" aria-labelledby="d2">
