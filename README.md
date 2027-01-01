@@ -32,12 +32,13 @@
 - [Features](#features)
 - [How it works](#how-it-works)
 - [Quick start with Docker](#quick-start-with-docker)
+- [Using StreamKeepr](#using-streamkeepr)
+- [Configuration](#configuration)
 - [Running from source](#running-from-source)
 - [Optional features](#optional-features)
 - [Mock profile (no Twitch credentials)](#mock-profile-no-twitch-credentials)
 - [Tests](#tests)
-- [Compose deployment in detail](#compose-deployment-in-detail)
-- [Container image](#container-image)
+- [Compose and the container image](#compose-and-the-container-image)
 - [Project documentation](#project-documentation)
 - [License](#license)
 
@@ -51,24 +52,34 @@ It runs as one container on a home server or NAS: no cloud services and no exter
 
 **Recording**
 
-- Watches any number of Twitch channels and starts recording automatically when one goes live, using Twitch EventSub push (WebSocket or Conduit) with Helix polling as a fallback.
+- Watches any number of Twitch channels and starts recording automatically when one goes live, using Helix polling for every channel and Twitch EventSub push for faster starts. The default WebSocket push needs a signed-in admin and covers about five channels; Conduit push has neither limit.
 - Records with Streamlink and FFmpeg to fragmented-MP4 HLS on disk, at the quality you choose (Streamlink's `best` by default).
 - Recovers from interruptions: a dropped recorder starts a new *part* of the same session, retries back off with a cooldown, and unfinished sessions are repaired and finalized on the next start.
 - Optional subscriber-only recording with your own Twitch login token.
 - A disk guard stops recording before free space falls below a threshold (10 GB by default).
 - Graceful shutdown finalizes active recordings within a fixed budget.
 
-**Playback and library**
+**Library**
 
-- A Blazor web UI with a library grouped by streamer: search, live/complete filters, and sorting.
-- An hls.js player with live-edge following, a seamless switch from live to VOD when a stream ends, resume positions, saved volume and speed, and a stats overlay.
-- Chapters built from title and game changes, plus thumbnails and recording details.
-- Export any session as a single MP4 download.
-- Delete complete recordings from the UI.
+- Recordings grouped by channel, with search, sorting, and All, Recording, and Saved filters.
+- Seen marks and resume positions for each signed-in person; everyone who is signed out shares one set.
+- Optional automatic deletion after a set number of days, with **Keep** for single recordings or whole channels (see [Keeping and deleting recordings](#keeping-and-deleting-recordings)).
+- Export a finished recording as a single MP4, or delete it, from the UI.
+- Pause a channel without removing it, or remove it along with its recordings.
+
+**Playback**
+
+- An hls.js player with live-edge following, a seamless switch from live to VOD when a stream ends, picture-in-picture, theater mode, saved volume and speed, and a statistics overlay.
+- Autoplay of the next newer unseen recording on the same channel.
+- Audio-only mode, which keeps playing when an iPhone is locked, and lock-screen controls. Recordings made before this feature was added don't offer audio-only mode.
+- Automatic chapters from title and game changes, plus custom chapters added by an admin.
+- Stretches the recording is missing, such as ad breaks and interruptions, marked on the seek bar.
 
 **Chat**
 
 - Optional chat capture over Twitch IRC (anonymous read-only by default), replayed in sync with the video.
+- Chat beside the video, in fullscreen too, with a filter for one chatter's messages. Mentions, first-time chatters, and highlighted messages stand out.
+- Display preferences for text size and weight, badges, smooth scrolling, and chat sync.
 - Twitch emotes, global and channel chat badges, and optional BetterTTV, 7TV, and FrankerFaceZ emotes.
 - Gaps from disconnects or dropped events are shown honestly, and deleted messages can be purged when a recording finalizes.
 
@@ -134,38 +145,27 @@ In the [Twitch developer console](https://dev.twitch.tv/console/apps), register 
 
 ### 2a. Run the published image (no source needed)
 
-The [`deploy/`](deploy/README.md) folder is a self-contained Compose setup for `ghcr.io/brandtkstrom/streamkeepr`. Copy it to your host, then:
+The [`deploy/`](deploy/README.md) folder is a self-contained Compose setup for `ghcr.io/brandtkstrom/streamkeepr`. Copy it to your host, then, inside it:
 
 ```bash
-cd deploy
 cp secrets/twitch_client_id.txt.example     secrets/twitch_client_id.txt
 cp secrets/twitch_client_secret.txt.example secrets/twitch_client_secret.txt
 # Put the client ID and secret in the two files, one value per file.
 ```
 
-```bash
-sudo chown 1654:1654 secrets/*.txt && sudo chmod 400 secrets/*.txt
-```
+> [!NOTE]
+> This runs release `1.1.0`. To choose another image tag, port, or time zone, copy `.env.example` to `.env` and edit it. Upgrading from `1.0.0` starts with an empty library (see [Stopping and data](deploy/README.md#stopping-and-data)).
+
+On Linux, let the container user read the secret files, then start the service:
 
 ```bash
+sudo chown 1654:1654 secrets/*.txt && sudo chmod 400 secrets/*.txt
 docker compose up -d
 ```
 
-Every setting is documented inline in [`deploy/compose.yaml`](deploy/compose.yaml), and [`deploy/README.md`](deploy/README.md) covers the allowlist, subscriber tokens, reverse proxies, and updates.
-
 ### 2b. Build from this repository
 
-From the repository root:
-
-```bash
-cp secrets/twitch_client_id.txt.example     secrets/twitch_client_id.txt
-cp secrets/twitch_client_secret.txt.example secrets/twitch_client_secret.txt
-# Put the client ID and secret in the two files, one value per file.
-```
-
-```bash
-sudo chown 1654:1654 secrets/*.txt && sudo chmod 400 secrets/*.txt
-```
+From the repository root, create and protect the same two secret files as in step 2a, then build and start:
 
 ```bash
 docker compose up --build --detach
@@ -173,10 +173,69 @@ docker compose up --build --detach
 
 ### 3. Open the app
 
-Open <http://localhost:8080>, sign in with Twitch, and add channels under **Settings**. `docker compose ps` shows the service as `healthy` once it has started. Viewing works over plain HTTP from your LAN; signing in from another machine needs HTTPS (see [HTTPS reverse proxy](#https-reverse-proxy)).
+Open <http://localhost:8080>, sign in with Twitch, and add channels under **Settings**. `docker compose ps` shows the service as `healthy` once it has started. Viewing works over plain HTTP from your LAN; signing in from another machine needs HTTPS (see [HTTPS reverse proxy](deploy/README.md#https-reverse-proxy)).
 
 > [!TIP]
 > If other people can reach the app, set `Auth__AllowedTwitchLogins__0` to your Twitch login. With an empty allowlist, any Twitch account that signs in is an admin, and startup logs a warning. With a non-empty list, the whole app, viewing included, requires an allowed sign-in.
+
+## Using StreamKeepr
+
+### Channels
+
+A signed-in admin manages channels in **Settings › Channels**:
+
+- **Add** a channel by its Twitch login. Recording starts the next time it is seen live.
+- **Pause** stops watching a channel until you resume it. While it is recording, the button reads **Stop**: it finalizes the recording and then pauses the channel.
+- **Keep all** protects every recording of the channel, present and future, from automatic deletion.
+- **Remove** stops watching the channel. Its recordings stay unless you also choose to delete them.
+
+### Keeping and deleting recordings
+
+Automatic deletion is off by default. An admin sets how long finished recordings are kept (1–365 days) in **Settings › Recordings**. While it is on:
+
+- Details shows when each recording expires, and Home lists those expiring within 24 hours under **Expiring soon**.
+- Expired recordings are deleted once after startup and then every hour. This can't be undone. A recording that is being exported is skipped until the next run.
+- **Keep**, under More actions on a recording, protects it. A kept recording never expires, but an admin can still delete it by hand.
+
+`Retention__Days` sets the first value on a fresh install only; after that, the value in Settings applies.
+
+### Autoplay and viewing history
+
+When a recording ends, autoplay counts down 10 seconds and then opens the nearest newer unseen recording on the same channel. It is on by default; the switch is in the player. It stops after 4 hours without input.
+
+A recording counts as seen once you have played to within 30 seconds of its end, or when you mark it as seen under More actions. Seen marks and resume positions are stored per Twitch account. Other viewers never see yours, but anyone with access to the server's database can read them.
+
+### Keyboard shortcuts
+
+| Key | Action |
+| --- | --- |
+| `Space` or `K` | Play or pause |
+| `←` / `→` | Seek 5 seconds |
+| `J` / `L` | Seek 10 seconds |
+| `Shift` + `←` / `→` | Previous or next missing stretch (when the seek bar has focus) |
+| `M` | Mute |
+| `F` | Fullscreen |
+| `T` | Theater mode (wide screens) |
+| `C` | Show or hide chat |
+| `I` | Show or hide statistics |
+| `B` | Add a chapter (admins) |
+| `/` | Search the library |
+
+## Configuration
+
+Settings come from environment variables, where `__` separates sections, or from secret files. Uncomment the ones you need in `compose.yaml`; an optional setting left empty can stop the app from starting.
+
+| Setting | Default | Purpose |
+| --- | --- | --- |
+| `Auth__AllowedTwitchLogins__0` | none | Twitch logins allowed to use the app (`__1`, `__2` for more) |
+| `Chat__Enabled` | `false` | Record chat |
+| `Recorder__Quality` | `best` | Streamlink quality |
+| `Retention__Days` | off | First automatic-deletion period, 1–365 days |
+| `Storage__MinFreeGb` | `10` | Free space on the recordings volume below which recording stops |
+| `Twitch__EventSubTransport` | `WebSocket` | Push transport; `Conduit` works without a signed-in admin |
+| `Telemetry__Enabled` | `false` | Export OpenTelemetry data |
+
+[`deploy/README.md`](deploy/README.md#3-choose-settings-optional) explains the deployment settings, and [`docs/runtime-contract.md`](docs/runtime-contract.md) has the full runtime reference.
 
 ## Running from source
 
@@ -233,7 +292,7 @@ Any other value stops the AppHost at startup with an error. Development uses por
 
 ### Chat capture
 
-Chat capture is off by default. Set `Chat:Enabled=true` to read chat over Twitch IRC while a session records. It uses anonymous read-only access by default. To use a known identity instead, configure a dedicated user token with `chat:read`:
+Chat capture is off by default. To read chat over Twitch IRC while a session records, set `Chat__Enabled: "true"` under `environment:` in `compose.yaml` (`Chat:Enabled` in user secrets when running from source). Streams recorded while it is off have no chat. It uses anonymous read-only access by default. To use a known identity instead, configure a dedicated user token with `chat:read`:
 
 ```bash
 dotnet user-secrets --project src/StreamKeepr set "Chat:TwitchUserOAuthToken" "<oauth-token>"
@@ -278,13 +337,13 @@ dotnet run --project src/StreamKeepr --launch-profile Mock
 # or: dotnet watch --project src/StreamKeepr --launch-profile Mock
 ```
 
-Open <http://localhost:5187>. The profile starts four fake channels and eight recordings:
+Open <http://localhost:5187>. The profile starts with four fake channels and eight recordings. To exercise live updates, it reopens one finished recording after about 30 seconds and deletes another after about 90. The data includes:
 
 - finished VODs, including two-part sessions and thumbnails;
 - chapters derived from title and game changes;
 - a growing EVENT capture recorded through `tests/fixtures/fake-live-streamlink`.
 
-`MockPoller` supplies deterministic observations, `MockEventSubClient` accepts test-controlled pushes, and the fake cookie auth signs in as `mock_admin` by default. None of these touch Twitch or construct the real HTTP or EventSub clients. The startup tool preflight still runs, so `ffmpeg` and `ffprobe` must be on `PATH`; Streamlink is always the committed fake fixture. On Windows that fixture runs through bash, so `bash.exe` (Git for Windows) must be on `PATH` or under `%ProgramFiles%\Git`.
+`MockStreamPoller` supplies deterministic observations, `MockEventSubClient` accepts test-controlled pushes, and the fake cookie auth signs in as `mock_admin` by default. None of these touch Twitch or construct the real HTTP or EventSub clients. The startup tool preflight still runs, so `ffmpeg` and `ffprobe` must be on `PATH`; Streamlink is always the committed fake fixture. On Windows that fixture runs through bash, so `bash.exe` (Git for Windows) must be on `PATH` or under `%ProgramFiles%\Git`.
 
 Mock data lives under the system temp directory (`.../streamkeepr-mock/recordings`), is reset on each start, and is never read from user secrets. Each Mock process also gets its own record store under `.../streamkeepr-mock/records-<id>/`, deleted on a clean shutdown; its channels are re-seeded every start. Its Data Protection keys stay in one fixed folder, `.../streamkeepr-mock/keys`, so the Mock sign-in cookie survives a restart. `Mock:RecordingsRoot` must be a directory below the system temp directory; the host rejects any other path. A non-empty custom root without the mock-seeded marker is refused rather than deleted. To keep the previous run:
 
@@ -311,7 +370,16 @@ dotnet test tests/StreamKeepr.Tests
 dotnet test StreamKeepr.sln --filter "Category!=E2E"
 ```
 
-`StreamKeepr.E2E` is the Playwright for .NET suite. It launches the Mock profile on `http://127.0.0.1:5187`, waits for `/health/ready`, runs branded Chrome, and checks the shell with axe. It needs ffmpeg and Google Chrome. Install the Playwright browser dependencies first:
+CI also lints and tests the browser modules. This needs Node.js 20.12.2 or later (CI uses 24):
+
+```bash
+cd tests/js
+npm ci
+npm run lint
+npm test
+```
+
+`StreamKeepr.E2E` is the Playwright for .NET suite. It launches the Mock profile on a free local port, waits for `/health/ready`, runs branded Chrome, and checks the shell with axe. It needs ffmpeg and Google Chrome. Install the Playwright browser dependencies first:
 
 ```bash
 dotnet build tests/StreamKeepr.E2E
@@ -319,78 +387,7 @@ pwsh tests/StreamKeepr.E2E/bin/Debug/net11.0/playwright.ps1 install --with-deps 
 dotnet test tests/StreamKeepr.E2E
 ```
 
-Every test records a Playwright trace. A passing test discards it; a failed test writes the trace with a `<test>.failure.txt` (browser state and the last Mock app log lines). Screenshots, axe results, a small `report.html` index, and the Mock app log are written to a unique directory under the system temp directory. Set `STREAMKEEPR_E2E_ARTIFACTS` to keep them at a known path; CI sets it and uploads the directory as `playwright-results`. E2E has no automatic retries; a failure is fixed or quarantined explicitly.
-
-## Compose deployment in detail
-
-The repository's own `compose.yaml` builds the non-root image (UID 1654) and runs one `stream-keepr` service with Streamlink and static FFmpeg/ffprobe inside. It publishes plain HTTP on port 8080, stores recordings on a named volume, enables `init`, inherits the image's `/health/live` healthcheck, rotates Docker logs, and gives shutdown a 50 s grace period. To run a released image without the source, use [`deploy/`](deploy/README.md) instead.
-
-### Secret files and permissions
-
-Create the secret files from the checked-in examples, from the repository root:
-
-```bash
-cp secrets/twitch_client_id.txt.example secrets/twitch_client_id.txt
-cp secrets/twitch_client_secret.txt.example secrets/twitch_client_secret.txt
-# Edit both files and replace the placeholders.
-```
-
-Docker Compose mounts these files into `/run/secrets`. That is a bind mount on Linux, so the container process (UID 1654) must be able to read the host files. Make UID 1654 the owner and remove group and other access:
-
-```bash
-sudo chown 1654:1654 secrets/twitch_client_id.txt secrets/twitch_client_secret.txt
-sudo chmod 400 secrets/twitch_client_id.txt secrets/twitch_client_secret.txt
-```
-
-Mode `600` with owner `1654:1654` also works. Do not make real secrets world-readable or add them to the image, and never commit them. On macOS Docker Desktop, file ownership is mapped by the VM; the `chown` is harmless but usually unnecessary.
-
-`secrets/.gitignore` keeps the `*.example` files and ignores the real files.
-
-Start the service:
-
-```bash
-docker compose up --build --detach
-docker compose logs --follow stream-keepr
-```
-
-Open <http://localhost:8080>. The image runs as UID 1654, reads recordings from `/recordings`, and keeps the record store (channels and other app records) in `/data/streamkeepr.db`.
-
-The service reads secret files from `/run/secrets`; `AddKeyPerFile` maps `__` in a file name to `:` in the configuration key, so `Twitch__ClientId` becomes `Twitch:ClientId`. The secrets are not environment variables and are never baked into the image. To use a subscriber-only Streamlink token, create `secrets/recorder_twitch_user_oauth_token.txt`, apply the same ownership and mode, and uncomment both `Recorder__TwitchUserOAuthToken` entries in `compose.yaml`.
-
-To seed the first channel on a fresh deployment, uncomment `Twitch__Channels__0` in `compose.yaml` and set it to a Twitch login, or leave `${TWITCH_CHANNEL_LOGIN}` and set that variable in `.env`. Do not leave an empty value: an empty login fails options validation. The seeded login is only used when the persisted channel list is first created; later changes are made through the application's channel controls.
-
-### Volume ownership
-
-Named volumes inherit the image's ownership of `/recordings` and `/data`. To use host folders instead, replace the volumes with `- ./recordings:/recordings` and `- ./data:/data` and run:
-
-```bash
-sudo chown -R 1654:1654 ./recordings ./data
-```
-
-The startup preflight fails with this instruction when either folder is not writable, and when the data volume has less than `Storage:DatabaseMinFreeGb` (default 1 GB) free.
-
-### HTTPS reverse proxy
-
-Sign-in requires HTTPS except on `localhost`, so plain port 8080 is for viewing and local administration only. Put a TLS-terminating reverse proxy in front of the service and trust only that proxy (or its network):
-
-```json
-"Hosting": {
-  "ForwardedHeaders": {
-    "KnownProxies": ["10.0.0.2"],
-    "KnownNetworks": ["10.0.0.0/24"]
-  }
-}
-```
-
-Both lists default to empty, which ignores every `X-Forwarded-*` header. An app behind an unconfigured proxy refuses sign-in with `authError=httpsRequired` instead of sending Twitch a broken callback.
-
-### Stop, restart, and logs
-
-`docker compose stop` sends SIGTERM through `init` to the app. Active recordings finalize within the host's 40 s shutdown budget, below Compose's 50 s grace period. `docker compose restart` (or `start`) recovers unfinished sessions on the next launch. Data Protection keys live under `/data/keys`, beside the record store that holds the encrypted admin token, so sign-in cookies and the token survive a restart. `docker compose down` keeps both volumes; `docker compose down --volumes` deletes recordings, keys, and the record store. Back up both volumes together, with the app stopped. Keep `/data` on a local filesystem used by one container; network shares are not supported. Recording pauses when either volume runs low: the recordings volume below `Storage:MinFreeGb` or the data volume below `Storage:DatabaseMinFreeGb`, and `/health/ready` reports both. Before an upgrade migrates the record store, the app writes a backup to `/data/backups` (the three newest are kept); a damaged database, or one from a newer version, stops startup with an error naming the file and is never reset.
-
-The retention period, how many days a finished recording is kept, is an app setting that starts Off. A signed-in admin sets it (Off, or 1–365 days) in Settings › Recordings, and Details shows each recording's expiry while it is on. `Retention:Days` only seeds the first value on a fresh install; the record store is authoritative afterwards. A signed-in admin can mark any recording, open or finished, **Kept** from More actions on Details or the Library row; a kept recording never expires, everyone sees its Kept badge, and an admin can still delete it by hand. While retention is on, Home also shows an **Expiring soon** row below Recent recordings: every finished, non-kept recording that expires within 24 hours (including ones the sweep has not deleted yet), soonest first, with a countdown. Signed-in admins can Keep from a card; the row is absent when nothing qualifies. A background sweep deletes every finished, non-kept recording whose expiry has passed, once after startup and then every hour. It skips a recording that is being exported and retries next run, and it logs each deletion and a one-line summary.
-
-Docker log rotation is capped at 10 MB per file with five files. The app also writes the same events as compact JSON to `<recordings>/.streamkeepr/logs/`: daily files, 50 MB each, seven kept, so they can take up to roughly 350 MB of the recordings volume. Set `Serilog__File__Enabled=false` to turn them off. Production logs at `Information` unless you change it.
+Every test records a Playwright trace. A passing test discards it; a failed test writes the trace with a `<test>.failure.txt` (browser state and the last Mock app log lines). Screenshots, axe results, a small `report.html` index, and the Mock app log are written to a unique directory under the system temp directory. Set `STREAMKEEPR_E2E_ARTIFACTS` to keep them at a known path; CI sets it and, when the run fails, uploads the directory as `playwright-results`. E2E has no automatic retries; a failure is fixed or quarantined explicitly.
 
 ### Compose smoke test
 
@@ -402,9 +399,20 @@ The smoke test builds an isolated image and first checks the production contract
 
 The smoke test uses a unique Compose project, container, image tag, and temporary secret directory. It never touches an operator's stack, recordings, or secrets.
 
-## Container image
+## Compose and the container image
 
-The image can also be run directly. A named volume inherits the image's ownership; a bind mount needs the `chown` above. Mount secret files rather than passing credentials in `docker run --env` arguments:
+The repository's `compose.yaml` builds the image from this checkout and runs one `stream-keepr` service with Streamlink, FFmpeg, and ffprobe inside. It behaves like the published-image setup, so [`deploy/README.md`](deploy/README.md) is the operating guide for both:
+
+- [Secret files and permissions](deploy/README.md#2-fill-in-the-secrets), including the [subscriber-only token](deploy/README.md#optional-subscriber-only-streams)
+- [HTTPS reverse proxy](deploy/README.md#https-reverse-proxy)
+- [Stopping, volumes, and backups](deploy/README.md#stopping-and-data)
+- [Logs](deploy/README.md#log-levels) and [health endpoints](deploy/README.md#health)
+
+To update a source build, pull the new commits and run `docker compose up --build --detach` again.
+
+### Running the image without Compose
+
+A named volume inherits the image's ownership; a host folder needs the `chown` described in [Stopping and data](deploy/README.md#stopping-and-data). Mount secret files rather than passing credentials in `docker run --env` arguments:
 
 ```bash
 docker build -t streamkeepr .
@@ -416,7 +424,7 @@ docker run --rm -p 8080:8080 \
   streamkeepr
 ```
 
-The two files must have the ownership and mode described above. Streamlink is pinned at 8.6.3 and can be bumped with `--build-arg STREAMLINK_VERSION=<version>`.
+The two files need the ownership and mode from the quick start. Streamlink is pinned at 8.6.3 and can be bumped with `--build-arg STREAMLINK_VERSION=<version>`.
 
 ## Project documentation
 

@@ -24,6 +24,10 @@ services:
       # Optional first-start channel seed. An empty value fails options
       # validation, so uncomment the line only when you set the login.
       # Twitch__Channels__0: ${TWITCH_CHANNEL_LOGIN}
+      # Who may use the app. Unset, any Twitch account that signs in is an admin.
+      # Auth__AllowedTwitchLogins__0: your_twitch_login
+      # Record chat with each stream (default off).
+      # Chat__Enabled: "true"
       # Optional log levels; a restart applies them without a rebuild.
       # Serilog__MinimumLevel__Default: Information
       # Serilog__MinimumLevel__Override__StreamKeepr: Debug
