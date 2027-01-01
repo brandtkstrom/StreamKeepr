@@ -15,9 +15,9 @@ name: stream-keepr
 
 services:
   stream-keepr:
-    # Pin a release tag (1.0.0) so the deployment only changes when you change it.
+    # Pin a release tag (1.1.0) so the deployment only changes when you change it.
     # ":latest" follows main and changes on every merge.
-    image: ghcr.io/brandtkstrom/streamkeepr:${STREAMKEEP_VERSION:-1.0.0}
+    image: ghcr.io/brandtkstrom/streamkeepr:${STREAMKEEP_VERSION:-1.1.0}
     container_name: stream-keepr
     restart: unless-stopped
 
